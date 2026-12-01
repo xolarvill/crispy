@@ -4,7 +4,11 @@ import { api } from "./data";
 import { demoShops, type Shop } from "./shop-data";
 import { pick, useI18n, type Localized, type Locale } from "./i18n";
 import { Button } from "./components/ui/button";
-import { IconButton } from "./components/console-controls";
+import {
+  Breadcrumb,
+  IconButton,
+  type BreadcrumbItem,
+} from "./components/console-controls";
 import "./operations.css";
 type Row = {
   id: string;
@@ -280,8 +284,41 @@ export default function OperationsPage({
       setDispatching(false);
     }
   }
+  const breadcrumbItems: BreadcrumbItem[] = [
+    {
+      label: t("Insights & operations", "洞察与运营"),
+      href: "#/product-research",
+      onClick: (e) => {
+        if (section === "product-research") {
+          e.preventDefault();
+          setSelected(null);
+        }
+      },
+    },
+  ];
+  if (selected) {
+    breadcrumbItems.push(
+      {
+        label: pick(titles[section], locale),
+        href: `#/${section}`,
+        onClick: (e) => {
+          e.preventDefault();
+          setSelected(null);
+        },
+      },
+      {
+        label:
+          selected.title ||
+          selected.shop_name ||
+          label(selected.memory_type, locale),
+      },
+    );
+  } else {
+    breadcrumbItems.push({ label: pick(titles[section], locale) });
+  }
   return (
     <div className="operations-page">
+      <Breadcrumb items={breadcrumbItems} />
       <div className="resource-header">
         <p className="page-title" tabIndex={-1}>
           {pick(titles[section], locale)}

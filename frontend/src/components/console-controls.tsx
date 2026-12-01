@@ -1,9 +1,41 @@
-import { cloneElement, isValidElement, useId, type ReactNode } from "react";
-import type { LucideIcon } from "lucide-react";
+import {
+  cloneElement,
+  Fragment,
+  isValidElement,
+  useId,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
+import { ChevronRight, type LucideIcon } from "lucide-react";
 import * as Tooltip from "@radix-ui/react-tooltip";
 import { Button } from "./ui/button";
 import { statusLabel } from "../data";
 import { useI18n } from "../i18n";
+
+export type BreadcrumbItem = {
+  label: string;
+  href?: string;
+  onClick?: (event: MouseEvent<HTMLAnchorElement>) => void;
+};
+
+export function Breadcrumb({ items }: { items: BreadcrumbItem[] }) {
+  return (
+    <div className="breadcrumb">
+      {items.map((item, index) => (
+        <Fragment key={`${item.label}-${index}`}>
+          {index > 0 && <ChevronRight size={12} />}
+          {index < items.length - 1 && item.href ? (
+            <a href={item.href} onClick={item.onClick}>
+              {item.label}
+            </a>
+          ) : (
+            <span>{item.label}</span>
+          )}
+        </Fragment>
+      ))}
+    </div>
+  );
+}
 export function IconButton({
   icon: Icon,
   label,

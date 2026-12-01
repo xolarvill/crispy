@@ -3,7 +3,6 @@ import {
   ArrowLeft,
   ArrowUpRight,
   Archive,
-  ChevronRight,
   Globe,
   KeyRound,
   LoaderCircle,
@@ -15,7 +14,7 @@ import {
   Store,
 } from "lucide-react";
 import { Button } from "./components/ui/button";
-import { Field, IconButton } from "./components/console-controls";
+import { Breadcrumb, Field, IconButton } from "./components/console-controls";
 import { api } from "./data";
 import { go } from "./navigation";
 import {
@@ -385,25 +384,31 @@ export default function ShopsPage({
   const editing = newShop || shopEdit || accountEdit || !!globalConfig;
   return (
     <div className="shops-page">
-      <div className="breadcrumb">
-        <a href="#/shops">{t("Settings", "设置")}</a>
-        <ChevronRight size={12} />
-        <a href="#/shops">{t("Shops & credentials", "店铺与凭证")}</a>
-        {editing && (
-          <>
-            <ChevronRight size={12} />
-            <span>
-              {accountEdit
-                ? t("Account setup", "账号配置")
-                : globalConfig
-                  ? t("Shared mapping", "共享映射")
-                  : newShop
-                    ? t("Add shop", "添加店铺")
-                    : t("Edit shop", "编辑店铺")}
-            </span>
-          </>
-        )}
-      </div>
+      <Breadcrumb
+        items={
+          editing
+            ? [
+                { label: t("Settings", "设置"), href: "#/shops" },
+                {
+                  label: t("Shops & credentials", "店铺与凭证"),
+                  href: "#/shops",
+                },
+                {
+                  label: accountEdit
+                    ? t("Account setup", "账号配置")
+                    : globalConfig
+                      ? t("Shared mapping", "共享映射")
+                      : newShop
+                        ? t("Add shop", "添加店铺")
+                        : t("Edit shop", "编辑店铺"),
+                },
+              ]
+            : [
+                { label: t("Settings", "设置"), href: "#/shops" },
+                { label: t("Shops & credentials", "店铺与凭证") },
+              ]
+        }
+      />
       <div className="resource-header">
         <div className="resource-name">
           {editing && (

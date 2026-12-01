@@ -36,7 +36,7 @@ import { BoardPanel } from "./BoardPanel";
 import OperationsPage from "./OperationsPage";
 import ShopsPage from "./ShopsPage";
 import { AnimatedSelection, PolishedAsset, TabPanel } from "./components/polish";
-import { IconButton, Status } from "./components/console-controls";
+import { Breadcrumb, IconButton, Status } from "./components/console-controls";
 import { go } from "./navigation";
 import {
   RunMediaGallery,
@@ -550,29 +550,36 @@ export default function App() {
               }}
             >
             {!isShops && !operation && (
-              <div className="breadcrumb">
-                <a href="#/tasks" onClick={() => navigate("/tasks")}>
-                  {t("Marketing work", "营销工作")}
-                </a>
-                <ChevronRight size={12} />
-                {selectedId || isNew ? (
-                  <>
-                    <a href="#/tasks">{t("Tasks", "任务")}</a>
-                    <ChevronRight size={12} />
-                    <span>
-                      {isNew
-                        ? t("New", "新建")
-                        : current?.product_code || selectedId}
-                    </span>
-                  </>
-                ) : (
-                  <span>
-                    {isAssets
-                      ? t("Product assets", "产品素材")
-                      : t("Tasks", "任务")}
-                  </span>
-                )}
-              </div>
+              <Breadcrumb
+                items={
+                  selectedId || isNew
+                    ? [
+                        {
+                          label: t("Marketing work", "营销工作"),
+                          href: "#/tasks",
+                          onClick: () => navigate("/tasks"),
+                        },
+                        { label: t("Tasks", "任务"), href: "#/tasks" },
+                        {
+                          label: isNew
+                            ? t("New", "新建")
+                            : current?.product_code || selectedId || "",
+                        },
+                      ]
+                    : [
+                        {
+                          label: t("Marketing work", "营销工作"),
+                          href: "#/tasks",
+                          onClick: () => navigate("/tasks"),
+                        },
+                        {
+                          label: isAssets
+                            ? t("Product assets", "产品素材")
+                            : t("Tasks", "任务"),
+                        },
+                      ]
+                }
+              />
             )}
             {error && !isShops && (
               <div className="alert" role="alert">
