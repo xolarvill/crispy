@@ -4,7 +4,7 @@ Marketing workspace spanning research, creative work, publishing, measurement an
 
 ## Structure
 
-- Desktop shell: centered rounded white application on a warm gray canvas, 32px outer margin (responsive), 24px outer radius. Content starts at the top of the shell; sidebar carries the brand/workspace tile.
+- Desktop shell: full-viewport edge-to-edge white application shell (no outer margin, outer corner radius, or outer shell shadow). Content starts at the top of the shell; sidebar carries the brand/workspace tile.
 - No global top header or repeated page label. Demo/API mode lives in the sidebar. Mobile navigation uses a floating 44px button with no reserved header height.
 - Navigation: 238px pale sidebar (narrower on tablets), dark green selected item, soft 10px navigation corners. Narrow-screen navigation is hidden until opened and scrolls in short landscape viewports.
 - Task index: full content width, state filters, search/mode toolbar and a single bordered table. No auto-selected task panel.
@@ -16,7 +16,7 @@ Marketing workspace spanning research, creative work, publishing, measurement an
 
 ## Visual system
 
-White surfaces on warm `#f0eeeb`, pale panel `#faf9f7`, foreground `#302e32`, muted text `#706e72`, borders `#e8e5e1`, primary `#175c46` and navigation selection `#253d33`. System UI typography, 24px compact page labels, 12–13px operational text and 11px metadata. Controls use 8–9px radii; panels 13–15px, inset tables 10–11px. Fine borders and small offset contact shadows follow the reference's layered material. Desktop outer shell has a broad low-opacity offset shadow. No copied metric cards, decorative widgets or reference-specific product claims.
+White surfaces, pale panel `#faf9f7`, warm `#f0eeeb` canvas token, foreground `#302e32`, muted text `#706e72`, borders `#e8e5e1`, primary `#175c46` and navigation selection `#253d33`. System UI typography, 24px compact page labels, 12–13px operational text and 11px metadata. Controls use 8–9px radii; panels 13–15px, inset tables 10–11px. Fine borders and small offset contact shadows follow the reference's layered material. Desktop shell fills the viewport edge-to-edge with no outer margin, radius, or outer shell shadow. No copied metric cards, decorative widgets or reference-specific product claims.
 
 ## Interaction and content rules
 

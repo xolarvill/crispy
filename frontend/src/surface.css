@@ -14,25 +14,26 @@
   --radius: 12px;
   font-size: 14px;
   font-family: "Segoe UI Variable", "Segoe UI", "Microsoft YaHei", sans-serif;
+  background: var(--background);
 }
 body {
-  background: var(--canvas);
+  background: var(--background);
 }
 .console {
   --sidebar-width: 238px;
   display: grid;
   grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
-  max-width: 1740px;
-  min-height: calc(100dvh - 64px);
-  margin: 32px auto;
+  max-width: none;
+  min-height: 100dvh;
+  margin: 0;
   background: var(--panel);
-  border: 1px solid #ffffffb3;
-  border-radius: 24px;
+  border: 0;
+  border-radius: 0;
   overflow: clip;
-  box-shadow: 0 24px 80px #3930270d;
+  box-shadow: none;
   position: relative;
-  width: calc(100% - 64px);
+  width: 100%;
 }
 .global-header {
   grid-column: 2;
@@ -87,14 +88,14 @@ body {
   inset: auto;
   top: 0;
   align-self: start;
-  height: calc(100dvh - 64px);
+  height: 100dvh;
   width: auto;
   min-height: 600px;
   padding: 20px 15px 17px;
   background: var(--panel);
   border-right: 1px solid var(--border);
   z-index: 25;
-  border-radius: 23px 0 0 23px;
+  border-radius: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
@@ -190,7 +191,7 @@ body {
   grid-row: 1;
   min-width: 0;
   margin: 0;
-  min-height: calc(100dvh - 142px);
+  min-height: 100dvh;
   background: var(--background);
 }
 .page {
@@ -740,14 +741,6 @@ td:first-child {
   font-size: 12px;
 }
 @media (min-width: 1700px) {
-  .console {
-    margin: 44px auto;
-    width: calc(100% - 88px);
-    min-height: calc(100dvh - 88px);
-  }
-  .navigation {
-    height: calc(100dvh - 88px);
-  }
   .page {
     padding: 34px 40px 42px;
   }
@@ -761,16 +754,10 @@ td:first-child {
 @media (max-width: 1200px) {
   .console {
     --sidebar-width: 214px;
-    margin: 20px auto;
-    width: calc(100% - 40px);
-    min-height: calc(100dvh - 40px);
-    border-radius: 20px;
     grid-template-rows: minmax(0, 1fr);
   }
   .navigation {
-    height: calc(100dvh - 40px);
     padding: 17px 12px;
-    border-radius: 19px 0 0 19px;
   }
   .global-header {
     height: 70px;
@@ -800,9 +787,6 @@ td:first-child {
   .page-title {
     font-size: 22px;
   }
-  .console-main {
-    min-height: calc(100dvh - 110px);
-  }
   .accounts-table td:last-child {
     width: 108px;
   }
@@ -821,12 +805,8 @@ td:first-child {
 @media (max-width: 940px) {
   .console {
     --sidebar-width: 194px;
-    margin: 14px auto;
-    width: calc(100% - 28px);
-    min-height: calc(100dvh - 28px);
   }
   .navigation {
-    height: calc(100dvh - 28px);
     padding: 17px 10px;
   }
   .workspace-brand {
@@ -971,7 +951,7 @@ td:first-child {
   }
   .console-main {
     margin: 0;
-    min-height: calc(100dvh - 64px);
+    min-height: 100dvh;
   }
   .page {
     padding: 24px 16px 30px;
