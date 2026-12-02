@@ -1,0 +1,695 @@
+"""workbench — a workspace-wide stdio MCP server for Crispy.
+
+Configure once in an external harness (Antigravity, Codex, Claude Code, etc.)
+to collaborate across all Crispy runs and instruction boards:
+- discover and select runs (`list_runs`, `select_run`),
+- inspect the active 3-tier media generation policy (`get_media_generation_policy`),
+- ingest locally / harness-generated images with full provenance and pin them
+  onto the run's instruction board (`ingest_generated_image`),
+- view and claim pending redraw/generation requests (`list_generation_requests`,
+  `claim_generation_request`),
+- invoke Crispy's gateway / built-in image adapter when the harness has no
+  native image generator or the user locked a specific profile (`generate_image`),
+- read and annotate any run's instruction board using all 18 typed canvas tools.
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import logging
+import os
+import sys
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Literal
+
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
+if str(_PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(_PROJECT_ROOT))
+
+from mcp.server import Server  # noqa: E402
+from mcp.server.stdio import stdio_server  # noqa: E402
+from mcp.types import CallToolResult, TextContent, Tool, ToolAnnotations  # noqa: E402
+from pydantic import BaseModel, ConfigDict, Field  # noqa: E402
+from sqlalchemy import desc, func, select  # noqa: E402
+from sqlalchemy.exc import IntegrityError  # noqa: E402
+
+from app.data.models import (  # noqa: E402
+    InstructionBoard,
+    MediaGenerationRequest,
+    PipelineRun,
+)
+from app.data.session import (  # noqa: E402
+    SessionLocal,
+    get_active_database_url,
+    switch_database_url,
+)
+from app.mcp.boardwright import _error_result, _image_contents  # noqa: E402
+from app.services.board_tools import TOOL_SPECS, BoardToolError, BoardToolSession  # noqa: E402
+from app.services.boards import BoardConflict, BoardError, get_board, latest_board, run_boards  # noqa: E402
+from app.services.media_generation import (  # noqa: E402
+    claim_generation_request,
+    generate_run_image,
+    ingest_run_image,
+    list_generation_requests,
+    resolve_effective_image_route,
+    serialize_generation_request,
+)
+from app.services.run_media import run_media_summaries  # noqa: E402
+
+logger = logging.getLogger("crispy.workbench_mcp")
+
+SERVER_NAME = "crispy-workbench"
+SERVER_VERSION = "0.1.0"
+SERVER_INSTRUCTIONS = (
+    "Workspace-wide MCP for Crispy marketing workbench.\n"
+    "3-tier image generation rule:\n"
+    "1. Call get_media_generation_policy before generating images.\n"
+    "2. If effective_mode is 'locked_profile', call Crispy's generate_image tool directly "
+    "(do not bypass the user's locked model).\n"
+    "3. In 'auto' mode: if your harness has native image generation (e.g. Antigravity / Codex), "
+    "generate the image natively and call ingest_generated_image with generation_tier='harness_native'; "
+    "else if an external image gateway/MCP is attached to your harness, generate there and call "
+    "ingest_generated_image with generation_tier='external_gateway'; "
+    "else call Crispy's generate_image tool.\n"
+    "4. Check list_generation_requests for pending redraw requests assigned to your actor "
+    "(or unassigned), claim with claim_generation_request, and pass fulfills_request_id when "
+    "submitting the replacement image."
+)
+
+
+@dataclass(frozen=True)
+class WorkbenchMcpConfig:
+    actor: str
+    run_id: str | None = None
+    board_id: str | None = None
+    database_url: str | None = None
+    stage_task_id: str = "workbench"
+    root: Path = Path(".")
+
+
+def _env(*names: str) -> str | None:
+    for name in names:
+        value = os.environ.get(name)
+        if value and value.strip():
+            return value.strip()
+    return None
+
+
+def parse_args(argv: list[str] | None = None) -> WorkbenchMcpConfig:
+    parser = argparse.ArgumentParser(
+        prog="python -m app.mcp.workbench",
+        description="Expose Crispy workspace-wide media & board tools over MCP stdio.",
+    )
+    parser.add_argument(
+        "--actor",
+        default=_env("CRISPY_WORKBENCH_ACTOR", "BOARDWRIGHT_ACTOR") or "external_agent",
+        help="Agent actor name stamped on ingested images, claims, and board edits.",
+    )
+    parser.add_argument(
+        "--run-id",
+        default=_env("CRISPY_WORKBENCH_RUN_ID", "BOARDWRIGHT_RUN_ID"),
+        help="Optional initial run ID (omit to operate workspace-wide and switch with select_run).",
+    )
+    parser.add_argument(
+        "--board-id",
+        default=_env("CRISPY_WORKBENCH_BOARD_ID", "BOARDWRIGHT_BOARD_ID"),
+        help="Optional initial board tab ID.",
+    )
+    parser.add_argument(
+        "--database-url",
+        default=_env("CRISPY_WORKBENCH_DATABASE_URL", "BOARDWRIGHT_DATABASE_URL"),
+        help="Optional SQLAlchemy database URL (defaults to active app database).",
+    )
+    parser.add_argument(
+        "--stage-task-id",
+        default=_env("CRISPY_WORKBENCH_STAGE_TASK_ID", "BOARDWRIGHT_STAGE_TASK_ID") or "workbench",
+        help="Provenance prefix for deterministic board node IDs.",
+    )
+    parser.add_argument(
+        "--root",
+        default=_env("CRISPY_WORKBENCH_ROOT", "BOARDWRIGHT_ROOT") or str(Path.cwd()),
+        help="Base directory for resolving relative local image paths.",
+    )
+    args = parser.parse_args(argv)
+    actor = (args.actor or "").strip()
+    if not actor:
+        parser.error("--actor cannot be empty")
+    if len(actor) > 128:
+        parser.error("--actor must be at most 128 characters")
+    return WorkbenchMcpConfig(
+        actor=actor,
+        run_id=(args.run_id or "").strip() or None,
+        board_id=(args.board_id or "").strip() or None,
+        database_url=(args.database_url or "").strip() or None,
+        stage_task_id=(args.stage_task_id or "").strip() or "workbench",
+        root=Path(args.root).expanduser().resolve(),
+    )
+
+
+def prepare(config: WorkbenchMcpConfig) -> None:
+    if config.database_url:
+        switch_database_url(config.database_url)
+    if config.run_id:
+        with SessionLocal() as db:
+            run = db.get(PipelineRun, config.run_id)
+            if run is None:
+                raise SystemExit(
+                    f"workbench: run '{config.run_id}' not found in {get_active_database_url()}"
+                )
+            if config.board_id and get_board(db, run.id, config.board_id) is None:
+                raise SystemExit(
+                    f"workbench: board '{config.board_id}' does not belong to run '{config.run_id}'"
+                )
+
+
+class _McpArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ListRunsArgs(_McpArgs):
+    status: str = Field(default="", description="Optional run status filter.")
+    query: str = Field(default="", description="Optional substring filter on product_code or run id.")
+    limit: int = Field(default=20, ge=1, le=100)
+
+
+class SelectRunArgs(_McpArgs):
+    run_id: str = Field(min_length=1, description="Run ID to select for subsequent board/media calls.")
+    board_id: str | None = Field(default=None, description="Optional board tab ID on that run.")
+
+
+class GetMediaPolicyArgs(_McpArgs):
+    run_id: str | None = Field(default=None, description="Optional run ID (defaults to selected run).")
+    modality: Literal["image", "video"] = Field(default="image")
+
+
+class ListGenerationRequestsArgs(_McpArgs):
+    run_id: str | None = Field(default=None, description="Optional run ID filter.")
+    status: Literal["", "pending", "claimed", "completed", "cancelled", "failed"] = Field(
+        default="pending",
+        description="Filter by status (pass '' for all statuses).",
+    )
+    for_me_only: bool = Field(
+        default=False,
+        description="When true, show requests assigned to this actor or open to any actor.",
+    )
+    limit: int = Field(default=30, ge=1, le=100)
+
+
+class ClaimGenerationRequestArgs(_McpArgs):
+    request_id: str = Field(min_length=1, description="Generation/redraw request ID to claim.")
+    force: bool = Field(
+        default=False,
+        description="Set true only to take over a request assigned to another specific actor.",
+    )
+
+
+class IngestGeneratedImageArgs(_McpArgs):
+    run_id: str | None = Field(default=None, description="Run ID (defaults to selected run or request's run).")
+    local_path: str | None = Field(default=None, description="Local file path to the generated image.")
+    data_uri: str | None = Field(default=None, description="Base64 data URI (data:image/png;base64,...).")
+    image_url: str | None = Field(default=None, description="HTTP(S) URL of the generated image.")
+    prompt: str = Field(default="", description="Prompt or creative direction used to produce this image.")
+    generation_tier: Literal["harness_native", "external_gateway", "builtin", "unknown"] = Field(
+        default="harness_native",
+        description="Which tier produced this image.",
+    )
+    model_name: str | None = Field(default=None, description="Exact model name if known (e.g. gpt-image-1).")
+    provider_name: str | None = Field(default=None, description="Provider or manager name (e.g. antigravity, magpie).")
+    caption: str | None = Field(default=None, description="Short caption shown on the instruction board.")
+    role: Literal["source", "reference", "style", "output"] = Field(default="output")
+    pin_to_board: bool = Field(default=True, description="Automatically pin onto the run's instruction board.")
+    board_id: str | None = Field(default=None, description="Target board tab ID.")
+    link_from: str | None = Field(default=None, description="Optional source node ID, mark, or asset URI to link from.")
+    reference_uris: list[str] = Field(default_factory=list)
+    source_asset_uri: str | None = Field(default=None, description="Source image URI when this is a redraw.")
+    fulfills_request_id: str | None = Field(
+        default=None,
+        description="Pending generation/redraw request ID completed by this image.",
+    )
+
+
+class GenerateImageArgs(_McpArgs):
+    run_id: str | None = Field(default=None, description="Run ID (defaults to selected run or request's run).")
+    prompt: str = Field(min_length=1, description="Image generation prompt.")
+    profile_id: str | None = Field(
+        default=None,
+        description="Optional MediaModelProfile ID (defaults to active routing policy).",
+    )
+    size: str | None = Field(default=None, description="Aspect ratio or pixel size (e.g. 1:1, 3:4, 1024x1024).")
+    reference_uris: list[str] = Field(default_factory=list, description="Optional reference image URIs or paths.")
+    source_asset_uri: str | None = Field(default=None, description="Optional source image URI for redraws.")
+    caption: str | None = Field(default=None, description="Short caption shown on the instruction board.")
+    role: Literal["source", "reference", "style", "output"] = Field(default="output")
+    pin_to_board: bool = Field(default=True, description="Automatically pin onto the run's instruction board.")
+    board_id: str | None = Field(default=None, description="Target board tab ID.")
+    link_from: str | None = Field(default=None, description="Optional source node ID, mark, or URI to link from.")
+    fulfills_request_id: str | None = Field(
+        default=None,
+        description="Pending generation/redraw request ID completed by this image.",
+    )
+
+
+_WORKBENCH_SPECS: list[tuple[str, type[BaseModel], bool, str]] = [
+    (
+        "list_runs",
+        ListRunsArgs,
+        True,
+        "List Crispy runs with status, board tabs, media counts, and pending redraw counts.",
+    ),
+    (
+        "select_run",
+        SelectRunArgs,
+        True,
+        "Select the active run (and optional board tab) for subsequent board/media tool calls.",
+    ),
+    (
+        "get_media_generation_policy",
+        GetMediaPolicyArgs,
+        True,
+        "Read Crispy's active 3-tier image generation routing policy, locked/default profiles, and guidance.",
+    ),
+    (
+        "list_generation_requests",
+        ListGenerationRequestsArgs,
+        True,
+        "List pending or active image generation / redraw requests across runs or for a specific run.",
+    ),
+    (
+        "claim_generation_request",
+        ClaimGenerationRequestArgs,
+        False,
+        "Claim a pending redraw/generation request before fulfilling it.",
+    ),
+    (
+        "ingest_generated_image",
+        IngestGeneratedImageArgs,
+        False,
+        "Save a harness-native or external-gateway generated image into Crispy with provenance and pin it to the board.",
+    ),
+    (
+        "generate_image",
+        GenerateImageArgs,
+        False,
+        "Generate an image via Crispy's configured gateway or built-in OpenAI/Gemini adapter and pin it to the board.",
+    ),
+]
+
+
+def _canvas_schema_with_run(spec_schema: dict[str, Any]) -> dict[str, Any]:
+    schema = json.loads(json.dumps(spec_schema))
+    props = schema.setdefault("properties", {})
+    props.setdefault(
+        "run_id",
+        {"type": ["string", "null"], "default": None, "description": "Optional run ID override (defaults to selected run)."},
+    )
+    props.setdefault(
+        "board_id",
+        {"type": ["string", "null"], "default": None, "description": "Optional board tab ID override."},
+    )
+    return schema
+
+
+def tool_definitions() -> list[Tool]:
+    tools: list[Tool] = []
+    for name, model_cls, read_only, desc_text in _WORKBENCH_SPECS:
+        tools.append(
+            Tool(
+                name=name,
+                title=name.replace("_", " ").title(),
+                description=desc_text,
+                inputSchema=model_cls.model_json_schema(),
+                annotations=ToolAnnotations(readOnlyHint=read_only),
+            )
+        )
+    for spec in TOOL_SPECS.values():
+        read_only = not spec.write and spec.name != "batch"
+        tools.append(
+            Tool(
+                name=spec.name,
+                title=spec.name.replace("_", " ").title(),
+                description=spec.description,
+                inputSchema=_canvas_schema_with_run(spec.args.model_json_schema()),
+                annotations=ToolAnnotations(readOnlyHint=read_only),
+            )
+        )
+    return tools
+
+
+def _ok_result(payload: dict[str, Any], images: list[str] | None = None, root: Path = Path(".")) -> CallToolResult:
+    contents: list[Any] = [
+        TextContent(type="text", text=json.dumps(payload, ensure_ascii=False, default=str))
+    ]
+    if images:
+        contents.extend(_image_contents(images, root))
+    return CallToolResult(content=contents, structuredContent=payload)
+
+
+def _resolve_target_run_id(
+    db,
+    state: dict[str, Any],
+    explicit_run_id: str | None,
+    *,
+    fulfills_request_id: str | None = None,
+) -> str | None:
+    if explicit_run_id and explicit_run_id.strip():
+        return explicit_run_id.strip()
+    if fulfills_request_id:
+        req = db.get(MediaGenerationRequest, fulfills_request_id)
+        if req is not None:
+            return req.run_id
+    return state.get("run_id")
+
+
+def call_tool(
+    config: WorkbenchMcpConfig,
+    state: dict[str, Any],
+    name: str,
+    arguments: dict[str, Any],
+) -> CallToolResult:
+    raw_args = dict(arguments or {})
+
+    if name == "list_runs":
+        parsed = ListRunsArgs.model_validate(raw_args)
+        with SessionLocal() as db:
+            stmt = select(PipelineRun).order_by(desc(PipelineRun.updated_at)).limit(parsed.limit)
+            if parsed.status.strip():
+                stmt = stmt.where(PipelineRun.status == parsed.status.strip())
+            runs = list(db.scalars(stmt).all())
+            needle = parsed.query.strip().lower()
+            if needle:
+                runs = [
+                    r
+                    for r in runs
+                    if needle in (r.product_code or "").lower() or needle in r.id.lower()
+                ]
+            run_ids = [r.id for r in runs]
+            media_map = run_media_summaries(db, run_ids, limit=1) if run_ids else {}
+            pending_counts: dict[str, int] = {}
+            if run_ids:
+                rows = db.execute(
+                    select(MediaGenerationRequest.run_id, func.count(MediaGenerationRequest.id))
+                    .where(
+                        MediaGenerationRequest.run_id.in_(run_ids),
+                        MediaGenerationRequest.status.in_(["pending", "claimed"]),
+                    )
+                    .group_by(MediaGenerationRequest.run_id)
+                ).all()
+                pending_counts = {str(r_id): int(cnt) for r_id, cnt in rows}
+            items = []
+            for r in runs:
+                board = latest_board(db, r.id)
+                items.append(
+                    {
+                        "id": r.id,
+                        "product_code": r.product_code,
+                        "status": r.status,
+                        "pipeline_mode": r.pipeline_mode,
+                        "latest_board_id": board.id if board else None,
+                        "latest_board_title": board.title if board else None,
+                        "media_count": (media_map.get(r.id) or {}).get("media_count", 0),
+                        "pending_redraw_count": pending_counts.get(r.id, 0),
+                        "updated_at": r.updated_at.isoformat() if r.updated_at else None,
+                    }
+                )
+            return _ok_result(
+                {"ok": True, "selected_run_id": state.get("run_id"), "runs": items},
+                root=config.root,
+            )
+
+    if name == "select_run":
+        parsed = SelectRunArgs.model_validate(raw_args)
+        with SessionLocal() as db:
+            run = db.get(PipelineRun, parsed.run_id.strip())
+            if run is None:
+                return _error_result(f"run '{parsed.run_id}' not found")
+            board_id = (parsed.board_id or "").strip() or None
+            if board_id:
+                board = get_board(db, run.id, board_id)
+                if board is None:
+                    return _error_result(f"board '{board_id}' does not belong to run '{run.id}'")
+            else:
+                board = latest_board(db, run.id)
+            state["run_id"] = run.id
+            state["board_id"] = board_id
+            boards = run_boards(db, run.id)
+            pending = list_generation_requests(db, run_id=run.id, status="pending", limit=50)
+            return _ok_result(
+                {
+                    "ok": True,
+                    "run": {
+                        "id": run.id,
+                        "product_code": run.product_code,
+                        "status": run.status,
+                        "pipeline_mode": run.pipeline_mode,
+                    },
+                    "active_board_id": board.id if board else None,
+                    "boards": [{"id": b.id, "title": b.title, "revision": b.revision} for b in boards],
+                    "pending_requests": [serialize_generation_request(item) for item in pending],
+                },
+                root=config.root,
+            )
+
+    if name == "get_media_generation_policy":
+        parsed = GetMediaPolicyArgs.model_validate(raw_args)
+        with SessionLocal() as db:
+            target_run_id = parsed.run_id or state.get("run_id")
+            route = resolve_effective_image_route(db, run_id=target_run_id, modality=parsed.modality)
+            return _ok_result({"ok": True, **route}, root=config.root)
+
+    if name == "list_generation_requests":
+        parsed = ListGenerationRequestsArgs.model_validate(raw_args)
+        with SessionLocal() as db:
+            rows = list_generation_requests(
+                db,
+                run_id=(parsed.run_id or "").strip() or None,
+                status=parsed.status or None,
+                actor=config.actor if parsed.for_me_only else None,
+                include_unassigned=True,
+                limit=parsed.limit,
+            )
+            return _ok_result(
+                {
+                    "ok": True,
+                    "actor": config.actor,
+                    "requests": [serialize_generation_request(row) for row in rows],
+                },
+                root=config.root,
+            )
+
+    if name == "claim_generation_request":
+        parsed = ClaimGenerationRequestArgs.model_validate(raw_args)
+        with SessionLocal() as db:
+            try:
+                row = claim_generation_request(db, parsed.request_id, actor=config.actor, force=parsed.force)
+                db.commit()
+                db.refresh(row)
+                return _ok_result({"ok": True, "request": serialize_generation_request(row)}, root=config.root)
+            except (LookupError, ValueError) as exc:
+                db.rollback()
+                return _error_result(str(exc))
+
+    if name == "ingest_generated_image":
+        parsed = IngestGeneratedImageArgs.model_validate(raw_args)
+        with SessionLocal() as db:
+            target_run_id = _resolve_target_run_id(
+                db,
+                state,
+                parsed.run_id,
+                fulfills_request_id=parsed.fulfills_request_id,
+            )
+            if not target_run_id:
+                return _error_result("run_id is required (pass run_id or call select_run first)")
+            target_board_id = parsed.board_id or (
+                state.get("board_id") if target_run_id == state.get("run_id") else None
+            )
+            try:
+                result = ingest_run_image(
+                    db,
+                    target_run_id,
+                    local_path=parsed.local_path,
+                    data_uri=parsed.data_uri,
+                    image_url=parsed.image_url,
+                    prompt=parsed.prompt,
+                    generation_tier=parsed.generation_tier,
+                    generator_actor=config.actor,
+                    provider_name=parsed.provider_name,
+                    model_name=parsed.model_name,
+                    reference_uris=parsed.reference_uris,
+                    source_asset_uri=parsed.source_asset_uri,
+                    caption=parsed.caption,
+                    role=parsed.role,
+                    pin_to_board=parsed.pin_to_board,
+                    board_id=target_board_id,
+                    link_from=parsed.link_from,
+                    fulfills_request_id=parsed.fulfills_request_id,
+                    root=config.root,
+                )
+                db.commit()
+                state["run_id"] = target_run_id
+                if result.get("board_id"):
+                    state["board_id"] = result["board_id"]
+                return _ok_result({"ok": True, **result}, images=[result["uri"]], root=config.root)
+            except (LookupError, ValueError, BoardError, BoardToolError, BoardConflict) as exc:
+                db.rollback()
+                return _error_result(str(exc))
+
+    if name == "generate_image":
+        parsed = GenerateImageArgs.model_validate(raw_args)
+        with SessionLocal() as db:
+            target_run_id = _resolve_target_run_id(
+                db,
+                state,
+                parsed.run_id,
+                fulfills_request_id=parsed.fulfills_request_id,
+            )
+            if not target_run_id:
+                return _error_result("run_id is required (pass run_id or call select_run first)")
+            target_board_id = parsed.board_id or (
+                state.get("board_id") if target_run_id == state.get("run_id") else None
+            )
+            try:
+                result = generate_run_image(
+                    db,
+                    target_run_id,
+                    prompt=parsed.prompt,
+                    profile_id=parsed.profile_id,
+                    size=parsed.size,
+                    reference_uris=parsed.reference_uris,
+                    source_asset_uri=parsed.source_asset_uri,
+                    actor=config.actor,
+                    caption=parsed.caption,
+                    role=parsed.role,
+                    pin_to_board=parsed.pin_to_board,
+                    board_id=target_board_id,
+                    link_from=parsed.link_from,
+                    fulfills_request_id=parsed.fulfills_request_id,
+                    root=config.root,
+                )
+                db.commit()
+                state["run_id"] = target_run_id
+                if result.get("board_id"):
+                    state["board_id"] = result["board_id"]
+                return _ok_result({"ok": True, **result}, images=[result["uri"]], root=config.root)
+            except Exception as exc:
+                db.rollback()
+                return _error_result(str(exc))
+
+    if name in TOOL_SPECS:
+        explicit_run_id = raw_args.pop("run_id", None)
+        explicit_board_id = raw_args.pop("board_id", None)
+        with SessionLocal() as db:
+            target_run_id = _resolve_target_run_id(db, state, explicit_run_id)
+            if not target_run_id:
+                return _error_result("run_id is required (pass run_id or call select_run first)")
+            run = db.get(PipelineRun, target_run_id)
+            if run is None:
+                return _error_result(f"run '{target_run_id}' not found")
+            target_board_id = explicit_board_id or (
+                state.get("board_id") if target_run_id == state.get("run_id") else None
+            )
+            stage_task_id = f"{config.stage_task_id[:24]}-{uuid.uuid4().hex[:8]}"
+            try:
+                session = BoardToolSession(
+                    db,
+                    run,
+                    board_id=target_board_id,
+                    actor=config.actor,
+                    stage_task_id=stage_task_id,
+                )
+                result = session.execute(name, raw_args)
+                if not result.ok:
+                    db.rollback()
+                    return _error_result(result.error)
+                board = session.commit(summary=f"workbench {name}")
+                db.commit()
+            except BoardConflict as exc:
+                db.rollback()
+                return _error_result(f"board revision conflict: {exc}")
+            except IntegrityError:
+                db.rollback()
+                return _error_result("another writer saved this board at the same time; retry")
+            except (BoardToolError, BoardError) as exc:
+                db.rollback()
+                return _error_result(str(exc))
+            except Exception as exc:  # pragma: no cover
+                db.rollback()
+                logger.exception("workbench canvas tool %s failed", name)
+                return _error_result(f"{name} failed: {exc}")
+
+            state["run_id"] = run.id
+            created_tab = name == "create_board"
+            if name == "batch":
+                created_tab = any(
+                    entry.get("tool") == "create_board"
+                    and isinstance(entry.get("result"), dict)
+                    and entry["result"].get("ok")
+                    for entry in result.data.get("results", [])
+                )
+            if created_tab and session.board_id:
+                state["board_id"] = session.board_id
+
+            board_id = board.id if board is not None else session.board_id
+            revision = int(board.revision) if board is not None else 0
+            title = (board.title if board is not None else session.title) or ""
+            payload = {
+                "ok": True,
+                "run_id": run.id,
+                "result": result.as_dict(),
+                "images": list(result.images),
+                "revision": revision,
+                "board_id": board_id,
+                "board_title": title,
+                "actor": session.actor,
+            }
+            return _ok_result(payload, images=list(result.images), root=config.root)
+
+    return _error_result(f"unknown tool '{name}'")
+
+
+def build_server(config: WorkbenchMcpConfig) -> Server:
+    server: Server = Server(
+        SERVER_NAME,
+        version=SERVER_VERSION,
+        instructions=SERVER_INSTRUCTIONS,
+    )
+    state: dict[str, Any] = {
+        "run_id": config.run_id,
+        "board_id": config.board_id,
+    }
+
+    @server.list_tools()
+    async def _list_tools() -> list[Tool]:
+        return tool_definitions()
+
+    @server.call_tool()
+    async def _call_tool(name: str, arguments: dict[str, Any]) -> CallToolResult:
+        return call_tool(config, state, name, arguments)
+
+    return server
+
+
+async def serve(config: WorkbenchMcpConfig) -> None:
+    server = build_server(config)
+    async with stdio_server() as (read, write):
+        await server.run(read, write, server.create_initialization_options())
+
+
+def main(argv: list[str] | None = None) -> int:
+    logging.basicConfig(
+        level=os.environ.get("CRISPY_WORKBENCH_LOG_LEVEL", "WARNING").upper(),
+        stream=sys.stderr,
+    )
+    config = parse_args(argv)
+    prepare(config)
+    try:
+        asyncio.run(serve(config))
+    except KeyboardInterrupt:  # pragma: no cover
+        return 0
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
