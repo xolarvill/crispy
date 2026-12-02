@@ -3823,7 +3823,10 @@ def run_media_gallery(run_id: str, db: Session = Depends(get_db)) -> RunMediaRes
 
     if db.get(PipelineRun, run_id) is None:
         raise HTTPException(status_code=404, detail="run not found")
-    return RunMediaResponse(run_id=run_id, **run_media_summaries(db, [run_id], limit=None).get(run_id, {}))
+    return RunMediaResponse(
+        run_id=run_id,
+        **run_media_summaries(db, [run_id], limit=None, include_provenance=True).get(run_id, {}),
+    )
 
 
 def _gm_memory_item(row: GmMemory) -> GmMemoryItem:

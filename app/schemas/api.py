@@ -135,6 +135,8 @@ class RunMediaPreview(BaseModel):
     uri: str
     kind: Literal["image", "video"]
     source: Literal["generated", "input"]
+    asset_id: str | None = None
+    provenance: dict | None = None
 
 
 class RunMediaResponse(BaseModel):

@@ -5,7 +5,13 @@ from sqlalchemy.orm import Session
 from app.data.models import Artifact, VariantAsset
 
 
-def run_media_summaries(db: Session, run_ids: list[str], limit: int | None = 3) -> dict[str, dict]:
+def run_media_summaries(
+    db: Session,
+    run_ids: list[str],
+    limit: int | None = 3,
+    *,
+    include_provenance: bool = False,
+) -> dict[str, dict]:
     if not run_ids:
         return {}
     input_uri = func.lower(Artifact.uri)
@@ -52,4 +58,20 @@ def run_media_summaries(db: Session, run_ids: list[str], limit: int | None = 3) 
     for row in db.execute(query).mappings():
         summary = result.setdefault(row["run_id"], {"media_count": row["total"], "media_previews": []})
         summary["media_previews"].append({"uri": row["uri"], "kind": row["kind"], "source": "generated" if row["source_rank"] == 0 else "input"})
+    if include_provenance and result:
+        from app.services.media_generation import provenance_map_for_uris
+
+        for r_id, summary in result.items():
+            uris = [item["uri"] for item in summary["media_previews"] if item.get("uri")]
+            if not uris:
+                continue
+            prov_map = provenance_map_for_uris(db, r_id, uris)
+            for item in summary["media_previews"]:
+                matched = prov_map.get(item["uri"])
+                if matched:
+                    asset_id, provenance = matched
+                    if asset_id:
+                        item["asset_id"] = asset_id
+                    if provenance:
+                        item["provenance"] = provenance
     return result

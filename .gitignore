@@ -15,6 +15,7 @@ assets/
 *.db
 *.db-shm
 *.db-wal
+.crispy-secrets.json
 
 # Worktrees and superpowers
 .worktrees/

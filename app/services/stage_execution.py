@@ -23,6 +23,7 @@ from app.services.agent_api_configs import (
     with_fallback_image_config,
 )
 from app.services.boards import record_board_read
+from app.services.media_generation import _pick_backend_profile, resolve_api_key
 from app.services.reference_library import build_reference_bundle
 
 TraceEmitter = Callable[..., None]
@@ -198,11 +199,40 @@ def _run_divergence(context: StageExecutionContext) -> Any:
     )
 
 
+def _with_media_profile_image_runtime(db: Session, run: PipelineRun, runtime_config: dict) -> dict:
+    profile, _, _, _ = _pick_backend_profile(db, modality="image", run_id=run.id, require_key=True)
+    if profile is None:
+        return runtime_config
+    api_key = resolve_api_key(secret_ref=profile.secret_ref, api_key_env=profile.api_key_env)
+    if not api_key:
+        return runtime_config
+    updated = dict(runtime_config or {})
+    image_cfg = dict(updated.get("image") or {})
+    image_cfg["media_profile"] = {
+        "id": profile.id,
+        "name": profile.name,
+        "tier": profile.tier,
+        "protocol": profile.protocol,
+        "provider_name": profile.provider_name,
+        "model_name": profile.model_name,
+        "api_base_url": profile.api_base_url,
+        "api_key": api_key,
+        "supports_reference_images": bool(profile.supports_reference_images),
+        "default_size": profile.default_size,
+        "extra": dict(profile.extra or {}),
+    }
+    image_cfg.setdefault("provider_name", profile.provider_name)
+    image_cfg.setdefault("model_name", profile.model_name)
+    updated["image"] = image_cfg
+    return updated
+
+
 def _run_copy_image_generation(context: StageExecutionContext) -> Any:
     variants = VariantSet.model_validate(context.task.input_payload["variants"])
     intake_payload = context.task.input_payload.get("intake") or {}
     intake = ProductIntake.model_validate(intake_payload) if intake_payload else None
     reference_bundle = _reference_bundle(context)
+    runtime_config = _with_media_profile_image_runtime(context.db, context.run, context.runtime_config)
     return context.runtime.run_copy_image_generation(
         context.run.id,
         variants,
@@ -213,7 +243,7 @@ def _run_copy_image_generation(context: StageExecutionContext) -> Any:
         locale=context.run.locale,
         provider=context.provider_name,
         model=context.model_name,
-        runtime_config=context.runtime_config,
+        runtime_config=runtime_config,
         historical_references=reference_bundle["images"],
         operator_instructions=_operator_instructions(context),
     )
@@ -271,6 +301,7 @@ def _run_storyboard_image_generation(context: StageExecutionContext) -> Any:
         **runtime_config,
         "image": storyboard_image_runtime,
     }
+    runtime_config = _with_media_profile_image_runtime(context.db, context.run, runtime_config)
     reference_bundle = _reference_bundle(context)
     return context.runtime.run_storyboard_image_generation(
         context.run.id,
@@ -381,6 +412,7 @@ def _regenerate_copy_image_generation(context: RegenerationExecutionContext) -> 
     intake_payload = context.task.input_payload.get("intake") or {}
     intake = ProductIntake.model_validate(intake_payload) if intake_payload else None
     reference_bundle = _reference_bundle(context)
+    runtime_config = _with_media_profile_image_runtime(context.db, context.run, context.runtime_config)
     return context.runtime.run_copy_image_generation(
         context.run.id,
         context.get_single_variant_set(context.db, context.run.id, context.variant_id),
@@ -391,7 +423,7 @@ def _regenerate_copy_image_generation(context: RegenerationExecutionContext) -> 
         locale=context.run.locale,
         provider=context.provider_name,
         model=context.model_name,
-        runtime_config=context.runtime_config,
+        runtime_config=runtime_config,
         historical_references=reference_bundle["images"],
         operator_instructions=_payload_operator_instructions(context.task.input_payload),
     )
@@ -419,13 +451,14 @@ def _regenerate_video_scripting(context: RegenerationExecutionContext) -> Any:
 
 def _regenerate_storyboard_image_generation(context: RegenerationExecutionContext) -> Any:
     reference_bundle = _reference_bundle(context)
+    runtime_config = _with_media_profile_image_runtime(context.db, context.run, context.runtime_config)
     return context.runtime.run_storyboard_image_generation(
         context.run.id,
         context.get_single_script_pack(context.db, context.run.id, context.variant_id),
         creative_specs=context.task.input_payload.get("creative_specs", {}),
         provider=context.provider_name,
         model=context.model_name,
-        runtime_config=context.runtime_config,
+        runtime_config=runtime_config,
         historical_references=reference_bundle["frames"] or reference_bundle["images"],
         intake=ProductIntake.model_validate(context.task.input_payload["intake"]) if context.task.input_payload.get("intake") else None,
         planning=context.task.input_payload.get("planning"),

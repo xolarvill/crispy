@@ -12,14 +12,17 @@ import httpx
 
 from app.agents.persona_contracts import render_persona_prompt
 from app.providers.llm import (
+    GeneratedImage,
     GeneratedVideo,
     ImageGenRequest,
+    ImageGenResult,
     MultimodalChatRequest,
     ProviderRegistry,
     VideoGenRequest,
     decode_placeholder_png,
 )
 from app.providers.media import LocalMediaProvider
+from app.providers.media_gen import UniversalImageRequest, generate_image_with_profile
 from app.services.creative_specs import (
     get_dtc_site_review_hints,
     get_dtc_site_surface_strategy,
@@ -275,6 +278,47 @@ class AgentsRuntime:
         )
         return response.text, response.model_used, response.estimated_cost
 
+    def _decode_media_profile_refs(self, reference_image_urls: list[str] | None) -> tuple[list[tuple[bytes, str, str]], list[str]]:
+        local_refs: list[tuple[bytes, str, str]] = []
+        remote_urls: list[str] = []
+        for idx, raw in enumerate(reference_image_urls or []):
+            val = str(raw or "").strip()
+            if not val:
+                continue
+            if val.startswith("data:") and ";base64," in val:
+                header, b64_part = val.split(";base64,", 1)
+                mime = header.removeprefix("data:") or "image/png"
+                ext = mime.split("/")[-1].split(";")[0] or "png"
+                try:
+                    local_refs.append((base64.b64decode(b64_part), mime, f"ref_{idx}.{ext}"))
+                except Exception:
+                    continue
+            elif val.lower().startswith(("http://", "https://")):
+                remote_urls.append(val)
+            else:
+                path = Path(val)
+                if path.is_file():
+                    mime = mimetypes.guess_type(path.name)[0] or "image/png"
+                    local_refs.append((path.read_bytes(), mime, path.name))
+        return local_refs, remote_urls
+
+    def _media_profile_provenance(self, runtime_config: dict | None, prompt: str, model_used: str | None) -> dict | None:
+        mp = ((runtime_config or {}).get("image") or {}).get("media_profile")
+        if not isinstance(mp, dict) or not mp.get("id"):
+            return None
+        from app.services.media_generation import normalize_provenance
+
+        return normalize_provenance(
+            generation_tier=str(mp.get("tier") or "builtin"),
+            generator_actor=str(mp.get("name") or mp.get("provider_name") or "builtin"),
+            model_profile_id=str(mp.get("id")),
+            model_profile_name=str(mp.get("name") or ""),
+            provider_name=str(mp.get("provider_name") or ""),
+            provider_protocol=str(mp.get("protocol") or ""),
+            model_name=model_used or str(mp.get("model_name") or ""),
+            prompt=prompt,
+        )
+
     def _generate_image(
         self,
         *,
@@ -290,6 +334,62 @@ class AgentsRuntime:
     ):
         runtime = runtime_config or {}
         image_runtime = runtime.get("image") or {}
+        media_profile = image_runtime.get("media_profile")
+        if isinstance(media_profile, dict) and media_profile.get("api_key"):
+            provider_name = str(media_profile.get("provider_name") or fallback_provider)
+            model_name = str(media_profile.get("model_name") or fallback_model)
+            supports_refs = bool(media_profile.get("supports_reference_images", True))
+            local_refs, remote_urls = (
+                self._decode_media_profile_refs(reference_image_urls) if supports_refs else ([], [])
+            )
+            self._trace_provider_selection(
+                runtime_config,
+                capability="image_generation",
+                selected_provider=provider_name,
+                selected_model=model_name,
+                fallback_provider=fallback_provider,
+                fallback_model=fallback_model,
+                operation=mode,
+                reason=f"Using media model profile '{media_profile.get('name')}' ({media_profile.get('protocol')}).",
+                extra={
+                    "media_profile_id": media_profile.get("id"),
+                    "tier": media_profile.get("tier"),
+                    "protocol": media_profile.get("protocol"),
+                    "has_reference_images": bool(local_refs or remote_urls),
+                    "size": size or media_profile.get("default_size") or "1:1",
+                },
+            )
+            output = generate_image_with_profile(
+                protocol=str(media_profile.get("protocol") or "openai_images"),
+                model_name=model_name,
+                api_base_url=media_profile.get("api_base_url"),
+                api_key=str(media_profile.get("api_key")),
+                request=UniversalImageRequest(
+                    prompt=prompt,
+                    model_name=model_name,
+                    size=size or media_profile.get("default_size") or "1:1",
+                    n=1,
+                    reference_images=local_refs,
+                    reference_urls=remote_urls,
+                    extra=dict(media_profile.get("extra") or {}),
+                ),
+                extra=dict(media_profile.get("extra") or {}),
+            )
+            wrapped = ImageGenResult(
+                model_used=output.model_used or model_name,
+                images=[
+                    GeneratedImage(
+                        b64_json=base64.b64encode(raw).decode("ascii"),
+                        mime_type=mime,
+                        revised_prompt=output.revised_prompt,
+                    )
+                    for raw, mime in output.images
+                ],
+                estimated_cost=0.0,
+                raw_response=output.raw_response,
+            )
+            return wrapped, provider_name, (output.model_used or model_name)
+
         provider_name = image_runtime.get("provider_name") or fallback_provider
         model_name = image_runtime.get("model_name") or fallback_model
         api_base_url = image_runtime.get("api_base_url") or runtime.get("api_base_url")
@@ -2450,6 +2550,10 @@ class AgentsRuntime:
                 "visual_identity": visual_identity,
                 "product_truth_contract": product_truth,
             }
+            if prov := self._media_profile_provenance(runtime_config, prompt, image_model):
+                image_payload["provenance"] = prov
+                image_payload["model_profile_id"] = prov.get("model_profile_id")
+                image_payload["generation_tier"] = prov.get("generation_tier")
             image_payload["visual_qa"] = self._local_media_qa(
                 asset_type="image",
                 uri=image_uri,
@@ -2733,6 +2837,10 @@ class AgentsRuntime:
                 "visual_proof_spec": self._variant_visual_proof_spec(item),
                 "creative_leap_spec": dict(item.creative_leap_spec or {}),
             }
+            if prov := self._media_profile_provenance(runtime_config, image_prompt, image_model):
+                image_payload["provenance"] = prov
+                image_payload["model_profile_id"] = prov.get("model_profile_id")
+                image_payload["generation_tier"] = prov.get("generation_tier")
             image_payload["reference_source_count"] = len(historical_references or [])
             if image_source == "generation_error":
                 image_payload["visual_qa"] = {
@@ -3421,6 +3529,10 @@ class AgentsRuntime:
                         "visual_proof_spec": visual_proof_spec,
                         "creative_leap_spec": creative_leap_spec,
                     }
+                    if prov := self._media_profile_provenance(runtime_config, candidate_prompt, candidate_model):
+                        candidate_payload["provenance"] = prov
+                        candidate_payload["model_profile_id"] = prov.get("model_profile_id")
+                        candidate_payload["generation_tier"] = prov.get("generation_tier")
                     candidate_payload["visual_qa"] = self._local_media_qa(
                         asset_type="storyboard_frame",
                         uri=candidate_uri,
