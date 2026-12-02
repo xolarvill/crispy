@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   ChevronDown,
   ChevronLeft,
@@ -8,6 +8,7 @@ import {
   Image,
   LoaderCircle,
   Play,
+  RefreshCw,
   X,
 } from "lucide-react";
 import * as Dialog from "@radix-ui/react-dialog";
@@ -15,6 +16,17 @@ import { Button } from "./ui/button";
 import { IconButton } from "./console-controls";
 import { api, type Run, type RunMedia } from "../data";
 import { useI18n } from "../i18n";
+import {
+  cancelGenerationRequest,
+  createRunGenerationRequest,
+  fetchMediaModels,
+  fetchRunGenerationRequests,
+  formatProvenanceLabel,
+  isHarnessNativeProvenance,
+  reassignGenerationRequest,
+  type MediaGenerationRequest,
+  type MediaModelProfile,
+} from "../media-models";
 export type MediaPreviewOptions = {
   complete?: boolean;
   onSelect?: (media: RunMedia) => void;
@@ -189,6 +201,8 @@ export function RunMediaGallery({
   onSelect,
   saveTemplate,
   editVideo,
+  onChanged,
+  notify,
 }: {
   run: Run;
   initial: RunMedia;
@@ -199,13 +213,22 @@ export function RunMediaGallery({
   onSelect?: (media: RunMedia) => void;
   saveTemplate?: (run: Run, media: RunMedia) => void;
   editVideo?: (run: Run, media: RunMedia) => void;
+  onChanged?: () => void;
+  notify?: (text: string) => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [items, setItems] = useState(() => mediaFor(run)),
     [uri, setUri] = useState(initial.uri),
     [loading, setLoading] = useState(!demo && !complete),
     [error, setError] = useState(""),
     [retry, setRetry] = useState(0);
+  const [redrawOpen, setRedrawOpen] = useState(false);
+  const [redrawMode, setRedrawMode] = useState<"default" | "handoff" | "builtin">("default");
+  const [redrawPrompt, setRedrawPrompt] = useState("");
+  const [handoffActor, setHandoffActor] = useState("");
+  const [targetProfileId, setTargetProfileId] = useState("");
+  const [redrawBusy, setRedrawBusy] = useState(false);
+  const [redrawModels, setRedrawModels] = useState<MediaModelProfile[]>([]);
   const index = Math.max(
       0,
       items.findIndex((item) => item.uri === uri),
@@ -213,7 +236,7 @@ export function RunMediaGallery({
     active = items[index];
   const filmstrip = useSelectedMediaScroll(index);
   useEffect(() => {
-    if (demo || complete) return;
+    if (demo || (complete && retry === 0)) return;
     const controller = new AbortController();
     setLoading(true);
     setError("");
@@ -230,6 +253,81 @@ export function RunMediaGallery({
       });
     return () => controller.abort();
   }, [demo, run.id, retry, complete]);
+  useEffect(() => {
+    if (demo || !redrawOpen) return;
+    let cancelled = false;
+    fetchMediaModels("image", true)
+      .then((list) => {
+        if (cancelled) return;
+        setRedrawModels(list);
+        if (!targetProfileId && list.length) {
+          const def = list.find((m) => m.is_default) || list[0];
+          if (def) setTargetProfileId(def.id);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setRedrawModels([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [demo, redrawOpen]);
+  const provenanceLabel = formatProvenanceLabel(active?.provenance, locale);
+  const defaultIsHarness = isHarnessNativeProvenance(active?.provenance);
+  async function submitRedraw(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!active || !redrawPrompt.trim()) return;
+    setRedrawBusy(true);
+    setError("");
+    try {
+      const payload: Record<string, unknown> = {
+        prompt: redrawPrompt.trim(),
+        request_kind: "redraw",
+        source_asset_uri: active.uri,
+        source_asset_id: active.asset_id || null,
+        pin_to_board: true,
+      };
+      if (redrawMode === "handoff") {
+        const cleanActor = handoffActor.trim();
+        if (cleanActor) {
+          payload.preferred_actor = cleanActor;
+          payload.allow_any_actor = false;
+        } else {
+          payload.allow_any_actor = true;
+        }
+      } else if (redrawMode === "builtin") {
+        if (!targetProfileId) {
+          throw new Error(
+            t("Choose a custom image model first", "请先选择一个自定义生图模型"),
+          );
+        }
+        payload.target_profile_id = targetProfileId;
+      }
+      const res = await createRunGenerationRequest(run.id, payload);
+      setRedrawOpen(false);
+      setRedrawPrompt("");
+      onChanged?.();
+      if (res.generated && typeof res.generated.uri === "string") {
+        setUri(res.generated.uri);
+        setRetry((r) => r + 1);
+        notify?.(t("Redraw completed and pinned to board", "重绘完成并已贴入白板"));
+      } else {
+        const target =
+          res.request.preferred_actor ||
+          t("any available Agent", "任意可用 Agent");
+        notify?.(
+          t(
+            `Redraw queued for ${target} to claim`,
+            `已生成重绘请求，等待 ${target} 认领`,
+          ),
+        );
+      }
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setRedrawBusy(false);
+    }
+  }
   const touch = useRef<{ x: number; y: number } | null>(null);
   function choose(media: RunMedia) {
     setUri(media.uri);
@@ -277,10 +375,21 @@ export function RunMediaGallery({
                 {active?.source === "generated"
                   ? t("Generated assets", "生成素材")
                   : t("Reference assets", "参考素材")}
+                {provenanceLabel ? ` · ${provenanceLabel}` : ""}
                 {demo ? t(" · Demo", " · 演示") : ""}
               </span>
             </div>
             <div className="gallery-actions">
+              {!demo && active?.kind === "image" && (
+                <Button
+                  variant={redrawOpen ? "default" : "outline"}
+                  onClick={() => setRedrawOpen((v) => !v)}
+                  data-testid="redraw-media"
+                >
+                  <RefreshCw size={14} />
+                  {t("Redraw", "重绘")}
+                </Button>
+              )}
               {!demo && editVideo && active?.kind === "video" && <Button variant="outline" onClick={() => editVideo(run, active)} data-testid="edit-video">{t("Edit video", "编辑视频")}</Button>}
               {!demo && saveTemplate && active?.kind === "image" && (
                 <Button
@@ -305,11 +414,84 @@ export function RunMediaGallery({
           </div>
           {error && (
             <div className="gallery-error" role="alert">
-              <span>{t("Could not load the media list", "媒体列表加载失败")}</span>
+              <span>{error || t("Could not load the media list", "媒体列表加载失败")}</span>
               <Button variant="outline" onClick={() => setRetry((r) => r + 1)}>
                 {t("Retry", "重试")}
               </Button>
             </div>
+          )}
+          {!demo && redrawOpen && active?.kind === "image" && (
+            <form className="gallery-redraw-panel" onSubmit={submitRedraw}>
+              <div className="gallery-redraw-head">
+                <strong>{t("Redraw / iterate on this image", "基于当前图片重绘 / 迭代")}</strong>
+                <span className="muted">
+                  {defaultIsHarness
+                    ? t(
+                        `Default assigns to original creator (${active.provenance?.generator_actor || "Harness"}) to claim.`,
+                        `默认派回原出品方（${active.provenance?.generator_actor || "Harness"}）认领重绘。`,
+                      )
+                    : t(
+                        "Default re-runs immediately using the original model / configured fallback.",
+                        "默认使用原出品模型或已配置的内置/网关模型立即重绘。",
+                      )}
+                </span>
+              </div>
+              <div className="gallery-redraw-fields">
+                <input
+                  required
+                  value={redrawPrompt}
+                  placeholder={t(
+                    "Describe what to change or regenerate…",
+                    "描述修改要求或新的生图提示词…",
+                  )}
+                  onChange={(e) => setRedrawPrompt(e.target.value)}
+                />
+                <select
+                  value={redrawMode}
+                  onChange={(e) =>
+                    setRedrawMode(
+                      e.target.value as "default" | "handoff" | "builtin",
+                    )
+                  }
+                >
+                  <option value="default">
+                    {t("Default (original creator)", "默认（原出品方重绘）")}
+                  </option>
+                  <option value="handoff">
+                    {t("Hand off to another Agent", "转交其他 Agent 认领")}
+                  </option>
+                  <option value="builtin" disabled={!redrawModels.length}>
+                    {t("Run now with custom model", "改用自定义模型立即重绘")}
+                  </option>
+                </select>
+                {redrawMode === "handoff" && (
+                  <input
+                    value={handoffActor}
+                    placeholder={t(
+                      "Actor (optional, blank = any)",
+                      "指定 Agent（可选，留空=任意认领）",
+                    )}
+                    onChange={(e) => setHandoffActor(e.target.value)}
+                  />
+                )}
+                {redrawMode === "builtin" && (
+                  <select
+                    value={targetProfileId}
+                    onChange={(e) => setTargetProfileId(e.target.value)}
+                  >
+                    {redrawModels.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name} ({m.model_name})
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <Button type="submit" disabled={redrawBusy}>
+                  {redrawBusy && <LoaderCircle size={13} className="spin" />}
+                  {t("Submit", "提交重绘")}
+                </Button>
+              </div>
+            </form>
           )}
           <div
             className="media-gallery-stage"
@@ -413,7 +595,7 @@ export function TaskAssetWidget({
   refreshKey?: number;
   open: OpenPreview;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [items, setItems] = useState(() => mediaFor(run)),
     [uri, setUri] = useState(() => mediaFor(run)[0]?.uri || ""),
     [loading, setLoading] = useState(!demo),
@@ -584,7 +766,7 @@ export function TaskAssetWidget({
             <div className="reference-footer">
               <Image size={14} />
               <span>
-                {`${active.source === "generated" ? t("Generated assets", "生成素材") : t("Reference assets", "参考素材")}${active.kind === "video" ? t(" · Video", " · 视频") : ""}${demo ? t(" · Demo", " · 演示") : ""}`}
+                {`${active.source === "generated" ? t("Generated assets", "生成素材") : t("Reference assets", "参考素材")}${active.kind === "video" ? t(" · Video", " · 视频") : ""}${formatProvenanceLabel(active.provenance, locale) ? ` · ${formatProvenanceLabel(active.provenance, locale)}` : ""}${demo ? t(" · Demo", " · 演示") : ""}`}
               </span>
             </div>
           </div>
@@ -602,6 +784,191 @@ export function TaskAssetWidget({
             </span>
           </div>
         ))}
+    </section>
+  );
+}
+
+export function PendingRedrawPanel({
+  runId,
+  demo,
+  refreshKey = 0,
+  notify,
+  onUpdated,
+}: {
+  runId: string;
+  demo: boolean;
+  refreshKey?: number;
+  notify: (text: string) => void;
+  onUpdated: () => void;
+}) {
+  const { t } = useI18n();
+  const [requests, setRequests] = useState<MediaGenerationRequest[]>([]);
+  const [models, setModels] = useState<MediaModelProfile[]>([]);
+  const [selectedModel, setSelectedModel] = useState<Record<string, string>>({});
+  const [busyId, setBusyId] = useState("");
+
+  useEffect(() => {
+    if (demo) {
+      setRequests([]);
+      return;
+    }
+    let cancelled = false;
+    Promise.all([
+      fetchRunGenerationRequests(runId),
+      fetchMediaModels("image", true),
+    ])
+      .then(([reqs, list]) => {
+        if (cancelled) return;
+        setRequests(
+          reqs.filter((r) =>
+            ["pending", "claimed", "failed"].includes(r.status),
+          ),
+        );
+        setModels(list);
+      })
+      .catch(() => {
+        if (!cancelled) setRequests([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [runId, demo, refreshKey]);
+
+  if (!requests.length) return null;
+
+  const defaultModelId =
+    (models.find((m) => m.is_default) || models[0])?.id || "";
+
+  async function handleOpenAny(req: MediaGenerationRequest) {
+    setBusyId(req.id);
+    try {
+      await reassignGenerationRequest(req.id, { allow_any_actor: true });
+      notify(t("Opened redraw request to any Agent", "已放开为任意 Agent 可认领"));
+      onUpdated();
+    } catch (err) {
+      notify((err as Error).message);
+    } finally {
+      setBusyId("");
+    }
+  }
+
+  async function handleRunModel(req: MediaGenerationRequest) {
+    const profileId = selectedModel[req.id] || defaultModelId;
+    if (!profileId) return;
+    setBusyId(req.id);
+    try {
+      await reassignGenerationRequest(req.id, { target_profile_id: profileId });
+      notify(t("Redraw completed and pinned to board", "重绘完成并已贴入白板"));
+      onUpdated();
+    } catch (err) {
+      notify((err as Error).message);
+    } finally {
+      setBusyId("");
+    }
+  }
+
+  async function handleCancel(req: MediaGenerationRequest) {
+    setBusyId(req.id);
+    try {
+      await cancelGenerationRequest(req.id);
+      notify(t("Redraw request cancelled", "已取消重绘请求"));
+      onUpdated();
+    } catch (err) {
+      notify((err as Error).message);
+    } finally {
+      setBusyId("");
+    }
+  }
+
+  return (
+    <section
+      className="surface pending-redraw-panel"
+      aria-label={t("Pending redraw requests", "待处理重绘请求")}
+    >
+      <div className="section-toolbar">
+        <p>
+          {t("Pending redraw requests", "待认领 / 待处理重绘")}{" "}
+          <span className="muted">{requests.length}</span>
+        </p>
+      </div>
+      <div className="pending-redraw-list">
+        {requests.map((req) => {
+          const isBusy = busyId === req.id;
+          const activeModelId = selectedModel[req.id] || defaultModelId;
+          return (
+            <div key={req.id} className="pending-redraw-item">
+              <div className="pending-redraw-info">
+                <div className="pending-redraw-meta">
+                  <span className={`media-badge ${req.status === "failed" ? "warn" : "primary"}`}>
+                    {req.status === "claimed"
+                      ? t(`Claimed by ${req.claimed_by}`, `已由 ${req.claimed_by} 认领`)
+                      : req.status === "failed"
+                        ? t("Failed", "失败")
+                        : req.allow_any_actor
+                          ? t("Pending · Any Agent", "待认领 · 任意 Agent")
+                          : t(
+                              `Pending · ${req.preferred_actor || "Agent"}`,
+                              `待认领 · ${req.preferred_actor || "Agent"}`,
+                            )}
+                  </span>
+                </div>
+                <p>{req.prompt}</p>
+                {req.error_message && (
+                  <small className="error-text">{req.error_message}</small>
+                )}
+              </div>
+              <div className="pending-redraw-actions">
+                {!req.allow_any_actor && req.status === "pending" && (
+                  <Button
+                    variant="outline"
+                    disabled={isBusy}
+                    onClick={() => void handleOpenAny(req)}
+                  >
+                    {t("Open to any Agent", "放开认领")}
+                  </Button>
+                )}
+                {models.length > 0 && (
+                  <div className="pending-redraw-run">
+                    <select
+                      value={activeModelId}
+                      disabled={isBusy}
+                      onChange={(e) =>
+                        setSelectedModel((prev) => ({
+                          ...prev,
+                          [req.id]: e.target.value,
+                        }))
+                      }
+                    >
+                      {models.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.name}
+                        </option>
+                      ))}
+                    </select>
+                    <Button
+                      variant="outline"
+                      disabled={isBusy}
+                      onClick={() => void handleRunModel(req)}
+                    >
+                      {isBusy ? (
+                        <LoaderCircle size={13} className="spin" />
+                      ) : (
+                        t("Run now", "改用模型重绘")
+                      )}
+                    </Button>
+                  </div>
+                )}
+                <IconButton
+                  icon={X}
+                  label={t("Cancel request", "取消请求")}
+                  disabled={isBusy}
+                  onClick={() => void handleCancel(req)}
+                />
+              </div>
+            </div>
+          );
+        })}
+      </div>
     </section>
   );
 }

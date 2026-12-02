@@ -1,9 +1,12 @@
 import { currentLocale, pick, type Localized, type Locale } from "./i18n";
+import type { MediaProvenance } from "./media-models";
 
 export type RunMedia = {
   uri: string;
   kind: "image" | "video";
   source: "generated" | "input";
+  asset_id?: string | null;
+  provenance?: MediaProvenance | null;
 };
 export type BrandCreativeLayout = {
   ratio: "1:1" | "3:4" | "16:9";

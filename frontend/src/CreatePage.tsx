@@ -15,6 +15,11 @@ import { go } from "./navigation";
 import { PromptEditor } from "./PromptEditor";
 import { api, modeLabel, modes, type Run } from "./data";
 import { useI18n } from "./i18n";
+import {
+  demoMediaModels,
+  fetchMediaModels,
+  type MediaModelProfile,
+} from "./media-models";
 type Draft = {
   name: string;
   code: string;
@@ -86,6 +91,10 @@ export default function CreatePage({
     [error, setError] = useState("");
   const [imagePrompt, setImagePrompt] = useState("");
   const [useImagePrompt, setUseImagePrompt] = useState(false);
+  const [imageModelProfileId, setImageModelProfileId] = useState("");
+  const [imageModels, setImageModels] = useState<MediaModelProfile[]>(() =>
+    demo ? demoMediaModels.filter((m) => m.enabled) : [],
+  );
   const supportsImageDirection = ["copy_image_only", "full_multimodal", "dtc_site_image"].includes(draft.mode);
   const imageDirection = supportsImageDirection && useImagePrompt ? imagePrompt.trim() : "";
   const [files, setFiles] = useState<File[]>([]),
@@ -134,6 +143,23 @@ export default function CreatePage({
       });
     return () => controller.abort();
   }, [demo, draft.workspace, presetRefresh, locale]);
+  useEffect(() => {
+    if (demo) {
+      setImageModels(demoMediaModels.filter((m) => m.enabled));
+      return;
+    }
+    let cancelled = false;
+    fetchMediaModels("image", true)
+      .then((list) => {
+        if (!cancelled) setImageModels(list);
+      })
+      .catch(() => {
+        if (!cancelled) setImageModels([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [demo]);
   function selectFiles(selected: FileList | null) {
     if (!selected) return;
     const next = [...files, ...Array.from(selected)];
@@ -205,6 +231,9 @@ export default function CreatePage({
       creative_specs: {
         ...presets.find((p) => p.value === draft.preset)?.spec,
         ...(imageDirection && { image_direction: imageDirection }),
+        ...(imageModelProfileId && {
+          image_model_profile_id: imageModelProfileId,
+        }),
       },
       pipeline_mode: draft.mode,
       approval_mode: draft.approval,
@@ -443,6 +472,23 @@ export default function CreatePage({
                       ))}
                     </select>
                   </Field>
+                  {imageModels.length > 0 && (
+                    <Field label={t("Image model (optional)", "生图模型（可选覆盖）")}>
+                      <select
+                        value={imageModelProfileId}
+                        onChange={(e) => setImageModelProfileId(e.target.value)}
+                      >
+                        <option value="">
+                          {t("Follow global 3-tier routing policy", "跟随全局三级路由策略")}
+                        </option>
+                        {imageModels.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.name} ({m.model_name})
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                  )}
                 </div>
                 <div className="form-group">
                   <div className="form-row">

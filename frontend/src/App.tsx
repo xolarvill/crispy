@@ -20,6 +20,7 @@ import {
   RefreshCw,
   Search,
   Settings2,
+  Sliders,
   SlidersHorizontal,
   SwatchBook,
   X,
@@ -35,10 +36,12 @@ import { BrandCreativeStudio, type StudioTarget } from "./BrandCreativeStudio";
 import { BoardPanel } from "./BoardPanel";
 import OperationsPage from "./OperationsPage";
 import ShopsPage from "./ShopsPage";
+import MediaModelsPage from "./MediaModelsPage";
 import { AnimatedSelection, PolishedAsset, TabPanel } from "./components/polish";
 import { Breadcrumb, IconButton, Status } from "./components/console-controls";
 import { go } from "./navigation";
 import {
+  PendingRedrawPanel,
   RunMediaGallery,
   RunMediaStrip,
   TaskAssetWidget,
@@ -94,6 +97,7 @@ export default function App() {
     "data",
   ].find((name) => path === `/${name}`);
   const isShops = path.startsWith("/shops"),
+    isModels = path.startsWith("/models"),
     isNew = path === "/new",
     isAssets = path === "/assets",
     selectedId = path.startsWith("/tasks/")
@@ -107,13 +111,15 @@ export default function App() {
     ? `operation:${operation}:${demo}`
     : isShops
       ? `shops:${demo}`
-      : isNew
-        ? `new:${demo}`
-        : selectedId
-          ? `task:${selectedId}:${demo}`
-          : isAssets
-            ? `assets:${demo}`
-            : `tasks:${demo}`;
+      : isModels
+        ? `models:${demo}`
+        : isNew
+          ? `new:${demo}`
+          : selectedId
+            ? `task:${selectedId}:${demo}`
+            : isAssets
+              ? `assets:${demo}`
+              : `tasks:${demo}`;
   useEffect(() => {
     const update = () => {
       setPath(route());
@@ -165,22 +171,24 @@ export default function App() {
         ? labels[operation]
         : isShops
           ? t("Shops & credentials", "店铺与凭证")
-          : isNew
-            ? t("New task", "新建任务")
-            : selectedId
-              ? t("Task detail", "任务详情")
-              : isAssets
-                ? t("Product assets", "产品素材")
-                : t("Tasks", "任务")
+          : isModels
+            ? t("Media models", "媒体模型")
+            : isNew
+              ? t("New task", "新建任务")
+              : selectedId
+                ? t("Task detail", "任务详情")
+                : isAssets
+                  ? t("Product assets", "产品素材")
+                  : t("Tasks", "任务")
     } — the marketing workbench`;
-  }, [isNew, selectedId, isAssets, isShops, operation, t]);
+  }, [isNew, selectedId, isAssets, isShops, isModels, operation, t]);
   useEffect(() => {
     if (!toast) return;
     const timer = setTimeout(() => setToast(""), 3500);
     return () => clearTimeout(timer);
   }, [toast]);
   useEffect(() => {
-    if (demo || isShops || operation) {
+    if (demo || isShops || isModels || operation) {
       setLoading(false);
       return;
     }
@@ -196,9 +204,9 @@ export default function App() {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [demo, revision, isShops, operation]);
+  }, [demo, revision, isShops, isModels, operation]);
   useEffect(() => {
-    if (demo || isShops || operation) return;
+    if (demo || isShops || isModels || operation) return;
     let queued: number | undefined;
     const bump = () => {
       if (!document.hidden) setRevision((r) => r + 1);
@@ -230,7 +238,7 @@ export default function App() {
       document.removeEventListener("visibilitychange", onVisible);
       window.clearInterval(fallback);
     };
-  }, [demo, isShops, operation]);
+  }, [demo, isShops, isModels, operation]);
   useEffect(() => {
     setDetail(null);
     setDetailTab("board");
@@ -447,6 +455,15 @@ export default function App() {
           </nav>
           <div className="nav-bottom">
             <a
+              className={`nav-link ${isModels ? "active" : ""}`}
+              aria-current={isModels ? "page" : undefined}
+              href="#/models"
+              onClick={() => navigate("/models")}
+            >
+              <Sliders size={16} />
+              {t("Media models", "媒体模型")}
+            </a>
+            <a
               className={`nav-link ${isShops ? "active" : ""}`}
               aria-current={isShops ? "page" : undefined}
               href="#/shops"
@@ -549,7 +566,7 @@ export default function App() {
                 ease: [0.22, 1, 0.36, 1],
               }}
             >
-            {!isShops && !operation && (
+            {!isShops && !isModels && !operation && (
               <Breadcrumb
                 items={
                   selectedId || isNew
@@ -581,7 +598,7 @@ export default function App() {
                 }
               />
             )}
-            {error && !isShops && (
+            {error && !isShops && !isModels && (
               <div className="alert" role="alert">
                 <span>
                   {error} · {t("API at", "后端地址")} 127.0.0.1:8000
@@ -605,6 +622,12 @@ export default function App() {
               <ShopsPage
                 key={demo ? "demo" : "live"}
                 path={path}
+                demo={demo}
+                notify={setToast}
+              />
+            ) : isModels ? (
+              <MediaModelsPage
+                key={demo ? "demo" : "live"}
                 demo={demo}
                 notify={setToast}
               />
@@ -679,15 +702,24 @@ export default function App() {
                   </div>
                 </div>
                 {current && (
-                  <TaskAssetWidget
-                    key={`assets-${current.id}`}
-                    run={current}
-                    demo={demo}
-                    refreshKey={revision}
-                    open={(run, media, trigger, options) =>
-                      setPreview({ run, media, trigger, options })
-                    }
-                  />
+                  <>
+                    <TaskAssetWidget
+                      key={`assets-${current.id}`}
+                      run={current}
+                      demo={demo}
+                      refreshKey={revision}
+                      open={(run, media, trigger, options) =>
+                        setPreview({ run, media, trigger, options })
+                      }
+                    />
+                    <PendingRedrawPanel
+                      runId={current.id}
+                      demo={demo}
+                      refreshKey={revision}
+                      notify={setToast}
+                      onUpdated={() => setRevision((r) => r + 1)}
+                    />
+                  </>
                 )}
                 <div
                   className="resource-tabs"
@@ -1070,6 +1102,8 @@ export default function App() {
             demo={demo}
             complete={preview.options?.complete}
             onSelect={preview.options?.onSelect}
+            notify={setToast}
+            onChanged={() => setRevision((r) => r + 1)}
             saveTemplate={(run, media) => {
               setStudio({ kind: "asset", runId: run.id, uri: media.uri });
               setPreview(null);
