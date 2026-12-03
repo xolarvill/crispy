@@ -24,6 +24,14 @@ Workspace-wide stdio MCP server for collaborating across all Crispy runs, instru
 
 Set `--actor` to identify your harness (`antigravity`, `codex`, `claude-code`, etc.). This actor name is recorded on every ingested image's provenance and used for default redraw assignments.
 
+## Harness-First Creative Task Workflow (`TSK-xxx`)
+
+- **`get_task`**: When the human operator shares a short task code (e.g. `TSK-042`), call `get_task(task_ref="TSK-042")`. Returns the shop project context, structured Brief Cards from the canvas, attached/generated media, pending redraw requests, compiled board annotations, **and the rendered board snapshot image** (`ImageContent`) in one call.
+- **`create_task`**: When the operator starts from a raw chat idea, call `create_task(title=..., template_key="blank" | "social_post" | "product_hero" | "carousel" | "short_video", brief_cards=[...])` to create the task in the active shop project and receive its `TSK-xxx` code and `#/tasks/TSK-xxx` link.
+- **`list_tasks`**: Browse tasks across the workspace or filter by `workspace_project_id`, `status` (`draft`, `ready`, `in_progress`, `needs_review`, `done`), or `query`.
+- **`update_task`**: Update a task's `title` or lifecycle `status` (`in_progress` → `needs_review` → `done`).
+- **Canvas Brief Cards & Task Code Resolution**: Use `create_brief_card` and `update_brief_card` to structure agent proposals directly on the canvas (human-authored brief cards remain read-only). Every board and media tool accepts `TSK-xxx` codes as well as UUIDs.
+
 ## 3-Tier Image Generation Flow
 
 1. **Check active routing policy**: call `get_media_generation_policy`.

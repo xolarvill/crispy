@@ -594,3 +594,120 @@ def test_workbench_mcp_save_inspiration_remote_url_download_and_fallback(
     )
     assert not updated_carousel.isError
     assert _payload(updated_carousel)["item"]["media_count"] == 1
+
+
+def test_workbench_harness_task_workflow_and_snapshot_handoff(
+    client, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    secrets_path = tmp_path / "secrets.json"
+    monkeypatch.setenv("CRISPY_SECRETS_FILE", str(secrets_path))
+
+    cfg = WorkbenchMcpConfig(actor="codex", root=ROOT)
+    state: dict[str, str | None] = {"run_id": None, "board_id": None}
+
+    # 1. Agent creates a task directly from chat idea
+    created_res = call_tool(
+        cfg,
+        state,
+        "create_task",
+        {
+            "title": "Autumn Knitwear Launch",
+            "template_key": "social_post",
+            "goal": "Warm studio lookbook for launch post",
+            "status": "ready",
+        },
+    )
+    assert not created_res.isError
+    created = _payload(created_res)
+    code = created["task_code"]
+    assert code == "TSK-001"
+    assert created["status"] == "ready"
+    assert len(created["board"]["brief_cards"]) == 4
+
+    # 2. Save a snapshot PNG onto the board so get_task returns ImageContent
+    snapshot_b64 = base64.b64encode(_png_bytes((200, 160, 110))).decode("ascii")
+    board_payload = client.get(f"/runs/{code}/board").json()
+    save_resp = client.put(
+        f"/runs/{code}/board",
+        json={
+            "scene": board_payload["scene"],
+            "title": board_payload["title"],
+            "actor": "human",
+            "expected_revision": board_payload["revision"],
+            "snapshot": f"data:image/png;base64,{snapshot_b64}",
+        },
+    )
+    assert save_resp.status_code == 200
+
+    # 3. list_tasks & get_task by lowercase task code attach the snapshot PNG
+    listed_res = call_tool(cfg, state, "list_tasks", {"status": "ready", "query": "knitwear"})
+    assert not listed_res.isError
+    listed = _payload(listed_res)
+    assert [t["task_code"] for t in listed["tasks"]] == [code]
+
+    fresh_state: dict[str, str | None] = {"run_id": None, "board_id": None}
+    fetched_res = call_tool(
+        cfg,
+        fresh_state,
+        "get_task",
+        {"task_ref": code.lower(), "include_snapshot": True},
+    )
+    assert not fetched_res.isError
+    assert any(getattr(block, "type", None) == "image" for block in fetched_res.content)
+    fetched = _payload(fetched_res)
+    assert fetched["task_code"] == code
+    assert fetched["board"]["revision"] == 2
+    assert len(fetched["board"]["brief_cards"]) == 4
+
+    # 4. Update task status & add agent brief card + ingest generated image using TSK-001
+    updated_res = call_tool(
+        cfg,
+        fresh_state,
+        "update_task",
+        {"task_ref": code, "status": "in_progress"},
+    )
+    assert not updated_res.isError
+    assert _payload(updated_res)["status"] == "in_progress"
+
+    card_res = call_tool(
+        cfg,
+        fresh_state,
+        "create_brief_card",
+        {
+            "run_id": code,
+            "section": "copy",
+            "title": "Proposed Hooks",
+            "body": "Soft merino that breathes.",
+        },
+    )
+    assert not card_res.isError
+
+    gen_img = tmp_path / "autumn_draft.png"
+    gen_img.write_bytes(_png_bytes((150, 95, 65)))
+    ingest_res = call_tool(
+        cfg,
+        fresh_state,
+        "ingest_generated_image",
+        {
+            "run_id": code,
+            "local_path": str(gen_img),
+            "prompt": "Warm autumn knitwear editorial portrait",
+            "generation_tier": "harness_native",
+            "caption": "Draft v1",
+            "pin_to_board": True,
+        },
+    )
+    assert not ingest_res.isError
+    ingest_data = _payload(ingest_res)
+    assert fresh_state["run_id"] == created["id"]
+    assert ingest_data["board_node_id"]
+    assert created["id"] in ingest_data["uri"]
+
+    done_res = call_tool(
+        cfg,
+        fresh_state,
+        "update_task",
+        {"task_ref": code, "status": "needs_review"},
+    )
+    assert not done_res.isError
+    assert _payload(done_res)["status"] == "needs_review"

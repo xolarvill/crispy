@@ -17,7 +17,7 @@ Move collaboration out of pure text and onto the shared **hybrid Web Whiteboard 
 
 ## 3. Human-in-the-Loop & Progress Tracking Protocol
 
-1. **Read shared state before creating**: Inspect `list_runs` / `select_run`, `get_run_status`, `get_board`, `get_annotations`, `list_assets`, and `list_generation_requests` before generating new media or copy.
+1. **Read shared state before creating**: When given a task code (e.g. `TSK-042`), call `get_task("TSK-042")` first to read the shop context, structured Brief Cards, board annotations, media references, and rendered board snapshot in one call (or use `create_task` when starting from chat). Inspect `list_generation_requests` before generating new media or copy, and update task status via `update_task` (`in_progress` → `needs_review` → `done`).
 2. **Redraw & claim loop ("whoever produced it redraws it")**: Check `list_generation_requests` for pending redraws assigned to your actor (or unassigned), claim via `claim_generation_request`, produce the revised asset, and submit with `fulfills_request_id`.
 3. **3-Tier Image Generation Policy**:
    - Always call `get_media_generation_policy` before generating images.
@@ -35,7 +35,7 @@ Move collaboration out of pure text and onto the shared **hybrid Web Whiteboard 
 
 | Server | Command | Scope & Reference |
 | :--- | :--- | :--- |
-| `crispy-workbench` | `uv run python -m app.mcp.workbench --actor <actor>` | Workspace-wide runs, 18 typed board tools, 3-tier media & redraws, Inspiration Library ([docs/workbench-mcp.md](docs/workbench-mcp.md)) |
+| `crispy-workbench` | `uv run python -m app.mcp.workbench --actor <actor>` | Workspace-wide tasks (`create_task`, `get_task`, `update_task`, `TSK-xxx`), 20 typed board tools (incl. Brief Cards), 3-tier media & redraws, Inspiration Library ([docs/workbench-mcp.md](docs/workbench-mcp.md)) |
 | `boardwright` | `uv run python -m app.mcp.boardwright --run-id <id> --actor <actor>` | Single-run board-only MCP server ([docs/agent-board-tools.md](docs/agent-board-tools.md)) |
 | `videowright` | `uv run python -m app.mcp.videowright --actor <actor>` | Local timeline editing (integer microseconds), frame inspection, FFmpeg MP4 export ([docs/video-editor.md](docs/video-editor.md)) |
 

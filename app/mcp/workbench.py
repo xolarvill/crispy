@@ -48,8 +48,9 @@ from app.data.session import (  # noqa: E402
     switch_database_url,
 )
 from app.mcp.boardwright import _error_result, _image_contents  # noqa: E402
+from app.schemas.boards import BriefSection  # noqa: E402
 from app.services.board_tools import TOOL_SPECS, BoardToolError, BoardToolSession  # noqa: E402
-from app.services.boards import BoardConflict, BoardError, get_board, latest_board, run_boards  # noqa: E402
+from app.services.boards import BoardConflict, BoardError, get_board, latest_board, record_board_read, run_boards  # noqa: E402
 from app.services.inspirations import (  # noqa: E402
     InspirationValidationError,
     create_inspiration,
@@ -74,6 +75,14 @@ from app.services.projects import (  # noqa: E402
     set_active_project as set_active_workspace_project,
 )
 from app.services.run_media import run_media_summaries  # noqa: E402
+from app.services.tasks import (  # noqa: E402
+    build_task_handoff_bundle,
+    create_harness_task,
+    normalize_harness_status,
+    resolve_run_or_task,
+    serialize_task_summary,
+    update_harness_task,
+)
 
 logger = logging.getLogger("crispy.workbench_mcp")
 
@@ -81,28 +90,34 @@ SERVER_NAME = "crispy-workbench"
 SERVER_VERSION = "0.1.0"
 SERVER_INSTRUCTIONS = (
     "Workspace-wide MCP for Crispy marketing workbench.\n"
+    "Harness-first creative task workflow:\n"
+    "1. When the operator shares a task code (e.g. TSK-042), call get_task(task_ref='TSK-042') "
+    "to read the shop project context, structured brief cards, media references, compiled board "
+    "annotations, and the board snapshot image in one shot.\n"
+    "2. When the operator starts from a raw chat idea, call create_task(title=..., template_key=..., "
+    "brief_cards=[...]) in the active shop project and reply with the generated TSK-xxx code and URL.\n"
+    "3. Call update_task(task_ref=..., status='in_progress' | 'needs_review' | 'done') as work progresses. "
+    "All canvas tools (create_brief_card, update_brief_card, place_assets, create_note, compose, etc.) "
+    "and media tools accept TSK-xxx or UUID.\n"
     "3-tier image generation rule:\n"
-    "1. Call get_media_generation_policy before generating images.\n"
-    "2. If effective_mode is 'locked_profile', call Crispy's generate_image tool directly "
+    "4. Call get_media_generation_policy before generating images.\n"
+    "5. If effective_mode is 'locked_profile', call Crispy's generate_image tool directly "
     "(do not bypass the user's locked model).\n"
-    "3. In 'auto' mode: if your harness has native image generation (e.g. Antigravity / Codex), "
+    "6. In 'auto' mode: if your harness has native image generation (e.g. Antigravity / Codex), "
     "generate the image natively and call ingest_generated_image with generation_tier='harness_native'; "
     "else if an external image gateway/MCP is attached to your harness, generate there and call "
     "ingest_generated_image with generation_tier='external_gateway'; "
     "else call Crispy's generate_image tool.\n"
-    "4. Check list_generation_requests for pending redraw requests assigned to your actor "
+    "7. Check list_generation_requests for pending redraw requests assigned to your actor "
     "(or unassigned), claim with claim_generation_request, and pass fulfills_request_id when "
     "submitting the replacement image.\n"
     "Inspiration library (social post saver) rule:\n"
-    "5. When asked to archive a social media post or creative reference into Crispy's inspiration library, "
+    "8. When asked to archive a social media post or creative reference into Crispy's inspiration library, "
     "optionally call list_inspirations first to inspect existing categories/tags, then call save_inspiration "
-    "with title, optional prompt (omit or leave empty for visual-only references like movie posters or 3D "
-    "renders, and summarize/fill later via update_inspiration), direct media_url (or local_path/data_uri) "
-    "or media_items (for multi-image/video carousel posts), "
-    "credit_name, credit_url (the original post URL), category, tags, and notes. Remote HTTP media URLs are "
-    "downloaded locally by default (download_media=True) so social CDN links do not expire.\n"
+    "with title, optional prompt, direct media_url (or local_path/data_uri) or media_items, credit_name, "
+    "credit_url, category, tags, and notes.\n"
     "Shop project isolation rule:\n"
-    "6. Local shop context, research, drafts, and deliverables live under git-ignored projects/<id>/ folders "
+    "9. Local shop context, research, drafts, and deliverables live under git-ignored projects/<id>/ folders "
     "(modeled after projects/example/). Call list_projects / select_project / init_project to inspect or "
     "switch the active shop project, and never mix facts across different projects."
 )
@@ -183,7 +198,7 @@ def prepare(config: WorkbenchMcpConfig) -> None:
     init_db()
     if config.run_id:
         with SessionLocal() as db:
-            run = db.get(PipelineRun, config.run_id)
+            run = resolve_run_or_task(db, config.run_id)
             if run is None:
                 raise SystemExit(
                     f"workbench: run '{config.run_id}' not found in {get_active_database_url()}"
@@ -218,6 +233,65 @@ class InitProjectArgs(_McpArgs):
     channels: list[str] = Field(default_factory=list, description="Social/commerce channels.")
     activate: bool = Field(default=True, description="Switch active project to the new folder.")
     force: bool = Field(default=False, description="Overwrite an existing project.json manifest.")
+
+
+class ListTasksArgs(_McpArgs):
+    workspace_project_id: str = Field(default="", description="Optional shop project ID filter.")
+    status: Literal["", "draft", "ready", "in_progress", "needs_review", "done"] = Field(
+        default="", description="Optional harness status filter."
+    )
+    query: str = Field(default="", description="Optional substring filter on task code, title, or brief.")
+    limit: int = Field(default=30, ge=1, le=100)
+
+
+class McpBriefFieldInput(_McpArgs):
+    label: str = Field(min_length=1, max_length=80)
+    value: str = Field(default="", max_length=500)
+
+
+class McpBriefCardInput(_McpArgs):
+    section: BriefSection = "custom"
+    title: str = Field(min_length=1, max_length=120)
+    body: str = Field(default="", max_length=2000)
+    fields: list[McpBriefFieldInput] = Field(default_factory=list, max_length=20)
+
+
+class CreateTaskArgs(_McpArgs):
+    title: str = Field(min_length=1, max_length=200, description="Short task title or creative idea.")
+    template_key: Literal["blank", "social_post", "product_hero", "carousel", "short_video"] = Field(
+        default="blank", description="Starter brief template to seed on the canvas."
+    )
+    goal: str = Field(default="", max_length=2000, description="Optional top-level goal / creative direction.")
+    brief_cards: list[McpBriefCardInput] | None = Field(
+        default=None, description="Optional explicit brief cards (overrides template cards when provided)."
+    )
+    workspace_project_id: str | None = Field(
+        default=None, description="Optional shop project ID (defaults to active shop project)."
+    )
+    status: Literal["draft", "ready", "in_progress", "needs_review", "done"] = Field(
+        default="draft", description="Initial task lifecycle status."
+    )
+    inspiration_ids: list[str] = Field(
+        default_factory=list, max_length=20, description="Optional Inspiration Library IDs to pin onto the canvas."
+    )
+
+
+class GetTaskArgs(_McpArgs):
+    task_ref: str | None = Field(
+        default=None, description="Short task code (e.g. TSK-042) or UUID (defaults to selected task)."
+    )
+    board_id: str | None = Field(default=None, description="Optional board tab ID.")
+    include_snapshot: bool = Field(
+        default=True, description="Attach the rendered board snapshot PNG so you can inspect visual markups."
+    )
+
+
+class UpdateTaskArgs(_McpArgs):
+    task_ref: str | None = Field(
+        default=None, description="Short task code (e.g. TSK-042) or UUID (defaults to selected task)."
+    )
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    status: Literal["draft", "ready", "in_progress", "needs_review", "done"] | None = None
 
 
 class ListRunsArgs(_McpArgs):
@@ -401,6 +475,30 @@ _WORKBENCH_SPECS: list[tuple[str, type[BaseModel], bool, str]] = [
         "Initialize a new git-ignored shop project folder under projects/<project_id>/.",
     ),
     (
+        "list_tasks",
+        ListTasksArgs,
+        True,
+        "List creative tasks with short TSK-xxx codes, status, brief summaries, and media counts.",
+    ),
+    (
+        "create_task",
+        CreateTaskArgs,
+        False,
+        "Create a new canvas-first creative task in the active shop project and return its TSK-xxx code.",
+    ),
+    (
+        "get_task",
+        GetTaskArgs,
+        True,
+        "Read a task by TSK-xxx code or UUID: shop context, brief cards, media, board annotations, and snapshot image.",
+    ),
+    (
+        "update_task",
+        UpdateTaskArgs,
+        False,
+        "Update a task's title or harness lifecycle status (draft, ready, in_progress, needs_review, done).",
+    ),
+    (
         "list_runs",
         ListRunsArgs,
         True,
@@ -526,7 +624,8 @@ def _resolve_target_run_id(
     fulfills_request_id: str | None = None,
 ) -> str | None:
     if explicit_run_id and explicit_run_id.strip():
-        return explicit_run_id.strip()
+        resolved = resolve_run_or_task(db, explicit_run_id.strip())
+        return resolved.id if resolved is not None else explicit_run_id.strip()
     if fulfills_request_id:
         req = db.get(MediaGenerationRequest, fulfills_request_id)
         if req is not None:
@@ -678,6 +777,122 @@ def call_tool(
             root=config.root,
         )
 
+    if name == "list_tasks":
+        parsed = ListTasksArgs.model_validate(raw_args)
+        with SessionLocal() as db:
+            stmt = select(PipelineRun).order_by(desc(PipelineRun.updated_at), desc(PipelineRun.created_at))
+            if parsed.workspace_project_id.strip():
+                stmt = stmt.where(PipelineRun.workspace_project_id == parsed.workspace_project_id.strip())
+            rows = list(db.scalars(stmt.limit(parsed.limit * 2 if (parsed.status or parsed.query) else parsed.limit)).all())
+            media_map = run_media_summaries(db, [r.id for r in rows], limit=1) if rows else {}
+            status_filter = parsed.status.strip().lower()
+            needle = parsed.query.strip().lower()
+            items: list[dict[str, Any]] = []
+            for r in rows:
+                summary = serialize_task_summary(db, r, media_summary=media_map.get(r.id, {}))
+                if status_filter and normalize_harness_status(summary["raw_status"]) != status_filter:
+                    continue
+                if needle:
+                    haystack = " ".join(
+                        [
+                            str(summary.get("task_code") or ""),
+                            str(summary.get("title") or ""),
+                            str(summary.get("product_code") or ""),
+                            str(summary.get("brief_summary") or ""),
+                            str(summary.get("id") or ""),
+                        ]
+                    ).lower()
+                    if needle not in haystack:
+                        continue
+                items.append(summary)
+                if len(items) >= parsed.limit:
+                    break
+            return _ok_result(
+                {"ok": True, "selected_run_id": state.get("run_id"), "tasks": items},
+                root=config.root,
+            )
+
+    if name == "create_task":
+        parsed = CreateTaskArgs.model_validate(raw_args)
+        with SessionLocal() as db:
+            try:
+                brief_cards = (
+                    [c.model_dump() for c in parsed.brief_cards]
+                    if parsed.brief_cards is not None
+                    else None
+                )
+                run, board = create_harness_task(
+                    db,
+                    title=parsed.title,
+                    template_key=parsed.template_key,
+                    workspace_project_id=parsed.workspace_project_id,
+                    goal=parsed.goal,
+                    brief_cards=brief_cards,
+                    initial_status=parsed.status,
+                    actor=f"agent:{config.actor}",
+                    inspiration_ids=parsed.inspiration_ids,
+                    root=config.root,
+                )
+                db.commit()
+                db.refresh(run)
+                bundle = build_task_handoff_bundle(db, run, board_id=board.id, root=config.root)
+            except (LookupError, ValueError) as exc:
+                db.rollback()
+                return _error_result(str(exc))
+            state["run_id"] = run.id
+            state["board_id"] = board.id
+            return _ok_result({"ok": True, **bundle}, root=config.root)
+
+    if name == "get_task":
+        parsed = GetTaskArgs.model_validate(raw_args)
+        with SessionLocal() as db:
+            target_ref = (parsed.task_ref or "").strip() or state.get("run_id")
+            if not target_ref:
+                return _error_result("task_ref is required (pass a TSK-xxx code or call select_run/create_task first)")
+            run = resolve_run_or_task(db, str(target_ref))
+            if run is None:
+                return _error_result(f"task '{target_ref}' not found")
+            board_id = (parsed.board_id or "").strip() or None
+            if board_id and get_board(db, run.id, board_id) is None:
+                return _error_result(f"board '{board_id}' does not belong to task '{run.task_code or run.id}'")
+            bundle = build_task_handoff_bundle(db, run, board_id=board_id, root=config.root)
+            resolved_board_id = bundle["board"].get("id")
+            if resolved_board_id:
+                record_board_read(
+                    db,
+                    run,
+                    actor=config.actor,
+                    revision=int(bundle["board"].get("revision") or 0),
+                    payload={"source": "workbench.get_task"},
+                )
+                db.commit()
+            state["run_id"] = run.id
+            if resolved_board_id:
+                state["board_id"] = resolved_board_id
+            snapshot_uri = str(bundle["board"].get("snapshot_uri") or "").strip()
+            images = [snapshot_uri] if (parsed.include_snapshot and snapshot_uri) else None
+            return _ok_result({"ok": True, **bundle}, images=images, root=config.root)
+
+    if name == "update_task":
+        parsed = UpdateTaskArgs.model_validate(raw_args)
+        with SessionLocal() as db:
+            target_ref = (parsed.task_ref or "").strip() or state.get("run_id")
+            if not target_ref:
+                return _error_result("task_ref is required (pass a TSK-xxx code or call select_run/create_task first)")
+            run = resolve_run_or_task(db, str(target_ref))
+            if run is None:
+                return _error_result(f"task '{target_ref}' not found")
+            try:
+                update_harness_task(db, run, title=parsed.title, status=parsed.status)
+                db.commit()
+                db.refresh(run)
+                bundle = build_task_handoff_bundle(db, run, root=config.root)
+            except ValueError as exc:
+                db.rollback()
+                return _error_result(str(exc))
+            state["run_id"] = run.id
+            return _ok_result({"ok": True, **bundle}, root=config.root)
+
     if name == "list_runs":
         parsed = ListRunsArgs.model_validate(raw_args)
         with SessionLocal() as db:
@@ -690,7 +905,10 @@ def call_tool(
                 runs = [
                     r
                     for r in runs
-                    if needle in (r.product_code or "").lower() or needle in r.id.lower()
+                    if needle in (r.task_code or "").lower()
+                    or needle in (r.title or "").lower()
+                    or needle in (r.product_code or "").lower()
+                    or needle in r.id.lower()
                 ]
             run_ids = [r.id for r in runs]
             media_map = run_media_summaries(db, run_ids, limit=1) if run_ids else {}
@@ -711,6 +929,10 @@ def call_tool(
                 items.append(
                     {
                         "id": r.id,
+                        "task_code": r.task_code,
+                        "title": r.title or r.product_code,
+                        "task_mode": r.task_mode or "pipeline",
+                        "workspace_project_id": r.workspace_project_id,
                         "product_code": r.product_code,
                         "status": r.status,
                         "pipeline_mode": r.pipeline_mode,
@@ -729,7 +951,7 @@ def call_tool(
     if name == "select_run":
         parsed = SelectRunArgs.model_validate(raw_args)
         with SessionLocal() as db:
-            run = db.get(PipelineRun, parsed.run_id.strip())
+            run = resolve_run_or_task(db, parsed.run_id.strip())
             if run is None:
                 return _error_result(f"run '{parsed.run_id}' not found")
             board_id = (parsed.board_id or "").strip() or None
@@ -748,6 +970,10 @@ def call_tool(
                     "ok": True,
                     "run": {
                         "id": run.id,
+                        "task_code": run.task_code,
+                        "title": run.title or run.product_code,
+                        "task_mode": run.task_mode or "pipeline",
+                        "workspace_project_id": run.workspace_project_id,
                         "product_code": run.product_code,
                         "status": run.status,
                         "pipeline_mode": run.pipeline_mode,
@@ -762,16 +988,20 @@ def call_tool(
     if name == "get_media_generation_policy":
         parsed = GetMediaPolicyArgs.model_validate(raw_args)
         with SessionLocal() as db:
-            target_run_id = parsed.run_id or state.get("run_id")
+            target_run_id = _resolve_target_run_id(db, state, parsed.run_id)
             route = resolve_effective_image_route(db, run_id=target_run_id, modality=parsed.modality)
             return _ok_result({"ok": True, **route}, root=config.root)
 
     if name == "list_generation_requests":
         parsed = ListGenerationRequestsArgs.model_validate(raw_args)
         with SessionLocal() as db:
+            filter_run_id: str | None = None
+            if parsed.run_id and parsed.run_id.strip():
+                resolved_run = resolve_run_or_task(db, parsed.run_id.strip())
+                filter_run_id = resolved_run.id if resolved_run is not None else parsed.run_id.strip()
             rows = list_generation_requests(
                 db,
-                run_id=(parsed.run_id or "").strip() or None,
+                run_id=filter_run_id,
                 status=parsed.status or None,
                 actor=config.actor if parsed.for_me_only else None,
                 include_unassigned=True,
@@ -1095,8 +1325,8 @@ def call_tool(
         with SessionLocal() as db:
             target_run_id = _resolve_target_run_id(db, state, explicit_run_id)
             if not target_run_id:
-                return _error_result("run_id is required (pass run_id or call select_run first)")
-            run = db.get(PipelineRun, target_run_id)
+                return _error_result("run_id is required (pass run_id, task code, or call get_task/select_run first)")
+            run = resolve_run_or_task(db, target_run_id)
             if run is None:
                 return _error_result(f"run '{target_run_id}' not found")
             target_board_id = explicit_board_id or (

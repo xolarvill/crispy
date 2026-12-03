@@ -172,7 +172,7 @@ def test_mcp_lists_all_canvas_tools(client):
 
     names = [tool.name for tool in result.tools]
     assert names == list(TOOL_SPECS)
-    assert len(names) == 18
+    assert len(names) == 20
 
     by_name = {tool.name: tool for tool in result.tools}
     for spec in TOOL_SPECS.values():
