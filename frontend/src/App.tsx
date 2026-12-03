@@ -22,6 +22,7 @@ import {
   Settings2,
   Sliders,
   SlidersHorizontal,
+  Sparkles,
   SwatchBook,
   X,
   type LucideIcon,
@@ -34,6 +35,7 @@ import { LocaleSwitch, formatDateTime, useI18n } from "./i18n";
 import CreatePage from "./CreatePage";
 import { BrandCreativeStudio, type StudioTarget } from "./BrandCreativeStudio";
 import { BoardPanel } from "./BoardPanel";
+import InspirationsPage from "./InspirationsPage";
 import OperationsPage from "./OperationsPage";
 import ShopsPage from "./ShopsPage";
 import MediaModelsPage from "./MediaModelsPage";
@@ -98,6 +100,7 @@ export default function App() {
   ].find((name) => path === `/${name}`);
   const isShops = path.startsWith("/shops"),
     isModels = path.startsWith("/models"),
+    isInspirations = path === "/inspirations",
     isNew = path === "/new",
     isAssets = path === "/assets",
     selectedId = path.startsWith("/tasks/")
@@ -113,13 +116,15 @@ export default function App() {
       ? `shops:${demo}`
       : isModels
         ? `models:${demo}`
-        : isNew
-          ? `new:${demo}`
-          : selectedId
-            ? `task:${selectedId}:${demo}`
-            : isAssets
-              ? `assets:${demo}`
-              : `tasks:${demo}`;
+        : isInspirations
+          ? `inspirations:${demo}`
+          : isNew
+            ? `new:${demo}`
+            : selectedId
+              ? `task:${selectedId}:${demo}`
+              : isAssets
+                ? `assets:${demo}`
+                : `tasks:${demo}`;
   useEffect(() => {
     const update = () => {
       setPath(route());
@@ -173,22 +178,24 @@ export default function App() {
           ? t("Shops & credentials", "店铺与凭证")
           : isModels
             ? t("Media models", "媒体模型")
-            : isNew
-              ? t("New task", "新建任务")
-              : selectedId
-                ? t("Task detail", "任务详情")
-                : isAssets
-                  ? t("Product assets", "产品素材")
-                  : t("Tasks", "任务")
+            : isInspirations
+              ? t("Inspiration library", "灵感库")
+              : isNew
+                ? t("New task", "新建任务")
+                : selectedId
+                  ? t("Task detail", "任务详情")
+                  : isAssets
+                    ? t("Product assets", "产品素材")
+                    : t("Tasks", "任务")
     } — the marketing workbench`;
-  }, [isNew, selectedId, isAssets, isShops, isModels, operation, t]);
+  }, [isNew, selectedId, isAssets, isInspirations, isShops, isModels, operation, t]);
   useEffect(() => {
     if (!toast) return;
     const timer = setTimeout(() => setToast(""), 3500);
     return () => clearTimeout(timer);
   }, [toast]);
   useEffect(() => {
-    if (demo || isShops || isModels || operation) {
+    if (demo || isShops || isModels || isInspirations || operation) {
       setLoading(false);
       return;
     }
@@ -204,9 +211,9 @@ export default function App() {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [demo, revision, isShops, isModels, operation]);
+  }, [demo, revision, isShops, isModels, isInspirations, operation]);
   useEffect(() => {
-    if (demo || isShops || isModels || operation) return;
+    if (demo || isShops || isModels || isInspirations || operation) return;
     let queued: number | undefined;
     const bump = () => {
       if (!document.hidden) setRevision((r) => r + 1);
@@ -238,7 +245,7 @@ export default function App() {
       document.removeEventListener("visibilitychange", onVisible);
       window.clearInterval(fallback);
     };
-  }, [demo, isShops, isModels, operation]);
+  }, [demo, isShops, isModels, isInspirations, operation]);
   useEffect(() => {
     setDetail(null);
     setDetailTab("board");
@@ -400,27 +407,31 @@ export default function App() {
               [
                 ["/tasks", t("Tasks", "任务"), Layers],
                 ["/assets", t("Product assets", "产品素材"), Image],
+                ["/inspirations", t("Inspiration library", "灵感库"), Sparkles],
               ] as [string, string, LucideIcon][]
-            ).map(([target, label, Icon]) => (
-              <a
-                href={`#${target}`}
-                className={`nav-link ${(target === "/tasks" && !isAssets && !isShops && !operation) || (target === "/assets" && isAssets) ? "active" : ""}`}
-                aria-current={
-                  (target === "/tasks" &&
-                    !isAssets &&
-                    !isShops &&
-                    !operation) ||
-                  (target === "/assets" && isAssets)
-                    ? "page"
-                    : undefined
-                }
-                key={target}
-                onClick={() => navigate(target)}
-              >
-                <Icon size={16} />
-                {label}
-              </a>
-            ))}
+            ).map(([target, label, Icon]) => {
+              const isItemActive =
+                (target === "/tasks" &&
+                  !isAssets &&
+                  !isInspirations &&
+                  !isShops &&
+                  !isModels &&
+                  !operation) ||
+                (target === "/assets" && isAssets) ||
+                (target === "/inspirations" && isInspirations);
+              return (
+                <a
+                  href={`#${target}`}
+                  className={`nav-link ${isItemActive ? "active" : ""}`}
+                  aria-current={isItemActive ? "page" : undefined}
+                  key={target}
+                  onClick={() => navigate(target)}
+                >
+                  <Icon size={16} />
+                  {label}
+                </a>
+              );
+            })}
             <div className="nav-section separated">
               {t("Insights & operations", "洞察与运营")}
             </div>
@@ -592,13 +603,15 @@ export default function App() {
                         {
                           label: isAssets
                             ? t("Product assets", "产品素材")
-                            : t("Tasks", "任务"),
+                            : isInspirations
+                              ? t("Inspiration library", "灵感库")
+                              : t("Tasks", "任务"),
                         },
                       ]
                 }
               />
             )}
-            {error && !isShops && !isModels && (
+            {error && !isShops && !isModels && !isInspirations && (
               <div className="alert" role="alert">
                 <span>
                   {error} · {t("API at", "后端地址")} 127.0.0.1:8000
@@ -627,6 +640,12 @@ export default function App() {
               />
             ) : isModels ? (
               <MediaModelsPage
+                key={demo ? "demo" : "live"}
+                demo={demo}
+                notify={setToast}
+              />
+            ) : isInspirations ? (
+              <InspirationsPage
                 key={demo ? "demo" : "live"}
                 demo={demo}
                 notify={setToast}

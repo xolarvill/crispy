@@ -1,35 +1,39 @@
 import { useEffect, useState } from "react";
-import { LayoutTemplate, RefreshCw } from "lucide-react";
+import * as Dialog from "@radix-ui/react-dialog";
+import { LayoutTemplate, RefreshCw, Sparkles, X } from "lucide-react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { api, type BrandCreativeSummary } from "./data";
-import { Field } from "./components/console-controls";
+import { Field, IconButton } from "./components/console-controls";
+import { InspirationLibrary } from "./components/InspirationLibrary";
 import { Button } from "./components/ui/button";
-import { promptTemplates } from "./prompt-templates";
-import { pick, useI18n } from "./i18n";
+import { useI18n } from "./i18n";
 
 export function PromptEditor({
   demo,
   prompt,
   onChange,
+  onPickPrompt,
   workspace,
   onUseTemplate,
 }: {
   demo: boolean;
   prompt: string;
   onChange: (value: string) => void;
+  onPickPrompt?: (value: string) => void;
   workspace?: string;
   onUseTemplate?: (templateId: string, workspace: string) => void;
 }) {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
+  const reduced = useReducedMotion() ?? false;
   const [idea, setIdea] = useState("");
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [hasResult, setHasResult] = useState(false);
-  const [selection, setSelection] = useState(0);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const [creatives, setCreatives] = useState<BrandCreativeSummary[]>([]);
   const [creativeId, setCreativeId] = useState("");
   const [creativeError, setCreativeError] = useState("");
   const [creativeRefresh, setCreativeRefresh] = useState(0);
-  const selected = promptTemplates[selection];
   const selectedCreative = creatives.find((item) => item.id === creativeId);
 
   useEffect(() => {
@@ -91,27 +95,24 @@ export function PromptEditor({
 
   return (
     <details className="surface prompt-editor">
-      <summary>{t("Image prompt expansion & template library", "画面提示词扩写与模板库")}</summary>
+      <summary>{t("Image prompt expansion & inspiration library", "画面提示词扩写与灵感库")}</summary>
       <div className="form-group">
-        <details className="prompt-library">
-          <summary>{t("Browse prompt templates", "浏览提示词模板库")}</summary>
-          <div className="prompt-library-body">
-            <Field label={t("Choose a template", "选择模板")}>
-              <select value={selection} onChange={(e) => setSelection(Number(e.target.value))}>
-                {promptTemplates.map((template, index) => (
-                  <option key={template.title.en} value={index}>{pick(template.title, locale)}</option>
-                ))}
-              </select>
-            </Field>
-            <p className="muted">{pick(selected.use, locale)}</p>
-            <p className="prompt-preview">{pick(selected.prompt, locale)}</p>
-            <Button variant="outline" disabled={busy} onClick={() => {
-              onChange(pick(selected.prompt, locale));
-              setHasResult(true);
-              setStatus(t("Template loaded — edit the full prompt below", "模板已载入，可编辑下方的完整提示词"));
-            }}>{prompt.trim() ? t("Replace the current prompt with this template", "用此模板替换当前提示词") : t("Use this template", "使用此模板")}</Button>
+        <div className="inspiration-picker-trigger">
+          <div className="inspiration-picker-trigger-copy">
+            <strong>{t("Inspiration library", "视觉灵感库")}</strong>
+            <small>
+              {t(
+                "Browse image & video references by category and pick a prompt directly.",
+                "按分类浏览图片与视频参考卡片，挑选或复制提示词到当前任务。",
+              )}
+            </small>
           </div>
-        </details>
+          <Button type="button" variant="outline" onClick={() => setPickerOpen(true)}>
+            <Sparkles size={14} />
+            {t("Pick from inspiration library", "打开灵感库挑选提示词")}
+          </Button>
+        </div>
+
         <details className="prompt-library brand-library">
           <summary>{t("Brand templates · reuse a finished layout", "品牌模板库 · 从成品复用版式")}</summary>
           <div className="prompt-library-body">
@@ -189,22 +190,107 @@ export function PromptEditor({
             )}
           </div>
         </details>
+
         <Field label={t("Image idea", "画面想法")}>
-          <textarea rows={2} maxLength={4000} value={idea} disabled={busy}
+          <textarea
+            rows={2}
+            maxLength={4000}
+            value={idea}
+            disabled={busy}
             placeholder={t("e.g. a noodle shop still lit on a rainy street in Chengdu, woodcut style", "例如：雨后的成都街头，一家还亮着灯的面馆，版画风格")}
-            onChange={(e) => { setIdea(e.target.value); setStatus(""); }} />
+            onChange={(e) => {
+              setIdea(e.target.value);
+              setStatus("");
+            }}
+          />
         </Field>
         <Button variant="outline" disabled={demo || busy || !idea.trim()} onClick={expand}>
           {busy ? t("Expanding…", "正在扩写…") : t("Expand prompt", "扩写提示词")}
         </Button>
         {demo && <small>{t("Switch to the local API to expand prompts with a text model.", "切换到本地 API 模式后可调用文本模型扩写。")}</small>}
-        {hasResult && <Field label={t("Full prompt", "完整提示词")}>
-          <textarea rows={6} value={prompt} disabled={busy}
-            onChange={(e) => { onChange(e.target.value); setStatus(""); }} />
-        </Field>}
-        {prompt && <Button variant="outline" onClick={copy}>{t("Copy prompt", "复制提示词")}</Button>}
+        {hasResult && (
+          <Field label={t("Full prompt", "完整提示词")}>
+            <textarea
+              rows={6}
+              value={prompt}
+              disabled={busy}
+              onChange={(e) => {
+                onChange(e.target.value);
+                setStatus("");
+              }}
+            />
+          </Field>
+        )}
+        {prompt && (
+          <Button variant="outline" onClick={copy}>
+            {t("Copy prompt", "复制提示词")}
+          </Button>
+        )}
         {status && <span role="status">{status}</span>}
       </div>
+
+      <Dialog.Root open={pickerOpen} onOpenChange={setPickerOpen}>
+        <AnimatePresence>
+          {pickerOpen && (
+            <Dialog.Portal forceMount>
+              <Dialog.Overlay asChild>
+                <motion.div
+                  className="inspiration-dialog-overlay"
+                  initial={reduced ? false : { opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={reduced ? { opacity: 0 } : { opacity: 0 }}
+                  transition={{ duration: reduced ? 0 : 0.18 }}
+                />
+              </Dialog.Overlay>
+              <Dialog.Content asChild>
+                <motion.div
+                  className="inspiration-picker-drawer"
+                  initial={reduced ? false : { x: 40, opacity: 0 }}
+                  animate={{ x: 0, opacity: 1 }}
+                  exit={reduced ? { opacity: 0 } : { x: 40, opacity: 0 }}
+                  transition={{ duration: reduced ? 0 : 0.22, ease: [0.22, 1, 0.36, 1] }}
+                >
+                  <div className="inspiration-drawer-header">
+                    <div>
+                      <Dialog.Title className="inspiration-drawer-title">
+                        {t("Inspiration library · pick a prompt", "灵感库 · 挑选提示词")}
+                      </Dialog.Title>
+                      <Dialog.Description className="inspiration-drawer-desc">
+                        {t(
+                          "Select “Use prompt” to load it into this task, or copy any prompt directly.",
+                          "点击「选用提示词」将文本填入当前任务，或直接复制使用。",
+                        )}
+                      </Dialog.Description>
+                    </div>
+                    <Dialog.Close asChild>
+                      <IconButton icon={X} label={t("Close library", "关闭灵感库")} />
+                    </Dialog.Close>
+                  </div>
+
+                  <div className="inspiration-drawer-body">
+                    <InspirationLibrary
+                      mode="picker"
+                      demo={demo}
+                      onPickPrompt={(item) => {
+                        onChange(item.prompt);
+                        onPickPrompt?.(item.prompt);
+                        setHasResult(true);
+                        setPickerOpen(false);
+                        setStatus(
+                          t(
+                            `Loaded prompt from “${item.title}”`,
+                            `已从灵感库载入「${item.title}」的提示词`,
+                          ),
+                        );
+                      }}
+                    />
+                  </div>
+                </motion.div>
+              </Dialog.Content>
+            </Dialog.Portal>
+          )}
+        </AnimatePresence>
+      </Dialog.Root>
     </details>
   );
 }

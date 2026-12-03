@@ -344,6 +344,10 @@ export default function CreatePage({
         demo={demo}
         prompt={imagePrompt}
         onChange={setImagePrompt}
+        onPickPrompt={(text) => {
+          setImagePrompt(text);
+          setUseImagePrompt(true);
+        }}
         workspace={draft.workspace.trim()}
         onUseTemplate={onUseTemplate}
       />
