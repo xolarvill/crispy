@@ -1,7 +1,7 @@
 from sqlalchemy import event
 
+from app.data import session as db_session
 from app.data.models import Artifact, RunVariant, VariantAsset
-from app.data.session import SessionLocal, engine
 
 
 def create_run(client, code):
@@ -18,7 +18,7 @@ def create_run(client, code):
 def test_run_list_previews_are_batched_deduplicated_and_exclude_failed_media(client):
     run_id = create_run(client, 'MEDIA-1')
     other_id = create_run(client, 'MEDIA-2')
-    with SessionLocal() as db:
+    with db_session.SessionLocal() as db:
         variant = RunVariant(run_id=run_id, variant_id='v1')
         db.add(variant)
         db.flush()
@@ -48,11 +48,12 @@ def test_run_list_previews_are_batched_deduplicated_and_exclude_failed_media(cli
     def count_selects(_conn, _cursor, statement, _params, _context, _many):
         if statement.lstrip().upper().startswith('SELECT'):
             statements.append(statement)
-    event.listen(engine, 'before_cursor_execute', count_selects)
+    active_engine = db_session.engine
+    event.listen(active_engine, 'before_cursor_execute', count_selects)
     try:
         response = client.get('/runs')
     finally:
-        event.remove(engine, 'before_cursor_execute', count_selects)
+        event.remove(active_engine, 'before_cursor_execute', count_selects)
     assert response.status_code == 200
     rows = {row['id']: row for row in response.json()}
     assert rows[run_id]['media_count'] == 5
