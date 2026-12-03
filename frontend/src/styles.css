@@ -772,9 +772,9 @@ dd {
 }
 .asset-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 25px;
-  padding: 22px 0;
+  grid-template-columns: repeat(auto-fill, minmax(min(290px, 100%), 1fr));
+  gap: 16px;
+  padding: 16px 0;
 }
 .material-index .index-toolbar {
   padding: 0 0 17px;
@@ -783,10 +783,11 @@ dd {
 .asset-tile > video,
 .asset-placeholder {
   width: 100%;
-  height: 290px;
+  height: auto;
+  aspect-ratio: 4 / 3;
   object-fit: contain;
   background: #f0f1f3;
-  padding: 15px;
+  padding: 8px;
   border: 1px solid var(--border);
   border-radius: 4px;
   display: flex;
@@ -1091,9 +1092,6 @@ dd {
   .creation-steps li:not(:last-child):after {
     margin: 0 10px;
   }
-  .asset-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
   .page-title {
     font-size: 20px;
   }
@@ -1354,12 +1352,12 @@ dd {
     font-size: 10px;
   }
   .asset-grid {
-    gap: 20px 14px;
+    gap: 14px;
   }
   .asset-tile > img,
   .asset-tile > video,
   .asset-placeholder {
-    height: 210px;
+    aspect-ratio: 4 / 3;
     padding: 8px;
   }
   .asset-tile strong {

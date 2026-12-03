@@ -283,7 +283,7 @@
 
 .inspiration-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(290px, 100%), 1fr));
   gap: 16px;
 }
 
@@ -644,27 +644,16 @@
   font-size: 12px;
 }
 
-/* Bottom: Credits, Category, Tags, Notes, Manage actions */
+/* Bottom: Credits, Category, Tags, Manage actions */
 .inspiration-card-footer {
   display: grid;
-  grid-template-rows: 34px 24px 28px;
+  grid-template-rows: 24px 28px;
   gap: 8px;
   padding: 11px 14px 12px;
   border-top: 1px solid var(--border);
   background: #fcfbfa;
   flex: 1 0 auto;
   align-content: start;
-}
-
-.inspiration-card-notes {
-  height: 34px;
-  font-size: 11.5px;
-  line-height: 17px;
-  color: var(--muted-foreground);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
 }
 
 .inspiration-tag-row {

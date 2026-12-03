@@ -1014,11 +1014,8 @@ export function InspirationLibrary({
                       )}
                     </div>
 
-                    {/* Bottom: Metadata — Notes, Category, Single-line Tags (+N), Credits, Manage actions */}
+                    {/* Bottom: Metadata — Category, Single-line Tags (+N), Credits, Manage actions */}
                     <footer className="inspiration-card-footer">
-                      <p className="inspiration-card-notes" title={item.notes || undefined}>
-                        {item.notes}
-                      </p>
                       <div className="inspiration-tag-row">
                         <span className="inspiration-category-chip">{item.category}</span>
                         {item.tags.slice(0, 2).map((tag) => {
