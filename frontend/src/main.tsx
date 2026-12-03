@@ -6,6 +6,7 @@ import "./styles.css";
 import "./surface.css";
 import "./media.css";
 import "./board.css";
+import "./inspirations.css";
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <I18nProvider>
