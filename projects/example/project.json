@@ -1,0 +1,15 @@
+{
+  "project": {
+    "id": "example",
+    "name": "Example Shop",
+    "shop_name": "",
+    "url": "",
+    "industry_code": "general",
+    "market": "US",
+    "locale": "en-US",
+    "created_at": "",
+    "description": "Distributable example shop scaffold. Run init or create a new project in the workbench under projects/<id>/ for real shop data (git-ignored).",
+    "channels": []
+  },
+  "notes": ""
+}

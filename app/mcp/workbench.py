@@ -67,6 +67,12 @@ from app.services.media_generation import (  # noqa: E402
     resolve_effective_image_route,
     serialize_generation_request,
 )
+from app.services.projects import (  # noqa: E402
+    discover_projects as discover_workspace_projects,
+    get_active_project_id as get_active_workspace_project_id,
+    init_project as init_workspace_project,
+    set_active_project as set_active_workspace_project,
+)
 from app.services.run_media import run_media_summaries  # noqa: E402
 
 logger = logging.getLogger("crispy.workbench_mcp")
@@ -94,7 +100,11 @@ SERVER_INSTRUCTIONS = (
     "renders, and summarize/fill later via update_inspiration), direct media_url (or local_path/data_uri) "
     "or media_items (for multi-image/video carousel posts), "
     "credit_name, credit_url (the original post URL), category, tags, and notes. Remote HTTP media URLs are "
-    "downloaded locally by default (download_media=True) so social CDN links do not expire."
+    "downloaded locally by default (download_media=True) so social CDN links do not expire.\n"
+    "Shop project isolation rule:\n"
+    "6. Local shop context, research, drafts, and deliverables live under git-ignored projects/<id>/ folders "
+    "(modeled after projects/example/). Call list_projects / select_project / init_project to inspect or "
+    "switch the active shop project, and never mix facts across different projects."
 )
 
 
@@ -186,6 +196,28 @@ def prepare(config: WorkbenchMcpConfig) -> None:
 
 class _McpArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+
+class ListProjectsArgs(_McpArgs):
+    pass
+
+
+class SelectProjectArgs(_McpArgs):
+    project_id: str = Field(min_length=1, description="Shop project folder ID under projects/ to activate.")
+
+
+class InitProjectArgs(_McpArgs):
+    project_id: str = Field(min_length=1, description="Lowercase slug ID (e.g. acme-skincare).")
+    name: str = Field(default="", description="Human-readable project/shop display name.")
+    shop_name: str = Field(default="", description="Matching Crispy Workspace shop name.")
+    url: str = Field(default="", description="Storefront URL.")
+    industry_code: str = Field(default="general", description="Industry code.")
+    market: str = Field(default="US", description="Target market.")
+    locale: str = Field(default="en-US", description="Default locale.")
+    description: str = Field(default="", description="Short shop description.")
+    channels: list[str] = Field(default_factory=list, description="Social/commerce channels.")
+    activate: bool = Field(default=True, description="Switch active project to the new folder.")
+    force: bool = Field(default=False, description="Overwrite an existing project.json manifest.")
 
 
 class ListRunsArgs(_McpArgs):
@@ -350,6 +382,24 @@ class DeleteInspirationArgs(_McpArgs):
 
 
 _WORKBENCH_SPECS: list[tuple[str, type[BaseModel], bool, str]] = [
+    (
+        "list_projects",
+        ListProjectsArgs,
+        True,
+        "List local shop project folders under projects/ and the active project ID.",
+    ),
+    (
+        "select_project",
+        SelectProjectArgs,
+        False,
+        "Switch the active local shop project (persisted to .runtime/active-project.json).",
+    ),
+    (
+        "init_project",
+        InitProjectArgs,
+        False,
+        "Initialize a new git-ignored shop project folder under projects/<project_id>/.",
+    ),
     (
         "list_runs",
         ListRunsArgs,
@@ -561,6 +611,72 @@ def call_tool(
     arguments: dict[str, Any],
 ) -> CallToolResult:
     raw_args = dict(arguments or {})
+
+    if name == "list_projects":
+        ListProjectsArgs.model_validate(raw_args)
+        projects_root = config.root / "projects"
+        runtime_dir = config.root / ".runtime"
+        projects = discover_workspace_projects(projects_root=projects_root, runtime_dir=runtime_dir)
+        active_id = get_active_workspace_project_id(projects_root=projects_root, runtime_dir=runtime_dir)
+        return _ok_result(
+            {"ok": True, "active_project_id": active_id, "count": len(projects), "projects": projects},
+            root=config.root,
+        )
+
+    if name == "select_project":
+        parsed = SelectProjectArgs.model_validate(raw_args)
+        projects_root = config.root / "projects"
+        runtime_dir = config.root / ".runtime"
+        try:
+            project = set_active_workspace_project(
+                parsed.project_id.strip(),
+                projects_root=projects_root,
+                runtime_dir=runtime_dir,
+            )
+        except (ValueError, FileNotFoundError) as exc:
+            return _error_result(str(exc))
+        return _ok_result(
+            {
+                "ok": True,
+                "active_project_id": project["id"],
+                "project": project,
+                "projects": discover_workspace_projects(projects_root=projects_root, runtime_dir=runtime_dir),
+            },
+            root=config.root,
+        )
+
+    if name == "init_project":
+        parsed = InitProjectArgs.model_validate(raw_args)
+        projects_root = config.root / "projects"
+        runtime_dir = config.root / ".runtime"
+        try:
+            project = init_workspace_project(
+                parsed.project_id.strip(),
+                name=parsed.name,
+                shop_name=parsed.shop_name,
+                url=parsed.url,
+                industry_code=parsed.industry_code,
+                market=parsed.market,
+                locale=parsed.locale,
+                description=parsed.description,
+                channels=parsed.channels,
+                activate=parsed.activate,
+                force=parsed.force,
+                projects_root=projects_root,
+                runtime_dir=runtime_dir,
+            )
+        except (ValueError, FileExistsError) as exc:
+            return _error_result(str(exc))
+        active_id = get_active_workspace_project_id(projects_root=projects_root, runtime_dir=runtime_dir)
+        return _ok_result(
+            {
+                "ok": True,
+                "active_project_id": active_id,
+                "project": project,
+                "projects": discover_workspace_projects(projects_root=projects_root, runtime_dir=runtime_dir),
+            },
+            root=config.root,
+        )
 
     if name == "list_runs":
         parsed = ListRunsArgs.model_validate(raw_args)

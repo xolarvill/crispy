@@ -30,3 +30,12 @@ tutorial
 
 # Generated, scoped third-party video styles (npm run predev/prebuild).
 frontend/src/video-twick.generated.css
+
+# Shop project workspaces stay local. Keep only the distributable example scaffold.
+.runtime/
+projects/*/
+!projects/example/
+!projects/example/**
+!projects/example/**/.gitkeep
+projects/example/.DS_Store
+projects/**/.runtime/

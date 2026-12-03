@@ -27,7 +27,7 @@ Move collaboration out of pure text and onto the shared **hybrid Web Whiteboard 
      - **Tier 2 (External gateway)**: If an external image MCP/gateway is attached, generate there and call `ingest_generated_image` with `generation_tier="external_gateway"`.
      - **Tier 3 (Built-in fallback)**: Otherwise call Crispy's `generate_image` tool.
 4. **Approval & publishing gates**: Respect run approval modes (`manual`, `semi_auto`, `full_auto`). Never publish externally, send campaigns, or overwrite human-approved copy/media without explicit authorization.
-5. **Shared context & memory hygiene**: Reuse shop-scoped research, `GmMemory`, and the Inspiration Library (`list_inspirations`, `save_inspiration`). Never mix facts across different shops or treat expired/conflicted research as confirmed truth.
+5. **Shared context & memory hygiene**: Reuse shop-scoped research, `GmMemory`, and the Inspiration Library (`list_inspirations`, `save_inspiration`). Keep per-shop local files isolated under `projects/<id>/` (modeled on tracked `projects/example/`; real shop folders are git-ignored) and switch via `list_projects` / `select_project` / `init_project`. Never mix facts across different shops or treat expired/conflicted research as confirmed truth.
 
 ## 4. MCP Toolbelt & Local Marketing Skills
 
@@ -64,7 +64,7 @@ mcp: stdio servers (workbench, boardwright, videowright) sharing SQLite & local 
 ### Key Directories & Models
 
 - **Backend**: `app/api/` (HTTP routes), `app/services/` (boards, board tools, media generation, inspirations, video editing/rendering, runs, research), `app/mcp/` (stdio MCP servers), `app/agents/` (registry & runtime), `app/orchestrator/` (pipeline state machine & workers), `app/data/` (SQLAlchemy models & session), `app/integrations/` (Shopify, Meta, Notion, Tavily, Firecrawl).
-- **Frontend & Assets**: `frontend/src/` (React workbench console, instruction board, studio, video editor, inspirations, calendar, shops/models), `personas/` (versioned stage prompts), `skills/` (local marketing playbooks), `docs/` (architecture & MCP guides).
+- **Frontend & Assets**: `frontend/src/` (React workbench console, instruction board, studio, video editor, inspirations, calendar, shops/models), `projects/example/` (distributable shop workspace template; real `projects/<id>/` shops stay local and git-ignored), `personas/` (versioned stage prompts), `skills/` (local marketing playbooks), `docs/` (architecture & MCP guides).
 - **Core Models**: `Workspace`, `Product`, `Campaign`, `PipelineRun`, `StageTask`, `InstructionBoard`, `RunVariant`, `VariantAsset`, `MediaGenerationRequest`, `Inspiration`, `VideoProject`, `GmMemory`, `ResearchTask`, `ContentSchedule`.
 
 ### Pipeline & Approval Modes

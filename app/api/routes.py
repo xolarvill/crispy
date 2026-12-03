@@ -6083,3 +6083,75 @@ def _daily_revenue_trend(snapshots: list) -> list[dict]:
         daily[day] += float((s.metrics or {}).get("revenue", 0))
     sorted_days = sorted(daily.keys())[-14:]
     return [{"date": d, "revenue": round(daily[d], 2)} for d in sorted_days]
+
+
+class WorkspaceProjectCreateRequest(_PydanticBaseModel):
+    project_id: str
+    name: str = ""
+    shop_name: str = ""
+    url: str = ""
+    industry_code: str = "general"
+    market: str = "US"
+    locale: str = "en-US"
+    description: str = ""
+    channels: list[str] = []
+    activate: bool = True
+
+
+class WorkspaceProjectSelectRequest(_PydanticBaseModel):
+    project_id: str
+
+
+@router.get("/workspace-projects")
+def list_workspace_projects() -> dict:
+    from app.services import projects as workspace_projects
+
+    return {
+        "active_project_id": workspace_projects.get_active_project_id(),
+        "projects": workspace_projects.discover_projects(),
+    }
+
+
+@router.post("/workspace-projects", status_code=201)
+def create_workspace_project(payload: WorkspaceProjectCreateRequest) -> dict:
+    from app.services import projects as workspace_projects
+
+    try:
+        created = workspace_projects.init_project(
+            payload.project_id,
+            name=payload.name,
+            shop_name=payload.shop_name,
+            url=payload.url,
+            industry_code=payload.industry_code,
+            market=payload.market,
+            locale=payload.locale,
+            description=payload.description,
+            channels=payload.channels,
+            activate=payload.activate,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FileExistsError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {
+        "active_project_id": workspace_projects.get_active_project_id(),
+        "project": created,
+        "projects": workspace_projects.discover_projects(),
+    }
+
+
+@router.put("/workspace-projects/active")
+def select_workspace_project(payload: WorkspaceProjectSelectRequest) -> dict:
+    from app.services import projects as workspace_projects
+
+    try:
+        project = workspace_projects.set_active_project(payload.project_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {
+        "active_project_id": project["id"],
+        "project": project,
+        "projects": workspace_projects.discover_projects(),
+    }

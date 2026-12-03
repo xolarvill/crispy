@@ -55,6 +55,16 @@ import { RunStatusPill } from "./components/run-status";
 import type { RunMedia } from "./data";
 import type { VideoTarget } from "./video-data";
 const VideoStudio = lazy(() => import("./VideoEditor"));
+type WorkspaceProject = {
+  id: string;
+  name: string;
+  shop_name?: string;
+  url?: string;
+  industry_code?: string;
+  is_example?: boolean;
+  active?: boolean;
+  valid_state?: boolean;
+};
 function route() {
   const path = (location.hash.slice(1) || "/tasks").split("?")[0];
   return path === "/research" ? "/product-research" : path;
@@ -92,7 +102,16 @@ export default function App() {
     [busy, setBusy] = useState(false),
     [mobileNav, setMobileNav] = useState(false),
     [detailTab, setDetailTab] = useState("board"),
-    [settingsOpen, setSettingsOpen] = useState(false);
+    [settingsOpen, setSettingsOpen] = useState(false),
+    [workspaceProjects, setWorkspaceProjects] = useState<WorkspaceProject[]>(() => [
+      { id: "example", name: "Example Shop", is_example: true, active: true, valid_state: true },
+    ]),
+    [activeProjectId, setActiveProjectId] = useState("example"),
+    [projectCreateOpen, setProjectCreateOpen] = useState(false),
+    [newProjectId, setNewProjectId] = useState(""),
+    [newProjectName, setNewProjectName] = useState(""),
+    [newProjectShop, setNewProjectShop] = useState(""),
+    [projectBusy, setProjectBusy] = useState(false);
   const operation = [
     "product-research",
     "competitor-research",
@@ -196,6 +215,36 @@ export default function App() {
     const timer = setTimeout(() => setToast(""), 3500);
     return () => clearTimeout(timer);
   }, [toast]);
+  useEffect(() => {
+    if (demo) {
+      setWorkspaceProjects([
+        {
+          id: "example",
+          name: t("Example Shop", "示例店铺"),
+          is_example: true,
+          active: true,
+          valid_state: true,
+        },
+      ]);
+      setActiveProjectId("example");
+      setProjectCreateOpen(false);
+      return;
+    }
+    const controller = new AbortController();
+    api<{ active_project_id: string | null; projects: WorkspaceProject[] }>(
+      "/workspace-projects",
+      { signal: controller.signal },
+    )
+      .then((data) => {
+        const list = (data.projects || []).filter((p) => p.valid_state !== false);
+        setWorkspaceProjects(list);
+        setActiveProjectId(data.active_project_id || list[0]?.id || "");
+      })
+      .catch(() => {
+        // Keep existing state if the project endpoint is unavailable.
+      });
+    return () => controller.abort();
+  }, [demo, locale]);
   useEffect(() => {
     if (demo || isShops || isModels || isInspirations || operation) {
       setLoading(false);
@@ -312,6 +361,88 @@ export default function App() {
     go(next);
     setMobileNav(false);
   }
+  async function switchProject(nextId: string) {
+    if (!nextId || nextId === activeProjectId) return;
+    if (demo) {
+      setActiveProjectId(nextId);
+      setWorkspaceProjects((prev) =>
+        prev.map((p) => ({ ...p, active: p.id === nextId })),
+      );
+      setToast(t(`Switched project to ${nextId}`, `已切换项目：${nextId}`));
+      return;
+    }
+    setProjectBusy(true);
+    try {
+      const data = await api<{
+        active_project_id: string | null;
+        projects: WorkspaceProject[];
+      }>("/workspace-projects/active", {
+        method: "PUT",
+        body: JSON.stringify({ project_id: nextId }),
+      });
+      const list = (data.projects || []).filter((p) => p.valid_state !== false);
+      setWorkspaceProjects(list);
+      setActiveProjectId(data.active_project_id || nextId);
+      setToast(t(`Switched project to ${nextId}`, `已切换项目：${nextId}`));
+    } catch (e) {
+      setToast((e as Error).message);
+    } finally {
+      setProjectBusy(false);
+    }
+  }
+  async function createProject(e: React.FormEvent) {
+    e.preventDefault();
+    const id = newProjectId.trim().toLowerCase();
+    if (!id) return;
+    const displayName = newProjectName.trim() || id;
+    if (demo) {
+      const item: WorkspaceProject = {
+        id,
+        name: displayName,
+        shop_name: newProjectShop.trim(),
+        active: true,
+        valid_state: true,
+      };
+      setWorkspaceProjects((prev) => [
+        ...prev.filter((p) => p.id !== id).map((p) => ({ ...p, active: false })),
+        item,
+      ]);
+      setActiveProjectId(id);
+      setNewProjectId("");
+      setNewProjectName("");
+      setNewProjectShop("");
+      setProjectCreateOpen(false);
+      setToast(t(`Created demo project ${id}`, `已创建演示项目：${id}`));
+      return;
+    }
+    setProjectBusy(true);
+    try {
+      const data = await api<{
+        active_project_id: string | null;
+        projects: WorkspaceProject[];
+      }>("/workspace-projects", {
+        method: "POST",
+        body: JSON.stringify({
+          project_id: id,
+          name: displayName,
+          shop_name: newProjectShop.trim(),
+          activate: true,
+        }),
+      });
+      const list = (data.projects || []).filter((p) => p.valid_state !== false);
+      setWorkspaceProjects(list);
+      setActiveProjectId(data.active_project_id || id);
+      setNewProjectId("");
+      setNewProjectName("");
+      setNewProjectShop("");
+      setProjectCreateOpen(false);
+      setToast(t(`Created project ${id}`, `已创建并切换至项目：${id}`));
+    } catch (e) {
+      setToast((e as Error).message);
+    } finally {
+      setProjectBusy(false);
+    }
+  }
   useEffect(() => {
     if (demo) setRuns(demoRuns(locale));
   }, [locale, demo]);
@@ -399,6 +530,76 @@ export default function App() {
               <strong>crispy</strong>
             </span>
           </a>
+          <div className="project-switcher">
+            <div className="project-switcher-row">
+              <FolderClosed size={15} />
+              <select
+                aria-label={t("Active project", "当前店铺项目")}
+                value={activeProjectId}
+                disabled={projectBusy || workspaceProjects.length === 0}
+                onChange={(e) => switchProject(e.target.value)}
+              >
+                {workspaceProjects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name && p.name !== p.id ? `${p.name} (${p.id})` : p.id}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="project-switcher-add"
+                aria-label={t("New project", "新建项目")}
+                aria-expanded={projectCreateOpen}
+                title={t("New shop project", "新建店铺项目")}
+                onClick={() => setProjectCreateOpen((open) => !open)}
+              >
+                <Plus size={14} />
+              </button>
+            </div>
+            {projectCreateOpen && (
+              <form className="project-create-form" onSubmit={createProject}>
+                <input
+                  type="text"
+                  required
+                  pattern="[a-z0-9][a-z0-9-]*"
+                  placeholder={t("slug (e.g. acme-shop)", "目录 ID（如 acme-shop）")}
+                  aria-label={t("Project slug", "项目目录 ID")}
+                  value={newProjectId}
+                  onChange={(e) => setNewProjectId(e.target.value)}
+                />
+                <input
+                  type="text"
+                  placeholder={t("Display name", "店铺名称")}
+                  aria-label={t("Project display name", "项目显示名称")}
+                  value={newProjectName}
+                  onChange={(e) => setNewProjectName(e.target.value)}
+                />
+                <input
+                  type="text"
+                  placeholder={t("Workspace shop (optional)", "关联店铺名（可选）")}
+                  aria-label={t("Workspace shop name", "关联店铺名")}
+                  value={newProjectShop}
+                  onChange={(e) => setNewProjectShop(e.target.value)}
+                />
+                <div className="project-create-actions">
+                  <button
+                    type="button"
+                    className="project-create-cancel"
+                    onClick={() => setProjectCreateOpen(false)}
+                  >
+                    {t("Cancel", "取消")}
+                  </button>
+                  <button
+                    type="submit"
+                    className="project-create-submit"
+                    disabled={projectBusy || !newProjectId.trim()}
+                  >
+                    {t("Create", "创建")}
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
           <div className="nav-context">
             <FolderClosed size={16} />
             {t("Workspace", "工作空间")}

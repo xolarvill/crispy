@@ -114,7 +114,96 @@ body {
   background: #f4f4f1;
   border: 1px solid var(--border);
   border-radius: 12px;
-  margin-bottom: 27px;
+  margin-bottom: 12px;
+}
+.project-switcher {
+  margin-bottom: 18px;
+}
+.project-switcher-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 10px;
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+}
+.project-switcher-row svg {
+  color: var(--muted-foreground);
+  flex-shrink: 0;
+}
+.project-switcher-row select {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--foreground);
+  font-size: 12px;
+  font-weight: 500;
+  outline: none;
+  cursor: pointer;
+}
+.project-switcher-add {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--panel);
+  color: var(--foreground);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.project-switcher-add:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+.project-create-form {
+  margin-top: 8px;
+  padding: 10px;
+  display: grid;
+  gap: 7px;
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.project-create-form input {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--panel);
+  color: var(--foreground);
+  font-size: 12px;
+}
+.project-create-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.project-create-cancel,
+.project-create-submit {
+  padding: 5px 10px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.project-create-cancel {
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--muted-foreground);
+}
+.project-create-submit {
+  border: 1px solid var(--primary);
+  background: var(--primary);
+  color: #fff;
+}
+.project-create-submit:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 .brand-mark {
   height: 40px;
