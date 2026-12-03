@@ -29,7 +29,7 @@ class InspirationCreateRequest(BaseModel):
     media_type: Literal["image", "video"] = "image"
     media_url: str = Field(default="", max_length=1024)
     poster_url: str = Field(default="", max_length=1024)
-    prompt: str = Field(min_length=1, max_length=32000)
+    prompt: str = Field(default="", max_length=32000)
     category: str = Field(default="general", min_length=1, max_length=64)
     tags: list[str] = Field(default_factory=list, max_length=20)
     credit_name: str = Field(default="", max_length=160)
@@ -45,7 +45,7 @@ class InspirationUpdateRequest(BaseModel):
     media_type: Literal["image", "video"] | None = None
     media_url: str | None = Field(default=None, max_length=1024)
     poster_url: str | None = Field(default=None, max_length=1024)
-    prompt: str | None = Field(default=None, min_length=1, max_length=32000)
+    prompt: str | None = Field(default=None, max_length=32000)
     category: str | None = Field(default=None, min_length=1, max_length=64)
     tags: list[str] | None = Field(default=None, max_length=20)
     credit_name: str | None = Field(default=None, max_length=160)

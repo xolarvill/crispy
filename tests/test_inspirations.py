@@ -239,3 +239,37 @@ def test_rejects_unsafe_urls_and_invalid_uploads(client, monkeypatch, tmp_path):
         files={"file": ("empty.png", b"", "image/png")},
     )
     assert empty_upload.status_code == 400
+
+
+def test_visual_only_inspiration_without_prompt_can_be_created_and_filled_later(client):
+    created = client.post(
+        "/inspirations",
+        json={
+            "title": "A24 电影海报视觉参考",
+            "media_type": "image",
+            "media_url": "/dress.jpg",
+            "category": "海报参考",
+            "tags": ["电影海报", "排版"],
+            "credit_name": "Studio Poster",
+            "credit_url": "https://example.com/poster",
+        },
+    )
+    assert created.status_code == 201
+    item = created.json()
+    assert item["prompt"] == ""
+
+    # Summarized prompt added later via PATCH
+    filled = client.patch(
+        f"/inspirations/{item['id']}",
+        json={"prompt": "Minimalist A24 film poster, high-contrast serif title at top"},
+    )
+    assert filled.status_code == 200
+    assert filled.json()["prompt"] == "Minimalist A24 film poster, high-contrast serif title at top"
+
+    # Prompt can also be cleared back to empty
+    cleared = client.patch(
+        f"/inspirations/{item['id']}",
+        json={"prompt": ""},
+    )
+    assert cleared.status_code == 200
+    assert cleared.json()["prompt"] == ""

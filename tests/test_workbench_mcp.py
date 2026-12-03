@@ -510,3 +510,37 @@ def test_workbench_mcp_save_inspiration_remote_url_download_and_fallback(
     assert skip_data["media_downloaded"] is False
     assert skip_data["download_warning"] is None
     assert skip_data["item"]["media_url"] == "https://cdn.example.com/glass.png"
+
+    # 4. Visual-only reference (e.g. 3D render or movie poster) without prompt can be saved, then summarized later
+    visual_only = call_tool(
+        cfg,
+        state,
+        "save_inspiration",
+        {
+            "title": "Blender 3D 玻璃质感渲染",
+            "media_url": "https://cdn.example.com/3d-glass.png",
+            "category": "3D 参考",
+            "tags": ["3D", "玻璃折射"],
+            "credit_name": "@3d_artist",
+            "credit_url": "https://x.com/3d_artist/status/42",
+            "download_media": False,
+        },
+    )
+    assert not visual_only.isError
+    visual_data = _payload(visual_only)
+    assert visual_data["item"]["prompt"] == ""
+
+    summarized = call_tool(
+        cfg,
+        state,
+        "update_inspiration",
+        {
+            "item_id": visual_data["item"]["id"],
+            "prompt": "Octane 3D render of frosted glass sculpture with caustic rim light",
+        },
+    )
+    assert not summarized.isError
+    summarized_data = _payload(summarized)
+    assert summarized_data["item"]["prompt"] == (
+        "Octane 3D render of frosted glass sculpture with caustic rim light"
+    )

@@ -375,8 +375,8 @@ export function InspirationLibrary({
       credit_url: editor.credit_url.trim(),
       notes: editor.notes.trim(),
     };
-    if (!draft.title || !draft.prompt) {
-      setEditorError(t("Title and prompt are required", "标题和提示词为必填项"));
+    if (!draft.title) {
+      setEditorError(t("Title is required", "标题为必填项"));
       return;
     }
 
@@ -743,6 +743,7 @@ export function InspirationLibrary({
             <AnimatePresence mode="popLayout" initial={false}>
               {visibleItems.map((item) => {
                 const isCopied = copiedId === item.id;
+                const hasPrompt = Boolean(item.prompt.trim());
                 const copyLabel = isCopied
                   ? t("Copied", "已复制")
                   : t("Copy prompt", "复制 Prompt");
@@ -771,7 +772,7 @@ export function InspirationLibrary({
                       </span>
                     </button>
 
-                    {/* Middle: Title + Prompt + bottom-right compact Copy icon */}
+                    {/* Middle: Title + Prompt + bottom-right compact Copy icon (or prompt-free visual state) */}
                     <div className="inspiration-card-prompt-section">
                       <div className="inspiration-card-head">
                         <span className="inspiration-card-title">{item.title}</span>
@@ -784,35 +785,57 @@ export function InspirationLibrary({
                         )}
                       </div>
 
-                      <div className="inspiration-prompt-box">
-                        <p className="inspiration-prompt-text" title={item.prompt}>
-                          {item.prompt}
-                        </p>
-                        <Tooltip.Root>
-                          <Tooltip.Trigger asChild>
+                      {hasPrompt ? (
+                        <div className="inspiration-prompt-box">
+                          <p className="inspiration-prompt-text" title={item.prompt}>
+                            {item.prompt}
+                          </p>
+                          <Tooltip.Root>
+                            <Tooltip.Trigger asChild>
+                              <button
+                                type="button"
+                                className={`inspiration-prompt-copy ${isCopied ? "copied" : ""}`}
+                                aria-label={copyLabel}
+                                onClick={() => void copyPrompt(item)}
+                              >
+                                {isCopied ? <Check size={13} /> : <Copy size={13} />}
+                              </button>
+                            </Tooltip.Trigger>
+                            <Tooltip.Portal>
+                              <Tooltip.Content className="tooltip" sideOffset={6}>
+                                {copyLabel}
+                                <Tooltip.Arrow />
+                              </Tooltip.Content>
+                            </Tooltip.Portal>
+                          </Tooltip.Root>
+                        </div>
+                      ) : (
+                        <div className="inspiration-prompt-empty">
+                          <span>{t("Visual reference · no prompt yet", "纯视觉参考 · 暂无 Prompt")}</span>
+                          {mode === "manage" && (
                             <button
                               type="button"
-                              className={`inspiration-prompt-copy ${isCopied ? "copied" : ""}`}
-                              aria-label={copyLabel}
-                              onClick={() => void copyPrompt(item)}
+                              className="inspiration-prompt-add-btn"
+                              onClick={() => openEditModal(item)}
                             >
-                              {isCopied ? <Check size={13} /> : <Copy size={13} />}
+                              <Plus size={12} />
+                              {t("Add prompt", "补充 Prompt")}
                             </button>
-                          </Tooltip.Trigger>
-                          <Tooltip.Portal>
-                            <Tooltip.Content className="tooltip" sideOffset={6}>
-                              {copyLabel}
-                              <Tooltip.Arrow />
-                            </Tooltip.Content>
-                          </Tooltip.Portal>
-                        </Tooltip.Root>
-                      </div>
+                          )}
+                        </div>
+                      )}
 
                       {mode === "picker" && onPickPrompt && (
                         <div className="inspiration-card-actions">
-                          <Button onClick={() => onPickPrompt(item)}>
+                          <Button
+                            disabled={!hasPrompt}
+                            variant={hasPrompt ? "default" : "outline"}
+                            onClick={() => hasPrompt && onPickPrompt(item)}
+                          >
                             <Sparkles size={13} />
-                            {t("Use prompt", "选用提示词")}
+                            {hasPrompt
+                              ? t("Use prompt", "选用提示词")
+                              : t("No prompt yet", "暂无可填入的提示词")}
                           </Button>
                         </div>
                       )}
@@ -973,9 +996,34 @@ export function InspirationLibrary({
                           ))}
                         </div>
 
-                        <div className="inspiration-lightbox-prompt">
-                          {lightboxItem.prompt}
-                        </div>
+                        {lightboxItem.prompt.trim() ? (
+                          <div className="inspiration-lightbox-prompt">
+                            {lightboxItem.prompt}
+                          </div>
+                        ) : (
+                          <div className="inspiration-prompt-empty">
+                            <span>
+                              {t(
+                                "Visual reference · no prompt yet. Edit anytime to add a summarized prompt.",
+                                "纯视觉参考 · 暂无 Prompt，可随时编辑补充总结。",
+                              )}
+                            </span>
+                            {mode === "manage" && (
+                              <button
+                                type="button"
+                                className="inspiration-prompt-add-btn"
+                                onClick={() => {
+                                  const target = lightboxItem;
+                                  setLightboxItem(null);
+                                  openEditModal(target);
+                                }}
+                              >
+                                <Plus size={12} />
+                                {t("Add prompt", "补充 Prompt")}
+                              </button>
+                            )}
+                          </div>
+                        )}
 
                         {lightboxItem.notes && (
                           <p className="muted">{lightboxItem.notes}</p>
@@ -1000,33 +1048,35 @@ export function InspirationLibrary({
                           )}
                         </div>
 
-                        <div className="inspiration-card-actions">
-                          {mode === "picker" && onPickPrompt && (
-                            <Button
-                              onClick={() => {
-                                const picked = lightboxItem;
-                                setLightboxItem(null);
-                                onPickPrompt(picked);
-                              }}
-                            >
-                              <Sparkles size={14} />
-                              {t("Use prompt", "选用提示词")}
-                            </Button>
-                          )}
-                          <Button
-                            variant={mode === "picker" ? "outline" : "default"}
-                            onClick={() => void copyPrompt(lightboxItem)}
-                          >
-                            {copiedId === lightboxItem.id ? (
-                              <Check size={14} />
-                            ) : (
-                              <Copy size={14} />
+                        {Boolean(lightboxItem.prompt.trim()) && (
+                          <div className="inspiration-card-actions">
+                            {mode === "picker" && onPickPrompt && (
+                              <Button
+                                onClick={() => {
+                                  const picked = lightboxItem;
+                                  setLightboxItem(null);
+                                  onPickPrompt(picked);
+                                }}
+                              >
+                                <Sparkles size={14} />
+                                {t("Use prompt", "选用提示词")}
+                              </Button>
                             )}
-                            {copiedId === lightboxItem.id
-                              ? t("Copied", "已复制")
-                              : t("Copy prompt", "复制 Prompt")}
-                          </Button>
-                        </div>
+                            <Button
+                              variant={mode === "picker" ? "outline" : "default"}
+                              onClick={() => void copyPrompt(lightboxItem)}
+                            >
+                              {copiedId === lightboxItem.id ? (
+                                <Check size={14} />
+                              ) : (
+                                <Copy size={14} />
+                              )}
+                              {copiedId === lightboxItem.id
+                                ? t("Copied", "已复制")
+                                : t("Copy prompt", "复制 Prompt")}
+                            </Button>
+                          </div>
+                        )}
                       </div>
                     </div>
                   </motion.div>
@@ -1237,10 +1287,9 @@ export function InspirationLibrary({
                         ))}
                       </datalist>
 
-                      <Field label={t("Prompt", "提示词 Prompt")}>
+                      <Field label={t("Prompt (optional)", "提示词 Prompt（可选）")}>
                         <textarea
                           rows={5}
-                          required
                           maxLength={32000}
                           value={editor.prompt}
                           onChange={(event) =>
@@ -1249,8 +1298,8 @@ export function InspirationLibrary({
                             )
                           }
                           placeholder={t(
-                            "Paste or write the full reusable image/video prompt…",
-                            "粘贴或撰写可复用的生图/生视频提示词…",
+                            "Optional — leave blank for visual-only references and add later…",
+                            "可选：纯视觉参考（如海报、3D 图）可先留空，后续再补充总结…",
                           )}
                         />
                       </Field>

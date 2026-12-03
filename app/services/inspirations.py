@@ -409,10 +409,7 @@ def _apply_validated_fields(row: InspirationItem, payload: dict[str, Any], *, pa
         row.poster_url = _validate_url(payload.get("poster_url"), field_name="poster_url")
 
     if not partial or "prompt" in payload:
-        prompt = str(payload.get("prompt") or "").strip()
-        if not prompt:
-            raise InspirationValidationError("prompt is required")
-        row.prompt = prompt
+        row.prompt = str(payload.get("prompt") or "").strip()
 
     if not partial or "category" in payload:
         category = str(payload.get("category") or "").strip() or "general"

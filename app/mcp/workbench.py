@@ -90,9 +90,10 @@ SERVER_INSTRUCTIONS = (
     "Inspiration library (social post saver) rule:\n"
     "5. When asked to archive a social media post or creative reference into Crispy's inspiration library, "
     "optionally call list_inspirations first to inspect existing categories/tags, then call save_inspiration "
-    "with title, extracted prompt, direct media_url (or local_path/data_uri), credit_name, credit_url "
-    "(the original post URL), category, tags, and notes. Remote HTTP media URLs are downloaded locally "
-    "by default (download_media=True) so social CDN links do not expire."
+    "with title, optional prompt (omit or leave empty for visual-only references like movie posters or 3D "
+    "renders, and summarize/fill later via update_inspiration), direct media_url (or local_path/data_uri), "
+    "credit_name, credit_url (the original post URL), category, tags, and notes. Remote HTTP media URLs are "
+    "downloaded locally by default (download_media=True) so social CDN links do not expire."
 )
 
 
@@ -279,7 +280,14 @@ class ListInspirationsArgs(_McpArgs):
 
 class SaveInspirationArgs(_McpArgs):
     title: str = Field(min_length=1, max_length=160, description="Short descriptive card title.")
-    prompt: str = Field(min_length=1, max_length=32000, description="Reusable image/video prompt text.")
+    prompt: str = Field(
+        default="",
+        max_length=32000,
+        description=(
+            "Optional reusable image/video prompt text (omit or leave empty for visual-only "
+            "references like posters or 3D renders, and fill in later via update_inspiration)."
+        ),
+    )
     media_url: str | None = Field(default=None, description="Direct HTTP(S) image/video URL or root-relative path.")
     local_path: str | None = Field(default=None, description="Local file path to an image or video to archive.")
     data_uri: str | None = Field(default=None, description="Base64 data URI (data:image/... or data:video/...).")
@@ -303,7 +311,7 @@ class SaveInspirationArgs(_McpArgs):
 class UpdateInspirationArgs(_McpArgs):
     item_id: str = Field(min_length=1, description="Inspiration item ID to update.")
     title: str | None = Field(default=None, min_length=1, max_length=160)
-    prompt: str | None = Field(default=None, min_length=1, max_length=32000)
+    prompt: str | None = Field(default=None, max_length=32000)
     media_url: str | None = Field(default=None)
     local_path: str | None = Field(default=None)
     data_uri: str | None = Field(default=None)
