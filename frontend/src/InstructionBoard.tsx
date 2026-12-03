@@ -33,8 +33,10 @@ import {
   FilePlus2,
   Hand,
   History,
+  LayoutTemplate,
   LoaderCircle,
   Maximize2,
+  Minimize2,
   MousePointer2,
   Pencil,
   Plus,
@@ -47,6 +49,7 @@ import {
   Trash2,
   Type as TypeIcon,
   Undo2,
+  Upload,
   Video,
   Wrench,
   X,
@@ -55,7 +58,12 @@ import {
 } from "lucide-react";
 import { Button } from "./components/ui/button";
 import { useI18n } from "./i18n";
-import type { RunMedia } from "./data";
+import { api, type RunMedia } from "./data";
+import {
+  resolveInspirationMediaUrl,
+  type InspirationItem,
+  type InspirationListResponse,
+} from "./inspirations-data";
 import {
   circledMark,
   compileBoard,
@@ -73,6 +81,7 @@ import {
   renameBoardDoc,
   saveBoard,
   saveBoardDoc,
+  type BoardBriefField,
   type BoardDocRevisionItem,
   type BoardEvent,
   type BoardItem,
@@ -80,9 +89,11 @@ import {
   type BoardRole,
   type BoardScene,
   type BoardTab,
+  type BriefSection,
 } from "./boards";
 import {
   ASSET_SHAPE,
+  BRIEF_SHAPE,
   REGION_SHAPE,
   REGION_TOOL,
   STAGE_SHAPE,
@@ -254,14 +265,25 @@ export function InstructionBoard({
   target,
   close,
   notify,
+  embedded = false,
+  demo = false,
+  demoScene,
+  onBoardSaved,
+  onMediaChanged,
 }: {
   target: BoardTarget;
-  close: () => void;
+  close?: () => void;
   notify?: (message: string) => void;
+  embedded?: boolean;
+  demo?: boolean;
+  demoScene?: BoardScene;
+  onBoardSaved?: (payload: BoardPayload) => void;
+  onMediaChanged?: () => void;
 }) {
   const { t } = useI18n();
+  const [expanded, setExpanded] = useState(false);
   const [editor, setEditor] = useState<Editor | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!demo);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -277,6 +299,12 @@ export function InstructionBoard({
   const [openOutline, setOpenOutline] = useState(true);
   const [openTrace, setOpenTrace] = useState(true);
   const [assets, setAssets] = useState<RunMedia[]>([]);
+  const [uploadingFiles, setUploadingFiles] = useState(false);
+  const [inspirationPickerOpen, setInspirationPickerOpen] = useState(false);
+  const [inspirationItems, setInspirationItems] = useState<InspirationItem[]>([]);
+  const [inspirationLoading, setInspirationLoading] = useState(false);
+  const [inspirationQuery, setInspirationQuery] = useState("");
+  const uploadInputRef = useRef<HTMLInputElement>(null);
   const [selected, setSelected] = useState<TLShape[]>([]);
   const [composition, setComposition] = useState<VideoTarget | null>(null);
   const compositionTrigger = useRef<HTMLButtonElement>(null);
@@ -420,7 +448,7 @@ export function InstructionBoard({
   }, [editor]);
 
   const loadTrace = useCallback(async () => {
-    if (!activeBoardId) {
+    if (demo || !activeBoardId) {
       setTrace([]);
       setTraceError("");
       return;
@@ -431,19 +459,20 @@ export function InstructionBoard({
     } catch (eventError) {
       setTraceError((eventError as Error).message);
     }
-  }, [activeBoardId, target.runId]);
+  }, [activeBoardId, demo, target.runId]);
 
   // Poll while the board is open so a stage that reads it shows up live.
   useEffect(() => {
+    if (demo) return;
     void loadTrace();
     const timer = window.setInterval(() => void loadTrace(), 8000);
     return () => window.clearInterval(timer);
-  }, [loadTrace]);
+  }, [demo, loadTrace]);
 
   // Poll the open document so a stage agent's canvas writes appear live.
   // Never replace unsaved local work: show a conflict notice instead.
   useEffect(() => {
-    if (!editor || loading || error || !activeBoardId) return;
+    if (demo || !editor || loading || error || !activeBoardId) return;
     let cancelled = false;
     const checkRemote = async () => {
       if (busyRef.current || editor.getEditingShapeId()) return;
@@ -479,6 +508,7 @@ export function InstructionBoard({
   }, [
     activeBoardId,
     applyRemoteBoard,
+    demo,
     editor,
     error,
     loading,
@@ -487,6 +517,47 @@ export function InstructionBoard({
   ]);
 
   useEffect(() => {
+    if (demo) {
+      const scene = demoScene ?? emptyScene();
+      const synthetic: BoardPayload = {
+        id: `demo-board-${target.runId}`,
+        run_id: target.runId,
+        workspace_id: "demo",
+        title: target.title || "Brief & Canvas",
+        revision: 1,
+        stage_scope: null,
+        snapshot_uri: "",
+        scene,
+        compiled: {
+          revision: 1,
+          digest: "",
+          brief_cards: [],
+          assets: [],
+          regions: [],
+          links: [],
+          stage_nodes: [],
+          snapshot_uri: "",
+        },
+        created_at: null,
+        updated_at: null,
+      };
+      setTabs([
+        {
+          id: synthetic.id,
+          run_id: target.runId,
+          title: synthetic.title,
+          revision: 1,
+          stage_scope: null,
+          is_current: true,
+          created_at: null,
+          updated_at: null,
+        },
+      ]);
+      setActiveBoardId(synthetic.id);
+      applyBoard(synthetic);
+      setLoading(false);
+      return;
+    }
     let cancelled = false;
     setLoading(true);
     setError("");
@@ -525,7 +596,7 @@ export function InstructionBoard({
     return () => {
       cancelled = true;
     };
-  }, [applyBoard, target.runId]);
+  }, [applyBoard, demo, demoScene, target.runId, target.title]);
 
   // Load the active document into the mounted editor. Switching tabs swaps the
   // scene and resets history so undo cannot reach into another board.
@@ -622,13 +693,18 @@ export function InstructionBoard({
   }, [notice]);
 
   useEffect(() => {
+    if (embedded && !expanded) {
+      return () => {
+        if (dirtyCheckRef.current) window.clearTimeout(dirtyCheckRef.current);
+      };
+    }
     const previous = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
       document.body.style.overflow = previous;
       if (dirtyCheckRef.current) window.clearTimeout(dirtyCheckRef.current);
     };
-  }, []);
+  }, [embedded, expanded]);
 
   const saveNow = useCallback(async () => {
     if (!editor || busyRef.current) return;
@@ -677,6 +753,49 @@ export function InstructionBoard({
         );
       }
       const snapshot = await exportSnapshot(editor);
+      if (demo) {
+        const nextRevision = (board?.revision ?? 0) + 1;
+        const saved: BoardPayload = {
+          id: board?.id ?? `demo-board-${target.runId}`,
+          run_id: target.runId,
+          workspace_id: "demo",
+          title: titleRef.current.trim() || "Brief & Canvas",
+          revision: nextRevision,
+          stage_scope: null,
+          snapshot_uri: snapshot,
+          scene,
+          compiled: {
+            revision: nextRevision,
+            digest: scene.goal || "",
+            brief_cards: [],
+            assets: [],
+            regions: [],
+            links: [],
+            stage_nodes: [],
+            snapshot_uri: snapshot,
+          },
+          created_at: board?.created_at ?? new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        };
+        expectedRevisionRef.current = nextRevision;
+        loadedEditorRef.current = editor;
+        loadedBoardKeyRef.current = saved.id;
+        setActiveBoardId(saved.id);
+        savedSceneRef.current = JSON.stringify(scene);
+        savedTitleRef.current = saved.title;
+        setBoard(saved);
+        dirtyRef.current = false;
+        setDirty(false);
+        onBoardSaved?.(saved);
+        notify?.(
+          t(
+            `Demo board saved · revision ${saved.revision}`,
+            `演示白板已保存 · 第 ${saved.revision} 版`,
+          ),
+        );
+        setNotice(t("Saved locally in demo mode.", "已在演示模式下保存。"));
+        return;
+      }
       const payload = {
         scene,
         title: titleRef.current.trim(),
@@ -734,8 +853,9 @@ export function InstructionBoard({
           `指令白板已保存 · 第 ${saved.revision} 版`,
         ),
       );
+      onBoardSaved?.(saved);
       if (warnings.length) setNotice(warnings[0]);
-      else setNotice(t("Saved. Agents will read this on the next stage.", "已保存，下一阶段会读到这份指令。"));
+      else setNotice(t("Saved. Your agent will read the latest brief and snapshot.", "已保存，agent 将读取最新的需求卡与画布快照。"));
     } catch (saveError) {
       const message = (saveError as Error).message;
       const status = (saveError as Error & { status?: number }).status;
@@ -750,7 +870,7 @@ export function InstructionBoard({
     } finally {
       setBusy(false);
     }
-  }, [activeBoardId, editor, notify, t, target.runId]);
+  }, [activeBoardId, board, demo, editor, notify, onBoardSaved, t, target.runId]);
 
   useEffect(() => {
     if (composition) return;
@@ -765,6 +885,7 @@ export function InstructionBoard({
   }, [composition, saveNow]);
 
   const closeBoard = useCallback(() => {
+    if (!close) return;
     if (
       dirtyRef.current &&
       !window.confirm(
@@ -1067,8 +1188,201 @@ export function InstructionBoard({
     setNotice(t("Video added. Save the board to keep it in this layout.", "成片已放回白板，保存白板即可保留。"));
   }
 
+  async function addBriefCard(section: BriefSection) {
+    if (!editor) return;
+    const presets: Record<
+      BriefSection,
+      { title: [string, string]; fields: [string, string][] }
+    > = {
+      goal: {
+        title: ["Idea & Goal", "核心想法与目标"],
+        fields: [
+          [t("Objective", "目标"), ""],
+          [t("Hook", "核心卖点"), ""],
+        ],
+      },
+      deliverables: {
+        title: ["Deliverables", "交付规格"],
+        fields: [
+          [t("Format", "形式"), ""],
+          [t("Aspect Ratio", "尺寸比例"), "1:1 / 4:5"],
+          [t("Count", "数量"), "3"],
+        ],
+      },
+      channel: {
+        title: ["Channel & Audience", "渠道与受众"],
+        fields: [
+          [t("Channel", "发布渠道"), ""],
+          [t("Audience", "目标人群"), ""],
+        ],
+      },
+      constraints: {
+        title: ["Must-Haves & Avoid", "必含与禁忌"],
+        fields: [
+          [t("Must include", "必须包含"), ""],
+          [t("Avoid", "避免出现"), ""],
+        ],
+      },
+      copy: {
+        title: ["Copy & Tone", "文案与语气"],
+        fields: [
+          [t("Headline", "主标题"), ""],
+          [t("CTA", "行动号召"), ""],
+        ],
+      },
+      references: {
+        title: ["Visual Direction", "视觉方向"],
+        fields: [
+          [t("Style / Mood", "风格氛围"), ""],
+          [t("Lighting", "光线与构图"), ""],
+        ],
+      },
+      custom: {
+        title: ["Requirement Card", "需求卡片"],
+        fields: [[t("Spec", "要求"), ""]],
+      },
+    };
+    const preset = presets[section] ?? presets.custom;
+    const existingBriefs = editor
+      .getCurrentPageShapes()
+      .filter((shape) => shape.type === BRIEF_SHAPE);
+    let x = 40;
+    let y = 40;
+    if (existingBriefs.length) {
+      const last = existingBriefs[existingBriefs.length - 1];
+      const bounds = editor.getShapePageBounds(last);
+      x = bounds ? bounds.x : last.x;
+      y = bounds ? bounds.maxY + 24 : last.y + 230;
+    } else {
+      const vp = editor.getViewportPageBounds();
+      x = Math.round(vp.minX + 40);
+      y = Math.round(vp.minY + 40);
+    }
+    const fields: BoardBriefField[] = preset.fields.map(([label, value]) => ({
+      label,
+      value,
+    }));
+    const shapeId = createShapeId();
+    editor.createShape({
+      id: shapeId,
+      type: BRIEF_SHAPE,
+      x,
+      y,
+      meta: { boardKind: "brief", boardId: newBoardId("br") },
+      props: {
+        w: 340,
+        h: 210,
+        section,
+        title: t(preset.title[0], preset.title[1]),
+        body: "",
+        fieldsJson: JSON.stringify(fields),
+      },
+    });
+    editor.select(shapeId);
+    fitShape(editor, editor.getShape(shapeId)!);
+  }
+
+  async function refreshMediaAndCanvas(pinned: { uri: string; caption?: string }[]) {
+    if (demo) return;
+    const media = await fetchBoardAssets(target.runId).catch(() => [] as RunMedia[]);
+    setAssets(media);
+    if (!dirtyRef.current && activeBoardId && editor) {
+      try {
+        const latest = await fetchBoardDoc(target.runId, activeBoardId);
+        applyRemoteBoard(latest);
+      } catch {
+        // Fallback: add pinned items locally
+      }
+    } else if (editor && pinned.length) {
+      for (const item of pinned) {
+        await addAsset(
+          { uri: item.uri, kind: isVideoUri(item.uri) ? "video" : "image", source: "input" },
+          "reference",
+        );
+      }
+    }
+    onMediaChanged?.();
+  }
+
+  async function handleUploadFiles(fileList: FileList | null) {
+    if (!fileList?.length) return;
+    if (demo) {
+      setNotice(t("File upload requires live mode.", "文件上传需要连接本地服务（live 模式）。"));
+      return;
+    }
+    setUploadingFiles(true);
+    try {
+      const formData = new FormData();
+      for (const file of Array.from(fileList)) {
+        formData.append("files", file);
+      }
+      const res = await fetch(
+        `/api/tasks/${encodeURIComponent(target.runId)}/files?pin_to_board=true&role=reference`,
+        { method: "POST", body: formData },
+      );
+      if (!res.ok) {
+        const msg = await res.text();
+        throw new Error(msg || t("Upload failed", "上传失败"));
+      }
+      const data = (await res.json()) as { pinned?: { uri: string; caption?: string }[] };
+      await refreshMediaAndCanvas(data.pinned ?? []);
+      setNotice(
+        t(
+          `Uploaded ${fileList.length} file(s) onto the board.`,
+          `已上传 ${fileList.length} 个文件并钉到画布。`,
+        ),
+      );
+    } catch (uploadError) {
+      setNotice((uploadError as Error).message);
+    } finally {
+      setUploadingFiles(false);
+    }
+  }
+
+  async function openInspirationPicker() {
+    const next = !inspirationPickerOpen;
+    setInspirationPickerOpen(next);
+    if (!next || demo) return;
+    setInspirationLoading(true);
+    try {
+      const res = await api<InspirationListResponse>("/inspirations?limit=24");
+      setInspirationItems(res.items || []);
+    } catch (inspError) {
+      setNotice((inspError as Error).message);
+    } finally {
+      setInspirationLoading(false);
+    }
+  }
+
+  async function handleAttachInspiration(item: InspirationItem) {
+    if (demo) return;
+    setBusy(true);
+    try {
+      const res = await api<{ pinned?: { uri: string; caption?: string }[] }>(
+        `/tasks/${encodeURIComponent(target.runId)}/inspirations/${encodeURIComponent(item.id)}?pin_to_board=true&role=reference`,
+        { method: "POST" },
+      );
+      await refreshMediaAndCanvas(res.pinned ?? []);
+      setInspirationPickerOpen(false);
+      setNotice(t(`Pinned "${item.title}" to board.`, `已将灵感「${item.title}」添加到画布。`));
+    } catch (attachError) {
+      setNotice((attachError as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function refreshDigest() {
     if (!editor) return;
+    if (demo) {
+      const { scene } = readScene(editor, {
+        goal: goalRef.current,
+        unmanaged: unmanagedRef.current,
+      });
+      setDigest(scene.goal || t("Demo mode preview", "演示模式预览"));
+      setDigestOpen(true);
+      return;
+    }
     try {
       const { scene } = readScene(editor, {
         goal: goalRef.current,
@@ -1086,6 +1400,7 @@ export function InstructionBoard({
   // `version` ticks on document changes so shape lists stay current.
   void version;
 
+  const briefShapes = shapes.filter((shape) => shape.type === BRIEF_SHAPE);
   const assetShapes = shapes.filter((shape) => shape.type === ASSET_SHAPE);
   const notedShapes = shapes.filter(
     (shape) => shape.type === "note" || shape.type === "text",
@@ -1188,14 +1503,21 @@ export function InstructionBoard({
     };
   });
 
+  const isModal = !embedded || expanded;
+  const filteredInspirations = inspirationItems.filter((item) => {
+    const q = inspirationQuery.trim().toLowerCase();
+    if (!q) return true;
+    return `${item.title} ${item.category} ${(item.tags || []).join(" ")}`.toLowerCase().includes(q);
+  });
+
   return (
     <div
-      className="board-overlay"
-      role="dialog"
-      aria-modal="true"
+      className={isModal ? "board-overlay" : "board-embedded"}
+      role={isModal ? "dialog" : undefined}
+      aria-modal={isModal ? "true" : undefined}
       aria-label={t("Instruction board", "指令白板")}
     >
-      <div className="board-shell">
+      <div className={`board-shell${isModal ? "" : " is-embedded"}`}>
         <header className="board-header" inert={!!composition} aria-hidden={!!composition}>
           <div className="board-tabbar">
             <div
@@ -1354,14 +1676,34 @@ export function InstructionBoard({
               </div>
             </div>
           </div>
-          <button
-            type="button"
-            className="board-close"
-            aria-label={t("Close the board", "关闭白板")}
-            onClick={closeBoard}
-          >
-            <X size={18} />
-          </button>
+          {embedded ? (
+            <button
+              type="button"
+              className="board-close"
+              aria-label={
+                expanded
+                  ? t("Exit fullscreen", "退出全屏")
+                  : t("Expand fullscreen", "全屏展开")
+              }
+              title={
+                expanded
+                  ? t("Exit fullscreen", "退出全屏")
+                  : t("Expand fullscreen", "全屏展开")
+              }
+              onClick={() => setExpanded((value) => !value)}
+            >
+              {expanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="board-close"
+              aria-label={t("Close the board", "关闭白板")}
+              onClick={closeBoard}
+            >
+              <X size={18} />
+            </button>
+          )}
         </header>
 
         <div className="board-body" inert={!!composition} aria-hidden={!!composition}>
@@ -1402,13 +1744,96 @@ export function InstructionBoard({
                     <ChevronRight size={13} />
                   )}
                   <span className="board-section-name">
-                    {t("Run assets", "任务素材")}
+                    {t("Assets & references", "参考与素材")}
                   </span>
                 </button>
                 <span>{assets.length}</span>
               </div>
               {openAssets ? (
-                assets.length ? (
+                <>
+                  <div className="board-asset-actions">
+                    <input
+                      ref={uploadInputRef}
+                      type="file"
+                      multiple
+                      accept=".png,.jpg,.jpeg,.webp,.mp4,.mov,.m4v,.csv,.xlsx"
+                      hidden
+                      onChange={(event) => {
+                        void handleUploadFiles(event.target.files);
+                        event.target.value = "";
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="board-action-chip"
+                      disabled={uploadingFiles || demo}
+                      onClick={() => uploadInputRef.current?.click()}
+                    >
+                      {uploadingFiles ? (
+                        <LoaderCircle size={12} className="spin" />
+                      ) : (
+                        <Upload size={12} />
+                      )}
+                      {t("Upload", "上传素材")}
+                    </button>
+                    <button
+                      type="button"
+                      className={`board-action-chip${inspirationPickerOpen ? " is-active" : ""}`}
+                      disabled={demo}
+                      onClick={() => void openInspirationPicker()}
+                    >
+                      <Sparkles size={12} />
+                      {t("Inspirations", "从灵感库选")}
+                    </button>
+                  </div>
+                  {inspirationPickerOpen ? (
+                    <div className="board-inspiration-picker">
+                      <input
+                        type="text"
+                        className="board-inspiration-search"
+                        value={inspirationQuery}
+                        placeholder={t("Search inspirations…", "搜索灵感…")}
+                        onChange={(event) => setInspirationQuery(event.target.value)}
+                      />
+                      {inspirationLoading ? (
+                        <p className="board-empty-note">
+                          <LoaderCircle size={12} className="spin" />{" "}
+                          {t("Loading inspirations…", "正在加载灵感库…")}
+                        </p>
+                      ) : filteredInspirations.length ? (
+                        <div className="board-inspiration-grid">
+                          {filteredInspirations.slice(0, 12).map((item) => {
+                            const thumb = resolveInspirationMediaUrl(
+                              item.poster_url || item.media_url,
+                            );
+                            return (
+                              <button
+                                key={item.id}
+                                type="button"
+                                className="board-inspiration-item"
+                                title={item.title}
+                                onClick={() => void handleAttachInspiration(item)}
+                              >
+                                {thumb ? (
+                                  <img src={thumb} alt={item.title} loading="lazy" />
+                                ) : (
+                                  <span>
+                                    <Sparkles size={14} />
+                                  </span>
+                                )}
+                                <small>{item.title}</small>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <p className="board-empty-note">
+                          {t("No matching inspirations.", "没有匹配的灵感。")}
+                        </p>
+                      )}
+                    </div>
+                  ) : null}
+                  {assets.length ? (
                   <div className="board-asset-picker">
                     {assets.map((media) => {
                       const used = onBoardUris.has(media.uri);
@@ -1450,11 +1875,12 @@ export function InstructionBoard({
                 ) : (
                   <p className="board-empty-note">
                     {t(
-                      "This run has no media yet. Upload assets on the run first.",
-                      "这个任务还没有素材，请先在任务里上传。",
+                      "No references yet. Upload files or pull from your Inspiration Library.",
+                      "还没有参考素材，可以直接上传文件或从灵感库挑选。",
                     )}
                   </p>
-                )
+                )}
+                </>
               ) : null}
             </section>
 
@@ -1475,10 +1901,34 @@ export function InstructionBoard({
                     {t("On the board", "画板内容")}
                   </span>
                 </button>
-                <span>{assetShapes.length + notedShapes.length + stageShapes.length}</span>
+                <span>{briefShapes.length + assetShapes.length + notedShapes.length + stageShapes.length}</span>
               </div>
               {openOutline ? (
                 <div className="board-outline">
+                {briefShapes.map((shape) => {
+                  const props = shape.props as {
+                    section: BriefSection;
+                    title: string;
+                  };
+                  return (
+                    <button
+                      key={shape.id}
+                      type="button"
+                      className="board-outline-row"
+                      onClick={() => {
+                        editor?.select(shape.id);
+                        if (editor) fitShape(editor, shape);
+                      }}
+                    >
+                      <span className="board-outline-icon">
+                        <LayoutTemplate size={13} />
+                      </span>
+                      <span className="board-outline-text">
+                        {props.title || props.section}
+                      </span>
+                    </button>
+                  );
+                })}
                 {assetShapes.map((shape) => {
                   const props = shape.props as {
                     mark: number;
@@ -1542,11 +1992,11 @@ export function InstructionBoard({
                     </span>
                   </button>
                 ))}
-                {!assetShapes.length && !notedShapes.length && !stageShapes.length ? (
+                {!briefShapes.length && !assetShapes.length && !notedShapes.length && !stageShapes.length ? (
                   <p className="board-empty-note">
                     {t(
-                      "Add an asset, then draw a box on it and write what to change.",
-                      "先添加素材，然后在素材上画框并写明要改什么。",
+                      "Add a brief card or upload assets, then box areas and connect arrows.",
+                      "先添加需求卡或上传素材，再框选局部、连线写说明。",
                     )}
                   </p>
                 ) : null}
@@ -1764,7 +2214,12 @@ export function InstructionBoard({
                 setEditor(mounted);
               }}
             />
-            {editor ? <BoardToolbar editor={editor} /> : null}
+            {editor ? (
+              <BoardToolbar
+                editor={editor}
+                onAddBriefCard={(section) => void addBriefCard(section)}
+              />
+            ) : null}
             {editor ? (
               <QuickConnect editor={editor} onNotice={setNotice} />
             ) : null}
@@ -1803,11 +2258,11 @@ export function InstructionBoard({
             ) : null}
             {!shapes.length && !loading ? (
               <div className="board-canvas-hint" aria-hidden="true">
-                <p>{t("Start by adding a run asset", "先添加一个任务素材")}</p>
+                <p>{t("Start with a Brief Card or drop an asset", "从需求卡片或参考素材开始")}</p>
                 <span>
                   {t(
-                    "Then use the region tool to mark an area and write what to change. Hover an asset and drag a corner handle onto another one to link them, or drop a note.",
-                    "然后用框选工具圈出要改的地方并写说明。把鼠标移到素材上，从边缘的小方块拖到另一个素材即可连线，也可以放便签。",
+                    "Use + Brief Card to structure requirements right on the board, upload references, box areas to revise, and connect arrows.",
+                    "点击下方 + Brief Card 添加结构化需求卡，上传参考素材，框选要修改的位置并拉出箭头说明关系。",
                   )}
                 </span>
               </div>
@@ -2142,7 +2597,8 @@ function QuickConnect({
         hitInside: true,
         // Margins are page units; keep the reveal distance constant on screen.
         margin: QUICK_HOVER_MARGIN / editor.getZoomLevel(),
-        filter: (candidate) => candidate.type === ASSET_SHAPE,
+        filter: (candidate) =>
+          candidate.type === ASSET_SHAPE || candidate.type === BRIEF_SHAPE,
       });
       setHoveredAssetId((current) =>
         current === (shape?.id ?? null) ? current : (shape?.id ?? null),
@@ -2170,7 +2626,8 @@ function QuickConnect({
         hitInside: true,
         margin: 14 / editor.getZoomLevel(),
         filter: (candidate) =>
-          candidate.type === ASSET_SHAPE && candidate.id !== current.sourceId,
+          (candidate.type === ASSET_SHAPE || candidate.type === BRIEF_SHAPE) &&
+          candidate.id !== current.sourceId,
       });
     };
     const onMove = (event: PointerEvent) => {
@@ -2280,7 +2737,7 @@ function QuickConnect({
       ? hoveredAssetId ?? (selectedIds.length === 1 ? selectedIds[0] : null)
       : null);
   const source = sourceId ? editor.getShape(sourceId) : undefined;
-  if (!source || source.type !== ASSET_SHAPE) return null;
+  if (!source || (source.type !== ASSET_SHAPE && source.type !== BRIEF_SHAPE)) return null;
   const bounds = editor.getShapePageBounds(source);
   if (!bounds) return null;
   const handles = QUICK_HANDLES.map((handle) => {
@@ -2382,8 +2839,15 @@ function QuickConnect({
   );
 }
 
-function BoardToolbar({ editor }: { editor: Editor }) {
+function BoardToolbar({
+  editor,
+  onAddBriefCard,
+}: {
+  editor: Editor;
+  onAddBriefCard: (section: BriefSection) => void;
+}) {
   const { t } = useI18n();
+  const [briefMenuOpen, setBriefMenuOpen] = useState(false);
   const tool = useValue("board tool", () => editor.getCurrentToolId(), [editor]);
   const canUndo = useValue("board undo", () => editor.getCanUndo(), [editor]);
   const canRedo = useValue("board redo", () => editor.getCanRedo(), [editor]);
@@ -2395,6 +2859,16 @@ function BoardToolbar({ editor }: { editor: Editor }) {
         .filter((shape) => shape.type === ASSET_SHAPE).length,
     [editor],
   );
+
+  const briefOptions: { section: BriefSection; en: string; zh: string }[] = [
+    { section: "goal", en: "Goal & Idea", zh: "核心想法与目标" },
+    { section: "deliverables", en: "Deliverables & Format", zh: "交付规格" },
+    { section: "channel", en: "Channel & Audience", zh: "渠道与受众" },
+    { section: "constraints", en: "Must-Haves & Avoid", zh: "必含与禁忌" },
+    { section: "copy", en: "Copy & Tone", zh: "文案与语气" },
+    { section: "references", en: "Visual Direction", zh: "视觉方向" },
+    { section: "custom", en: "Custom Card", zh: "自定义卡片" },
+  ];
 
   const tools: {
     id: string;
@@ -2412,6 +2886,36 @@ function BoardToolbar({ editor }: { editor: Editor }) {
 
   return (
     <div className="board-toolbar" role="toolbar" aria-label={t("Board tools", "白板工具")}>
+      <div className="board-brief-anchor">
+        <button
+          type="button"
+          className={`board-tool-pill${briefMenuOpen ? " is-active" : ""}`}
+          aria-expanded={briefMenuOpen}
+          title={t("Add a structured Brief Card", "添加结构化需求卡片")}
+          onClick={() => setBriefMenuOpen((open) => !open)}
+        >
+          <LayoutTemplate size={14} />
+          <span>{t("+ Brief Card", "+ 需求卡片")}</span>
+        </button>
+        {briefMenuOpen ? (
+          <div className="board-brief-menu" role="menu">
+            {briefOptions.map((opt) => (
+              <button
+                key={opt.section}
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setBriefMenuOpen(false);
+                  onAddBriefCard(opt.section);
+                }}
+              >
+                <span>{t(opt.en, opt.zh)}</span>
+              </button>
+            ))}
+          </div>
+        ) : null}
+      </div>
+      <span className="board-tool-divider" />
       {tools.map((entry) => {
         const Icon = entry.icon;
         const active = tool === entry.id || (entry.id === REGION_TOOL && tool.startsWith(REGION_TOOL));

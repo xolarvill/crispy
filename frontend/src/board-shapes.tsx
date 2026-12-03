@@ -15,17 +15,25 @@ import {
   type Editor,
   type TLShape,
 } from "tldraw";
-import { mediaUrl, circledMark, newBoardId, type BoardRole } from "./boards";
+import {
+  mediaUrl,
+  circledMark,
+  newBoardId,
+  type BoardBriefField,
+  type BoardRole,
+  type BriefSection,
+} from "./boards";
 import { currentLocale } from "./i18n";
 
 export const ASSET_SHAPE = "board-asset" as const;
 export const REGION_SHAPE = "board-region" as const;
 export const STAGE_SHAPE = "board-stage" as const;
+export const BRIEF_SHAPE = "board-brief" as const;
 export const REGION_TOOL = "board-region-tool" as const;
 
 export type BoardMeta = {
   boardId?: string;
-  boardKind?: "asset" | "region" | "stage" | "note" | "text" | "sketch" | "frame";
+  boardKind?: "asset" | "region" | "stage" | "note" | "text" | "sketch" | "frame" | "brief";
   mediaAssetId?: string;
   mark?: number;
   role?: BoardRole;
@@ -89,17 +97,28 @@ export type BoardStageShapeProps = {
   stage: string;
 };
 
+export type BoardBriefShapeProps = {
+  w: number;
+  h: number;
+  section: BriefSection;
+  title: string;
+  body: string;
+  fieldsJson: string;
+};
+
 declare module "tldraw" {
   interface TLGlobalShapePropsMap {
     "board-asset": BoardAssetShapeProps;
     "board-region": BoardRegionShapeProps;
     "board-stage": BoardStageShapeProps;
+    "board-brief": BoardBriefShapeProps;
   }
 }
 
 export type BoardAssetShape = TLShape<typeof ASSET_SHAPE>;
 export type BoardRegionShape = TLShape<typeof REGION_SHAPE>;
 export type BoardStageShape = TLShape<typeof STAGE_SHAPE>;
+export type BoardBriefShape = TLShape<typeof BRIEF_SHAPE>;
 
 export class BoardAssetShapeUtil extends BaseBoxShapeUtil<BoardAssetShape> {
   static override type = ASSET_SHAPE;
@@ -259,10 +278,198 @@ export class BoardStageShapeUtil extends BaseBoxShapeUtil<BoardStageShape> {
   }
 }
 
+const BRIEF_SECTION_LABELS: Record<BriefSection, { en: string; zh: string }> = {
+  goal: { en: "Goal", zh: "目标" },
+  deliverables: { en: "Deliverables", zh: "交付" },
+  channel: { en: "Channel", zh: "渠道" },
+  constraints: { en: "Constraints", zh: "约束" },
+  copy: { en: "Copy", zh: "文案" },
+  references: { en: "References", zh: "参考" },
+  custom: { en: "Brief", zh: "需求" },
+};
+
+function parseBriefFields(raw: string): BoardBriefField[] {
+  try {
+    const parsed = JSON.parse(raw || "[]");
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((entry): entry is BoardBriefField => Boolean(entry && typeof entry.label === "string"))
+      .map((entry) => ({
+        label: String(entry.label || ""),
+        value: String(entry.value || ""),
+      }));
+  } catch {
+    return [];
+  }
+}
+
+export const briefShapeProps = {
+  w: T.number,
+  h: T.number,
+  section: T.string,
+  title: T.string,
+  body: T.string,
+  fieldsJson: T.string,
+};
+
+export class BoardBriefShapeUtil extends BaseBoxShapeUtil<BoardBriefShape> {
+  static override type = BRIEF_SHAPE;
+  static override props = briefShapeProps;
+
+  getDefaultProps(): BoardBriefShape["props"] {
+    return {
+      w: 340,
+      h: 210,
+      section: "custom",
+      title: "Brief",
+      body: "",
+      fieldsJson: "[]",
+    };
+  }
+
+  component(shape: BoardBriefShape) {
+    const { w, h, section, title, body, fieldsJson } = shape.props;
+    const meta = metaOf(shape);
+    const agent = meta.createdBy?.startsWith("agent:");
+    const zh = currentLocale() === "zh";
+    const sectionMeta = BRIEF_SECTION_LABELS[section] ?? BRIEF_SECTION_LABELS.custom;
+    const fields = parseBriefFields(fieldsJson);
+
+    const stopPointer = (event: React.PointerEvent) => {
+      event.stopPropagation();
+    };
+    const stopKey = (event: React.KeyboardEvent) => {
+      if (event.key !== "Escape") event.stopPropagation();
+    };
+    const patchProps = (next: Partial<BoardBriefShapeProps>) => {
+      this.editor.updateShape({
+        id: shape.id,
+        type: BRIEF_SHAPE,
+        props: next,
+      });
+    };
+
+    return (
+      <HTMLContainer
+        className={`board-brief-shape is-${section}${agent ? " is-agent" : ""}`}
+        style={{ width: w, height: h }}
+        title={agent ? meta.createdBy : undefined}
+      >
+        <div className="board-brief-header">
+          <span className="board-brief-pill">
+            {zh ? sectionMeta.zh : sectionMeta.en}
+          </span>
+          {agent ? <span className="board-brief-agent">A</span> : null}
+        </div>
+        <div
+          className="board-brief-body"
+          onPointerDown={stopPointer}
+          onKeyDown={stopKey}
+        >
+          <input
+            type="text"
+            className="board-brief-title"
+            value={title}
+            maxLength={120}
+            placeholder={zh ? "卡片标题" : "Card title"}
+            onChange={(event) => patchProps({ title: event.target.value })}
+          />
+          {fields.length > 0 && (
+            <div className="board-brief-fields">
+              {fields.map((field, index) => (
+                <div key={index} className="board-brief-field-row">
+                  <input
+                    type="text"
+                    className="board-brief-field-label"
+                    value={field.label}
+                    maxLength={80}
+                    placeholder={zh ? "字段" : "Label"}
+                    onChange={(event) => {
+                      const next = fields.map((f, i) =>
+                        i === index ? { ...f, label: event.target.value } : f,
+                      );
+                      patchProps({ fieldsJson: JSON.stringify(next) });
+                    }}
+                  />
+                  <input
+                    type="text"
+                    className="board-brief-field-value"
+                    value={field.value}
+                    maxLength={500}
+                    placeholder={zh ? "填写要求…" : "Enter detail…"}
+                    onChange={(event) => {
+                      const next = fields.map((f, i) =>
+                        i === index ? { ...f, value: event.target.value } : f,
+                      );
+                      patchProps({ fieldsJson: JSON.stringify(next) });
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="board-brief-field-remove"
+                    aria-label={zh ? "移除字段" : "Remove field"}
+                    onClick={() => {
+                      const next = fields.filter((_, i) => i !== index);
+                      patchProps({ fieldsJson: JSON.stringify(next) });
+                    }}
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          <textarea
+            className="board-brief-notes"
+            value={body}
+            maxLength={2000}
+            placeholder={
+              zh
+                ? "补充具体要求、氛围、文案或参考说明…"
+                : "Write requirements, tone, copy notes, or constraints…"
+            }
+            onChange={(event) => patchProps({ body: event.target.value })}
+          />
+          <div className="board-brief-footer">
+            <button
+              type="button"
+              className="board-brief-add-field"
+              onClick={() => {
+                const next = [...fields, { label: zh ? "要求" : "Spec", value: "" }];
+                patchProps({
+                  fieldsJson: JSON.stringify(next),
+                  h: Math.max(h, 190 + next.length * 30),
+                });
+              }}
+            >
+              {zh ? "+ 添加字段" : "+ Field"}
+            </button>
+          </div>
+        </div>
+      </HTMLContainer>
+    );
+  }
+
+  getIndicatorPath(shape: BoardBriefShape) {
+    const path = new Path2D();
+    path.roundRect(0, 0, shape.props.w, shape.props.h, 14);
+    return path;
+  }
+
+  override canResize() {
+    return true;
+  }
+
+  override canBind() {
+    return true;
+  }
+}
+
 export const boardShapeUtils = [
   BoardAssetShapeUtil,
   BoardRegionShapeUtil,
   BoardStageShapeUtil,
+  BoardBriefShapeUtil,
 ];
 
 function notify(message: string) {

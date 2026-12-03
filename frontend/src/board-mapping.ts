@@ -20,6 +20,7 @@ import {
 } from "tldraw";
 import {
   ASSET_SHAPE,
+  BRIEF_SHAPE,
   REGION_SHAPE,
   STAGE_SHAPE,
   boardIdOf,
@@ -29,6 +30,8 @@ import {
 } from "./board-shapes";
 import type {
   BoardAssetItem,
+  BoardBriefField,
+  BoardBriefItem,
   BoardItem,
   BoardLink,
   BoardNoteItem,
@@ -36,6 +39,7 @@ import type {
   BoardScene,
   BoardSketchItem,
   BoardTextItem,
+  BriefSection,
 } from "./boards";
 import { newBoardId } from "./boards";
 
@@ -258,6 +262,24 @@ export function loadScene(editor: Editor, scene: BoardScene) {
               w: item.w,
               h: item.h,
               stage: item.stage,
+            },
+          });
+          shapeByNode.set(item.id, shapeId);
+        } else if (item.type === "brief") {
+          const shapeId = createShapeId();
+          editor.createShape({
+            id: shapeId,
+            type: BRIEF_SHAPE,
+            x: item.x,
+            y: item.y,
+            meta: withMeta(item.id, "brief", item.created_by),
+            props: {
+              w: item.w,
+              h: item.h,
+              section: item.section,
+              title: item.title,
+              body: item.body,
+              fieldsJson: JSON.stringify(item.fields || []),
             },
           });
           shapeByNode.set(item.id, shapeId);
@@ -568,6 +590,47 @@ export function readScene(
         params: {},
         created_by: metaOf(shape).createdBy,
       });
+    } else if (shape.type === BRIEF_SHAPE) {
+      const props = shape.props as {
+        w: number;
+        h: number;
+        section: BriefSection;
+        title: string;
+        body: string;
+        fieldsJson: string;
+      };
+      const id = idFor(shape, "br");
+      nodeIdByShape.set(shape.id, id);
+      let fields: BoardBriefField[] = [];
+      try {
+        const parsed = JSON.parse(props.fieldsJson || "[]");
+        if (Array.isArray(parsed)) {
+          fields = parsed
+            .filter(
+              (f): f is BoardBriefField =>
+                Boolean(f && typeof f.label === "string" && f.label.trim()),
+            )
+            .map((f) => ({
+              label: f.label.trim().slice(0, 80),
+              value: String(f.value || "").trim().slice(0, 500),
+            }));
+        }
+      } catch {
+        fields = [];
+      }
+      items.push({
+        type: "brief",
+        id,
+        x: shape.x,
+        y: shape.y,
+        w: props.w,
+        h: props.h,
+        section: props.section || "custom",
+        title: (props.title || "Brief").trim().slice(0, 120) || "Brief",
+        body: (props.body || "").slice(0, 2000),
+        fields,
+        created_by: metaOf(shape).createdBy,
+      } satisfies BoardBriefItem);
     }
     void kind;
   }

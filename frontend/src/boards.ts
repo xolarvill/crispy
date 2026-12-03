@@ -9,6 +9,19 @@ import { api, type RunMedia } from "./data";
 
 export type BoardRole = "source" | "reference" | "style" | "output";
 export type BoardLinkKind = "annotation" | "data";
+export type BriefSection =
+  | "goal"
+  | "deliverables"
+  | "channel"
+  | "constraints"
+  | "copy"
+  | "references"
+  | "custom";
+
+export type BoardBriefField = {
+  label: string;
+  value: string;
+};
 
 type BoardNodeBase = {
   id: string;
@@ -76,6 +89,16 @@ export type BoardFrameItem = BoardNodeBase & {
   h: number;
 };
 
+export type BoardBriefItem = BoardNodeBase & {
+  type: "brief";
+  section: BriefSection;
+  title: string;
+  body: string;
+  fields: BoardBriefField[];
+  w: number;
+  h: number;
+};
+
 export type BoardItem =
   | BoardAssetItem
   | BoardRegionItem
@@ -83,7 +106,8 @@ export type BoardItem =
   | BoardTextItem
   | BoardSketchItem
   | BoardStageItem
-  | BoardFrameItem;
+  | BoardFrameItem
+  | BoardBriefItem;
 
 export type BoardLink = {
   id: string;
@@ -108,6 +132,13 @@ export type BoardScene = {
 export type CompiledBoard = {
   revision: number;
   digest: string;
+  brief_cards?: {
+    node_id: string;
+    section: string;
+    title: string;
+    body: string;
+    fields: BoardBriefField[];
+  }[];
   assets: { id: string; assetId: string; mark: number; uri: string; role: string; caption: string }[];
   regions: { id: string; assetId: string; asset_mark: number; note: string }[];
   links: { id: string; kind: string; from: string; to: string; label: string }[];
