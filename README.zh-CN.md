@@ -2,7 +2,7 @@
 
 # crispy
 
-**人机协作媒体创作与社媒管理工作台 —— 混合 Web 白板、信息共享、进度追踪与 Human-in-the-Loop。**
+**人机协作媒体创作与社媒管理工作台 —— 混合 Web 白板、信息共享、进度追踪、Human-in-the-Loop与持续增长。**
 
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue.svg)](pyproject.toml)
 [![MCP](https://img.shields.io/badge/MCP-workbench%20%7C%20board%20%7C%20video-143c30.svg)](docs/workbench-mcp.md)

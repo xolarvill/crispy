@@ -1,8 +1,8 @@
 <div align="center">
 
-# crispy
+# Crispy
 
-**Human–agent collaborative media & social workbench — hybrid Web Whiteboard, shared context, progress tracking, and human-in-the-loop.**
+**Human–agent collaborative media & social workbench — hybrid Web Whiteboard, shared context, progress tracking, human-in-the-loop and AGI.**
 
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue.svg)](pyproject.toml)
 [![MCP](https://img.shields.io/badge/MCP-workbench%20%7C%20board%20%7C%20video-143c30.svg)](docs/workbench-mcp.md)
