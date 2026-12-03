@@ -1,55 +1,52 @@
-<p align="center">
-  <img src="docs/brand/readme-header.svg" alt="crispy — the marketing workbench. 研究、创作、发布、复盘。" width="100%" />
-</p>
+<div align="center">
 
-<p align="center">
-  <a href="README.md">English</a> &nbsp;·&nbsp;
-  <a href="README.zh-CN.md">中文</a>
-</p>
+# crispy
 
-<p align="center">
-  <a href="#工作台">工作台</a> &nbsp;·&nbsp;
-  <a href="#magpie-集成">Magpie</a> &nbsp;·&nbsp;
-  <a href="#本地运行">本地运行</a> &nbsp;·&nbsp;
-  <a href="#下一步">下一步</a> &nbsp;·&nbsp;
-  <a href="PRODUCT.md">产品方向</a>
-</p>
+**人机协作媒体创作与社媒管理工作台 —— 混合 Web 白板、信息共享、进度追踪与 Human-in-the-Loop。**
 
-营销工作本应放在一起。**crispy** 把产品与竞品研究、创意制作、发布、效果数据和可复用的知识连接在同一个工作空间里。
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue.svg)](pyproject.toml)
+[![MCP](https://img.shields.io/badge/MCP-workbench%20%7C%20board%20%7C%20video-143c30.svg)](docs/workbench-mcp.md)
+[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-green.svg)](LICENSE)
 
-研究为 brief 提供依据，创意变成可审核、可发布的内容，结果又成为下一次决策的上下文。Agent 在工作台之下执行任务；**Magpie** 计划作为基于插件的 agent 集成。
+[English](README.md) · [中文](README.zh-CN.md)
 
-> **工作台预览** · 当前开发在 [`workbench/main`](https://github.com/xolarvill/crispy/tree/workbench/main) 分支进行。React 控制台与现有的 FastAPI dashboard 并行开发，部分流程仍在旧版界面中。
+[定位](#为什么选择-crispy) · [核心能力](#核心能力) · [接入 Agent](#接入你的-agent) · [快速启动](#快速启动) · [文档](#文档)
 
-## 工作台
+</div>
 
-| 工作区 | React 控制台已提供 | 待迁移 |
-| :--- | :--- | :--- |
-| **产品研究** | 店铺维度的研究记录、搜索与详情 | 研究的创建与执行；独立的 SKU 研究流程 |
-| **竞品研究** | 独立的竞品任务列表与详情 | 研究执行与证据呈现 |
-| **创意制作** | 任务创建、参考素材上传、状态筛选、媒体预览与同页图库 | 完整的产出审核与高级控制项 |
-| **发布** | 按店铺和日期查询排期、记录详情 | 排期编辑与发布操作 |
-| **效果** | 店铺/项目指标摘要 | 数据导入、同步控制、趋势与更深入的分析 |
-| **记忆** | 独立的记忆库、搜索与详情 | 审核、冲突处理与治理操作 |
-| **连接** | 店铺/账号管理与凭证环境变量映射 | 远程凭证校验 |
+## 为什么选择 Crispy
 
-后端已经支持生成、研究、审核、记忆与集成。新控制台中的可用范围见上表；后端具备某项能力，并不意味着 React 工作流已经完成。
+**crispy** 是一个面向**针对性媒体素材制作与社媒管理**的人机协作平台，围绕信息共享、进度追踪与 Human-in-the-Loop（人在回路）审核构建。
 
-## Magpie 集成
+它把人与 Agent 的协作从冗长的纯文字对话搬到了**混合 Web 白板**上：Agent 不再只是生成大段文本，而是像一位随时在线的**赛博美工**搭档——在共享画布上钉图、拼对比表、打局部批注、提出阻塞问题；你则可以直接在图上圈改、发起局部重绘、剪辑视频并统筹社媒排期。
 
-crispy 是组织与审核营销工作的工作空间。**Magpie** 计划作为一个插件，通过基于 MCP 的本地网关，把 agent 执行接到这个工作空间里。
+## 核心能力
 
-分工很直接：
+- **混合 Web 白板与视觉工作台**：服务端权威画布（`tldraw` 指令白板），支持编号徽标、局部区域批注与可回滚版本；配套 Konva 平面排版工作室与本地时间线视频剪辑器（FFmpeg 导出与拼接图质检）。
+- **信息共享与灵感库**：按店铺隔离的产品与竞品调研、可复用的策略记忆（`GmMemory`），以及支持多图文/视频本地归档的**灵感库**。
+- **进度追踪与 Human-in-the-Loop**：多阶段创作任务实时追踪、灵活的审批闸门（`manual` / `semi_auto` / `full_auto`）、白板版本对比，以及「谁出图谁重绘」的重绘认领闭环。
+- **社媒管理闭环**：内容日历与排期管理、店铺/项目效果数据摘要、渠道集成（Shopify、Meta、Notion），以及仓库内置营销方法手册。
 
-- **crispy** 保存营销上下文：研究、任务、媒体、发布、效果和记忆。
-- **本地网关** 提供工作台与 agent 之间的 MCP 通信边界。
-- **Magpie 插件** 把 agent 能力接入工作台，而不是在控制台里再加一个独立的 agent 管理区。
+## 接入你的 Agent
 
-这是集成方向，不是可用的安装方式。当前后端仍使用原有的 agent 运行时；网关、MCP 契约和 Magpie 插件都尚未发布。
+在 Antigravity、Codex、Claude Code 或其他 MCP 客户端配置一次 `crispy-workbench`，即可跨任务协作操作共享 Web 白板、三层生图/重绘流程与灵感库：
 
-## 本地运行
+```json
+{
+  "mcpServers": {
+    "crispy-workbench": {
+      "command": "uv",
+      "args": ["run", "--directory", "/path/to/crispy", "python", "-m", "app.mcp.workbench", "--actor", "antigravity"]
+    }
+  }
+}
+```
 
-需要 **Python 3.11+**、**uv** 和 **Node.js/npm**。
+工具契约详见 [Workbench MCP](docs/workbench-mcp.md)、[白板工具 (`boardwright`)](docs/agent-board-tools.md) 与 [本地视频剪辑 (`videowright`)](docs/video-editor.md)。
+
+## 快速启动
+
+需要 **Python 3.11+**、**uv** 和 **Node.js/npm**（如需本地导出 MP4，另需 `PATH` 中有 **FFmpeg**）。
 
 ```bash
 git clone --branch workbench/main https://github.com/xolarvill/crispy.git
@@ -57,86 +54,31 @@ cd crispy
 uv sync
 ```
 
-**1. 在仓库根目录启动 API：**
-
 ```bash
+# 终端 1 — 启动 API 服务（8000 端口）
 uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-**2. 在第二个终端启动工作台：**
-
 ```bash
-cd frontend
-npm ci
-npm run dev -- --port 5174
+# 终端 2 — 启动 Web 工作台（5174 端口）
+cd frontend && npm ci && npm run dev -- --port 5174
 ```
 
-打开[工作台](http://127.0.0.1:5174/?mode=demo#/tasks)。它默认以标注清楚的**演示数据**启动，无需任何供应商凭证即可浏览。选择[本地 API 模式](http://127.0.0.1:5174/?mode=live#/tasks)可连接本地后端。Vite 代理期望 API 运行在 **8000** 端口。
+无需配置密钥即可在[演示模式](http://127.0.0.1:5174/?mode=demo#/tasks)体验完整界面；切换至[本地 API 模式](http://127.0.0.1:5174/?mode=live#/tasks)即可连接本地 SQLite 与模型供应商。Crispy 当前为无鉴权的单用户本地应用，请保持本地实例私有。
 
-演示记录在刷新后重置。本地 API 模式使用你的数据库和已配置的供应商；生成和研究可能产生供应商费用。
-
-### 配置连接
-
-启动 API 之前，在后端进程环境里设置供应商密钥，例如：
-
-```bash
-# macOS / Linux
-export CRISPY_API_KEY_OPENAI="your-key"
-```
-
-```powershell
-# Windows PowerShell
-$env:CRISPY_API_KEY_OPENAI = "your-key"
-```
-
-| 连接 | 环境变量 |
+| 集成 | 环境变量（启动 API 前配置） |
 | :--- | :--- |
-| 模型供应商 | `CRISPY_API_KEY_OPENAI`、`CRISPY_API_KEY_DEEPSEEK`、`CRISPY_API_KEY_KIMI` |
-| 研究 | `CRISPY_API_KEY_TAVILY`、`CRISPY_API_KEY_FIRECRAWL` |
-| Shopify | `CRISPY_API_KEY_SHOPIFY`、`CRISPY_API_KEY_SHOPIFY_DOMAIN` |
-| Meta | `CRISPY_API_KEY_META`、`CRISPY_API_KEY_META_ACCOUNT` |
-| Notion | `CRISPY_API_KEY_NOTION`、`CRISPY_API_KEY_NOTION_DATABASE` |
+| 模型 / 生图 / 视频 | `CRISPY_API_KEY_OPENAI`、`CRISPY_API_KEY_DEEPSEEK`、`CRISPY_API_KEY_KIMI` |
+| 网络调研 | `CRISPY_API_KEY_TAVILY`、`CRISPY_API_KEY_FIRECRAWL` |
+| 电商与投放 | `CRISPY_API_KEY_SHOPIFY`、`CRISPY_API_KEY_SHOPIFY_DOMAIN`、`CRISPY_API_KEY_META`、`CRISPY_API_KEY_META_ACCOUNT` |
+| 排期同步 | `CRISPY_API_KEY_NOTION`、`CRISPY_API_KEY_NOTION_DATABASE` |
 
-在现有 dashboard 中配置供应商/模型路由。新的**店铺与凭证管理**页面只保存环境变量名，不保存密钥值。本地已配置连接，不等于远程认证成功。
+## 文档
 
-### 现有 dashboard
+[Agent 协作指南](agents.md) · [Workbench MCP](docs/workbench-mcp.md) · [白板工具](docs/agent-board-tools.md) · [视频剪辑](docs/video-editor.md) · [营销方法](skills/README.md) · [产品方向](PRODUCT.md) · [设计系统](DESIGN.md) · [旧版 Dashboard](docs/legacy-dashboard.md) · [AGPL-3.0 协议](LICENSE)
 
-原有 dashboard 仍可在 API 服务上访问。独立启动脚本 `./crispy` 和 `.\crispy.bat` 会在 **8849** 端口打开它；它们不会启动 React 控制台。安装、集成、生成模式和早期演示请参阅[旧版 dashboard 指南](docs/legacy-dashboard.md)。
+## 致谢
 
-## 下一步
-
-- 在新控制台中完成研究执行与证据审核。
-- 把记忆审核与冲突处理带进工作台。
-- 增加排期创建、编辑、媒体选择与发布。
-- 迁移效果数据导入、同步控制与分析。
-- 实现 [Magpie 集成](#magpie-集成)中描述的本地 MCP 网关与 Magpie 插件。
-
-工作台开发在 **`workbench/main`** 上集成，就绪后会合并到仓库的主发布线 **`master`**。
-
-[营销覆盖范围与上游供应商文档](docs/marketing-skills-research.md)记录了拟议的工作领域、用户优先级、页面边界、人机协作方式以及社交/邮件技能来源。它区分了用户方向与待定提案；这些集成尚未发布。
-
-## 开发
-
-编码 agent 可以使用[本地营销方法](skills/README.md)完成产品知识、研究、社交/邮件/视频内容、审核、分析和发布交接。这些是仓库内的指令，不是已安装的后端或 Magpie 集成。参见[覆盖范围与来源设计](docs/local-skills-design.md)。
-
-```bash
-# 前端：TypeScript 检查与生产构建
-cd frontend
-npm run build
-
-# 后端：在仓库根目录运行
-uv run pytest tests/ -x -q
-```
-
-生产前端产物尚未由 FastAPI 提供。浏览器 fixture 检查不覆盖真实的供应商/平台集成。后端已有的基线失败记录在[设计评审笔记](docs/design/)中。
-
-| 层 | 技术栈 |
-| :--- | :--- |
-| 界面 | TypeScript、React、Vite、Tailwind、shadcn 风格的源码自有控件、Lucide |
-| API 与执行 | Python、FastAPI、Pydantic、后台 worker |
-| 存储 | SQLAlchemy，默认 SQLite，本地媒体文件 |
-| 集成 | Shopify、Meta、Notion；由 Tavily/Firecrawl 支撑的研究 |
-
-当前是单用户应用，没有身份认证。请保持本地实例私有。
-
-[产品方向](PRODUCT.md) · [设计系统](DESIGN.md) · [前端说明](frontend/README.md) · [AGPL-3.0 许可证](LICENSE)
+- **画布与界面**：[tldraw SDK](https://tldraw.dev/)（[许可协议](https://github.com/tldraw/tldraw/blob/main/LICENSE.md)）、[Konva](https://konvajs.org/)、[React](https://react.dev/)、[Vite](https://vite.dev/)、[Tailwind CSS](https://tailwindcss.com/)、[Radix UI](https://www.radix-ui.com/)、[shadcn/ui](https://ui.shadcn.com/)、[Aceternity UI](https://ui.aceternity.com/)、[Motion](https://motion.dev/) 与 [Lucide](https://lucide.dev/)。
+- **视频、后端与 MCP**：[Twick](https://github.com/ncounterspecialist/twick)、[FFmpeg](https://ffmpeg.org/)、[Pillow](https://python-pillow.org/)、[ffmpeg-skill](third_party/media/ffmpeg-skill/UPSTREAM.md)、[FastAPI](https://fastapi.tiangolo.com/)、[SQLAlchemy](https://www.sqlalchemy.org/)、[CrewAI](https://github.com/crewAIInc/crewAI) 与 [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk)。
+- **本地营销方法**：Anthropic [Knowledge Work Plugins](https://github.com/anthropics/knowledge-work-plugins)、[Marketing Skills](https://github.com/coreyhaines31/marketingskills)、[Social Media Skills](https://github.com/blacktwist/social-media-skills) 与 [Resend Skills](https://github.com/resend/resend-skills)（详见[来源清单](docs/local-skills-inventory.json)）。
