@@ -544,3 +544,53 @@ def test_workbench_mcp_save_inspiration_remote_url_download_and_fallback(
     assert summarized_data["item"]["prompt"] == (
         "Octane 3D render of frosted glass sculpture with caustic rim light"
     )
+
+    # 5. Multi-image/video carousel post saved via media_items
+    carousel_img1 = tmp_path / "carousel1.png"
+    carousel_img1.write_bytes(_png_bytes((20, 60, 120)))
+    carousel_img2 = tmp_path / "carousel2.png"
+    carousel_img2.write_bytes(_png_bytes((120, 60, 20)))
+    carousel_vid = tmp_path / "carousel3.mp4"
+    carousel_vid.write_bytes(b"\x00\x00\x00\x18ftypmp42carousel-mp4")
+
+    carousel_res = call_tool(
+        cfg,
+        state,
+        "save_inspiration",
+        {
+            "title": "Instagram 多图轮播组图",
+            "prompt": "Editorial studio lookbook across 3 frames",
+            "media_items": [
+                {"local_path": str(carousel_img1)},
+                {"local_path": str(carousel_img2)},
+                {"local_path": str(carousel_vid), "poster_local_path": str(carousel_img1)},
+            ],
+            "category": "多图合集",
+            "tags": ["轮播", "多图"],
+            "credit_name": "@lookbook",
+            "credit_url": "https://instagram.com/p/xyz",
+        },
+    )
+    assert not carousel_res.isError
+    assert sum(1 for b in carousel_res.content if getattr(b, "type", None) == "image") == 2
+    carousel_data = _payload(carousel_res)
+    assert carousel_data["media_downloaded"] is True
+    assert carousel_data["item"]["media_count"] == 3
+    assert len(carousel_data["item"]["media_items"]) == 3
+
+    listed_carousel = client.get("/inspirations", params={"q": "Instagram 多图轮播组图"}).json()
+    assert len(listed_carousel["items"]) == 1
+    assert listed_carousel["items"][0]["media_count"] == 3
+
+    # Update replacing media_items
+    updated_carousel = call_tool(
+        cfg,
+        state,
+        "update_inspiration",
+        {
+            "item_id": carousel_data["item"]["id"],
+            "media_items": [{"local_path": str(carousel_img2)}],
+        },
+    )
+    assert not updated_carousel.isError
+    assert _payload(updated_carousel)["item"]["media_count"] == 1

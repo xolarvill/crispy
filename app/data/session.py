@@ -152,6 +152,8 @@ def init_db() -> None:
 
 def _add_column_if_missing(target_engine, table_name: str, column_name: str, ddl_sql: str) -> None:
     inspector = inspect(target_engine)
+    if not inspector.has_table(table_name):
+        return
     columns = {item["name"] for item in inspector.get_columns(table_name)}
     if column_name in columns:
         return
@@ -210,6 +212,7 @@ def apply_runtime_migrations(target_engine) -> None:
     _add_column_if_missing(target_engine, "content_schedule", "publish_payload", "ALTER TABLE content_schedule ADD COLUMN publish_payload JSON")
     _add_column_if_missing(target_engine, "content_schedule", "publish_error", "ALTER TABLE content_schedule ADD COLUMN publish_error TEXT")
     _add_column_if_missing(target_engine, "content_schedule", "published_at", "ALTER TABLE content_schedule ADD COLUMN published_at DATETIME")
+    _add_column_if_missing(target_engine, "inspiration_item", "media_items", "ALTER TABLE inspiration_item ADD COLUMN media_items JSON")
 
     with target_engine.begin() as conn:
         conn.execute(

@@ -91,7 +91,8 @@ SERVER_INSTRUCTIONS = (
     "5. When asked to archive a social media post or creative reference into Crispy's inspiration library, "
     "optionally call list_inspirations first to inspect existing categories/tags, then call save_inspiration "
     "with title, optional prompt (omit or leave empty for visual-only references like movie posters or 3D "
-    "renders, and summarize/fill later via update_inspiration), direct media_url (or local_path/data_uri), "
+    "renders, and summarize/fill later via update_inspiration), direct media_url (or local_path/data_uri) "
+    "or media_items (for multi-image/video carousel posts), "
     "credit_name, credit_url (the original post URL), category, tags, and notes. Remote HTTP media URLs are "
     "downloaded locally by default (download_media=True) so social CDN links do not expire."
 )
@@ -278,6 +279,18 @@ class ListInspirationsArgs(_McpArgs):
     limit: int = Field(default=30, ge=1, le=100, description="Maximum number of items to return.")
 
 
+class McpMediaInput(_McpArgs):
+    media_url: str | None = Field(default=None, description="Direct HTTP(S) image/video URL or root-relative path.")
+    local_path: str | None = Field(default=None, description="Local file path to an image or video to archive.")
+    data_uri: str | None = Field(default=None, description="Base64 data URI (data:image/... or data:video/...).")
+    media_type: Literal["image", "video"] | None = Field(
+        default=None,
+        description="Explicit media type ('image' or 'video'); auto-detected when omitted.",
+    )
+    poster_url: str | None = Field(default=None, description="Optional video poster/thumbnail URL.")
+    poster_local_path: str | None = Field(default=None, description="Optional local video poster image path.")
+
+
 class SaveInspirationArgs(_McpArgs):
     title: str = Field(min_length=1, max_length=160, description="Short descriptive card title.")
     prompt: str = Field(
@@ -297,6 +310,11 @@ class SaveInspirationArgs(_McpArgs):
     )
     poster_url: str | None = Field(default=None, description="Optional video poster/thumbnail URL.")
     poster_local_path: str | None = Field(default=None, description="Optional local video poster image path.")
+    media_items: list[McpMediaInput] | None = Field(
+        default=None,
+        max_length=20,
+        description="Multiple images/videos belonging to the same prompt (use instead of top-level media_url/local_path).",
+    )
     category: str = Field(default="general", min_length=1, max_length=64, description="Category name.")
     tags: list[str] = Field(default_factory=list, max_length=20, description="Tag strings.")
     credit_name: str = Field(default="", max_length=160, description="Original author / account / creator attribution.")
@@ -318,6 +336,7 @@ class UpdateInspirationArgs(_McpArgs):
     media_type: Literal["image", "video"] | None = Field(default=None)
     poster_url: str | None = Field(default=None)
     poster_local_path: str | None = Field(default=None)
+    media_items: list[McpMediaInput] | None = Field(default=None, max_length=20)
     category: str | None = Field(default=None, min_length=1, max_length=64)
     tags: list[str] | None = Field(default=None, max_length=20)
     credit_name: str | None = Field(default=None, max_length=160)
@@ -463,6 +482,76 @@ def _resolve_target_run_id(
         if req is not None:
             return req.run_id
     return state.get("run_id")
+
+
+def _ingest_mcp_media_batch(
+    *,
+    media_items: list[McpMediaInput],
+    has_single_fields: bool,
+    download_media: bool,
+    root: Path,
+) -> tuple[list[dict[str, str]], bool, list[str]]:
+    if has_single_fields:
+        raise InspirationValidationError(
+            "Provide either media_items or top-level media_url/local_path/data_uri, not both"
+        )
+    ingested_list: list[dict[str, str]] = []
+    any_downloaded = False
+    warnings: list[str] = []
+    for entry in media_items:
+        if not (entry.local_path or entry.data_uri or entry.media_url):
+            raise InspirationValidationError(
+                "Each media_items entry must provide local_path, data_uri, or media_url"
+            )
+        ingested = ingest_inspiration_media(
+            local_path=entry.local_path,
+            data_uri=entry.data_uri,
+            media_url=entry.media_url,
+            media_type=entry.media_type,
+            download_media=download_media,
+            root=root,
+        )
+        poster_ingested = (
+            ingest_inspiration_media(
+                local_path=entry.poster_local_path,
+                media_url=entry.poster_url,
+                media_type="image",
+                download_media=download_media,
+                root=root,
+            )
+            if (entry.poster_local_path or entry.poster_url)
+            else {"media_url": "", "download_warning": None}
+        )
+        if ingested["media_downloaded"]:
+            any_downloaded = True
+        for warn in (ingested.get("download_warning"), poster_ingested.get("download_warning")):
+            if warn:
+                warnings.append(str(warn))
+        ingested_list.append(
+            {
+                "media_type": ingested["media_type"],
+                "media_url": ingested["media_url"],
+                "poster_url": poster_ingested["media_url"],
+            }
+        )
+    return ingested_list, any_downloaded, warnings
+
+
+def _local_image_paths_for_mcp(item: dict[str, Any]) -> list[str] | None:
+    paths: list[str] = []
+    for entry in item.get("media_items") or []:
+        if not isinstance(entry, dict) or entry.get("media_type") != "image":
+            continue
+        media_path = str(entry.get("media_url") or "")
+        if (
+            media_path
+            and not media_path.startswith(("http://", "https://"))
+            and (not media_path.startswith("/") or Path(media_path).is_file())
+        ):
+            paths.append(media_path)
+        if len(paths) >= 4:
+            break
+    return paths or None
 
 
 def call_tool(
@@ -694,26 +783,71 @@ def call_tool(
 
     if name == "save_inspiration":
         parsed = SaveInspirationArgs.model_validate(raw_args)
-        try:
-            ingested = ingest_inspiration_media(
-                local_path=parsed.local_path,
-                data_uri=parsed.data_uri,
-                media_url=parsed.media_url,
-                media_type=parsed.media_type,
-                download_media=parsed.download_media,
-                root=config.root,
+        has_single = any(
+            v is not None
+            for v in (
+                parsed.local_path,
+                parsed.data_uri,
+                parsed.media_url,
+                parsed.poster_local_path,
+                parsed.poster_url,
             )
-            poster_ingested = (
-                ingest_inspiration_media(
-                    local_path=parsed.poster_local_path,
-                    media_url=parsed.poster_url,
-                    media_type="image",
+        )
+        try:
+            if parsed.media_items is not None:
+                media_items_payload, media_downloaded, warnings = _ingest_mcp_media_batch(
+                    media_items=parsed.media_items,
+                    has_single_fields=has_single,
                     download_media=parsed.download_media,
                     root=config.root,
                 )
-                if (parsed.poster_local_path or parsed.poster_url)
-                else {"media_url": "", "download_warning": None}
-            )
+                primary_type = (
+                    media_items_payload[0]["media_type"]
+                    if media_items_payload
+                    else (parsed.media_type or "image")
+                )
+                primary_url = media_items_payload[0]["media_url"] if media_items_payload else ""
+                primary_poster = media_items_payload[0]["poster_url"] if media_items_payload else ""
+            else:
+                ingested = ingest_inspiration_media(
+                    local_path=parsed.local_path,
+                    data_uri=parsed.data_uri,
+                    media_url=parsed.media_url,
+                    media_type=parsed.media_type,
+                    download_media=parsed.download_media,
+                    root=config.root,
+                )
+                poster_ingested = (
+                    ingest_inspiration_media(
+                        local_path=parsed.poster_local_path,
+                        media_url=parsed.poster_url,
+                        media_type="image",
+                        download_media=parsed.download_media,
+                        root=config.root,
+                    )
+                    if (parsed.poster_local_path or parsed.poster_url)
+                    else {"media_url": "", "download_warning": None}
+                )
+                primary_type = ingested["media_type"]
+                primary_url = ingested["media_url"]
+                primary_poster = poster_ingested["media_url"]
+                media_items_payload = (
+                    [
+                        {
+                            "media_type": primary_type,
+                            "media_url": primary_url,
+                            "poster_url": primary_poster,
+                        }
+                    ]
+                    if primary_url
+                    else []
+                )
+                media_downloaded = bool(ingested["media_downloaded"])
+                warnings = [
+                    str(w)
+                    for w in (ingested.get("download_warning"), poster_ingested.get("download_warning"))
+                    if w
+                ]
         except InspirationValidationError as exc:
             return _error_result(str(exc))
 
@@ -724,9 +858,10 @@ def call_tool(
                     {
                         "title": parsed.title,
                         "prompt": parsed.prompt,
-                        "media_type": ingested["media_type"],
-                        "media_url": ingested["media_url"],
-                        "poster_url": poster_ingested["media_url"],
+                        "media_type": primary_type,
+                        "media_url": primary_url,
+                        "poster_url": primary_poster,
+                        "media_items": media_items_payload,
                         "category": parsed.category,
                         "tags": parsed.tags,
                         "credit_name": parsed.credit_name,
@@ -738,28 +873,14 @@ def call_tool(
                 db.rollback()
                 return _error_result(str(exc))
             item = serialize_inspiration(row)
-            warnings = [
-                w
-                for w in (ingested.get("download_warning"), poster_ingested.get("download_warning"))
-                if w
-            ]
-            media_path = item["media_url"]
-            local_images = (
-                [media_path]
-                if item["media_type"] == "image"
-                and media_path
-                and not media_path.startswith(("http://", "https://"))
-                and (not media_path.startswith("/") or Path(media_path).is_file())
-                else None
-            )
             return _ok_result(
                 {
                     "ok": True,
                     "item": item,
-                    "media_downloaded": bool(ingested["media_downloaded"]),
+                    "media_downloaded": media_downloaded,
                     "download_warning": "; ".join(warnings) if warnings else None,
                 },
-                images=local_images,
+                images=_local_image_paths_for_mcp(item),
                 root=config.root,
             )
 
@@ -771,37 +892,58 @@ def call_tool(
             if val is not None:
                 updates[field] = val
 
+        has_single = any(
+            v is not None
+            for v in (
+                parsed.local_path,
+                parsed.data_uri,
+                parsed.media_url,
+                parsed.poster_local_path,
+                parsed.poster_url,
+            )
+        )
         media_downloaded = False
         warnings: list[str] = []
         try:
-            if parsed.local_path is not None or parsed.data_uri is not None or parsed.media_url is not None:
-                ingested = ingest_inspiration_media(
-                    local_path=parsed.local_path,
-                    data_uri=parsed.data_uri,
-                    media_url=parsed.media_url,
-                    media_type=parsed.media_type,
+            if parsed.media_items is not None:
+                media_items_payload, media_downloaded, warnings = _ingest_mcp_media_batch(
+                    media_items=parsed.media_items,
+                    has_single_fields=has_single,
                     download_media=parsed.download_media,
                     root=config.root,
                 )
-                updates["media_url"] = ingested["media_url"]
-                updates["media_type"] = ingested["media_type"]
-                media_downloaded = bool(ingested["media_downloaded"])
-                if ingested.get("download_warning"):
-                    warnings.append(str(ingested["download_warning"]))
-            elif parsed.media_type is not None:
-                updates["media_type"] = parsed.media_type
+                updates["media_items"] = media_items_payload
+                if parsed.media_type is not None and not media_items_payload:
+                    updates["media_type"] = parsed.media_type
+            else:
+                if parsed.local_path is not None or parsed.data_uri is not None or parsed.media_url is not None:
+                    ingested = ingest_inspiration_media(
+                        local_path=parsed.local_path,
+                        data_uri=parsed.data_uri,
+                        media_url=parsed.media_url,
+                        media_type=parsed.media_type,
+                        download_media=parsed.download_media,
+                        root=config.root,
+                    )
+                    updates["media_url"] = ingested["media_url"]
+                    updates["media_type"] = ingested["media_type"]
+                    media_downloaded = bool(ingested["media_downloaded"])
+                    if ingested.get("download_warning"):
+                        warnings.append(str(ingested["download_warning"]))
+                elif parsed.media_type is not None:
+                    updates["media_type"] = parsed.media_type
 
-            if parsed.poster_local_path is not None or parsed.poster_url is not None:
-                poster_ingested = ingest_inspiration_media(
-                    local_path=parsed.poster_local_path,
-                    media_url=parsed.poster_url,
-                    media_type="image",
-                    download_media=parsed.download_media,
-                    root=config.root,
-                )
-                updates["poster_url"] = poster_ingested["media_url"]
-                if poster_ingested.get("download_warning"):
-                    warnings.append(str(poster_ingested["download_warning"]))
+                if parsed.poster_local_path is not None or parsed.poster_url is not None:
+                    poster_ingested = ingest_inspiration_media(
+                        local_path=parsed.poster_local_path,
+                        media_url=parsed.poster_url,
+                        media_type="image",
+                        download_media=parsed.download_media,
+                        root=config.root,
+                    )
+                    updates["poster_url"] = poster_ingested["media_url"]
+                    if poster_ingested.get("download_warning"):
+                        warnings.append(str(poster_ingested["download_warning"]))
         except InspirationValidationError as exc:
             return _error_result(str(exc))
 

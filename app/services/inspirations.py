@@ -23,6 +23,7 @@ ALLOWED_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".avif"}
 ALLOWED_VIDEO_EXTS = {".mp4", ".mov", ".webm", ".m4v"}
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024  # 50 MB
 MAX_TAGS = 20
+MAX_MEDIA_ITEMS = 20
 
 _DATA_URI_RE = re.compile(
     r"^data:(image|video)/([a-zA-Z0-9.+-]+);base64,(.+)$",
@@ -237,7 +238,73 @@ def normalize_tags(tags: list[str] | None) -> list[str]:
     return result
 
 
+def normalize_media_items(raw_items: list[dict[str, Any]] | None) -> list[dict[str, str]]:
+    if not raw_items:
+        return []
+    result: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for entry in raw_items:
+        if not isinstance(entry, dict):
+            raise InspirationValidationError("Each media_items entry must be an object")
+        media_url = _validate_url(entry.get("media_url"), field_name="media_url")
+        if not media_url:
+            raise InspirationValidationError("Each media_items entry requires a non-empty media_url")
+        media_type = str(entry.get("media_type") or "image").strip().lower()
+        if media_type not in ALLOWED_MEDIA_TYPES:
+            raise InspirationValidationError("media_type must be 'image' or 'video'")
+        poster_url = _validate_url(entry.get("poster_url"), field_name="poster_url")
+        dedup_key = (media_type, media_url)
+        if dedup_key in seen:
+            continue
+        seen.add(dedup_key)
+        result.append(
+            {
+                "media_type": media_type,
+                "media_url": media_url,
+                "poster_url": poster_url,
+            }
+        )
+        if len(result) >= MAX_MEDIA_ITEMS:
+            break
+    return result
+
+
+def _effective_media_items(row: InspirationItem) -> list[dict[str, str]]:
+    stored = row.media_items or []
+    if stored:
+        items: list[dict[str, str]] = []
+        for entry in stored:
+            if not isinstance(entry, dict):
+                continue
+            url = str(entry.get("media_url") or "").strip()
+            if not url:
+                continue
+            mtype = str(entry.get("media_type") or "image").strip().lower()
+            if mtype not in ALLOWED_MEDIA_TYPES:
+                mtype = "image"
+            items.append(
+                {
+                    "media_type": mtype,
+                    "media_url": url,
+                    "poster_url": str(entry.get("poster_url") or "").strip(),
+                }
+            )
+        if items:
+            return items
+    if (row.media_url or "").strip():
+        return [
+            {
+                "media_type": row.media_type if row.media_type in ALLOWED_MEDIA_TYPES else "image",
+                "media_url": row.media_url.strip(),
+                "poster_url": (row.poster_url or "").strip(),
+            }
+        ]
+    return []
+
+
 def serialize_inspiration(row: InspirationItem) -> dict[str, Any]:
+    media_items = _effective_media_items(row)
+    primary = media_items[0] if media_items else None
     return {
         "id": row.id,
         "seed_key": row.seed_key,
@@ -245,9 +312,11 @@ def serialize_inspiration(row: InspirationItem) -> dict[str, Any]:
         "is_customized": bool(row.is_customized),
         "is_hidden": bool(row.is_hidden),
         "title": row.title,
-        "media_type": row.media_type,
-        "media_url": row.media_url,
-        "poster_url": row.poster_url,
+        "media_type": primary["media_type"] if primary else row.media_type,
+        "media_url": primary["media_url"] if primary else row.media_url,
+        "poster_url": primary["poster_url"] if primary else row.poster_url,
+        "media_items": media_items,
+        "media_count": len(media_items),
         "prompt": row.prompt,
         "category": row.category,
         "tags": list(row.tags or []),
@@ -269,6 +338,17 @@ def ensure_default_inspirations(db: Session) -> None:
     for seed in DEFAULT_INSPIRATIONS:
         if seed["seed_key"] in existing_keys:
             continue
+        seed_items = (
+            [
+                {
+                    "media_type": seed["media_type"],
+                    "media_url": seed["media_url"],
+                    "poster_url": seed["poster_url"],
+                }
+            ]
+            if seed["media_url"]
+            else []
+        )
         db.add(
             InspirationItem(
                 seed_key=seed["seed_key"],
@@ -276,6 +356,7 @@ def ensure_default_inspirations(db: Session) -> None:
                 media_type=seed["media_type"],
                 media_url=seed["media_url"],
                 poster_url=seed["poster_url"],
+                media_items=seed_items,
                 prompt=seed["prompt"],
                 category=seed["category"],
                 tags=list(seed["tags"]),
@@ -346,7 +427,12 @@ def list_inspirations(
 
     type_filter = (media_type or "").strip().lower()
     if type_filter and type_filter != "all":
-        filtered = [row for row in filtered if row.media_type == type_filter]
+        filtered = [
+            row
+            for row in filtered
+            if any(m["media_type"] == type_filter for m in _effective_media_items(row))
+            or (not _effective_media_items(row) and row.media_type == type_filter)
+        ]
 
     required_tags = [str(tag).strip().lower() for tag in (tags or []) if str(tag).strip()]
     if required_tags:
@@ -396,17 +482,48 @@ def _apply_validated_fields(row: InspirationItem, payload: dict[str, Any], *, pa
             raise InspirationValidationError("title is required")
         row.title = title[:160]
 
-    if not partial or "media_type" in payload:
-        media_type = str(payload.get("media_type") or "image").strip().lower()
-        if media_type not in ALLOWED_MEDIA_TYPES:
-            raise InspirationValidationError("media_type must be 'image' or 'video'")
-        row.media_type = media_type
+    has_media_items = "media_items" in payload and payload["media_items"] is not None
+    if has_media_items:
+        normalized_items = normalize_media_items(payload["media_items"])
+        row.media_items = normalized_items
+        if normalized_items:
+            row.media_type = normalized_items[0]["media_type"]
+            row.media_url = normalized_items[0]["media_url"]
+            row.poster_url = normalized_items[0]["poster_url"]
+        else:
+            fallback_type = str(payload.get("media_type") or row.media_type or "image").strip().lower()
+            if fallback_type not in ALLOWED_MEDIA_TYPES:
+                raise InspirationValidationError("media_type must be 'image' or 'video'")
+            row.media_type = fallback_type
+            row.media_url = ""
+            row.poster_url = ""
+    else:
+        if not partial or "media_type" in payload:
+            media_type = str(payload.get("media_type") or "image").strip().lower()
+            if media_type not in ALLOWED_MEDIA_TYPES:
+                raise InspirationValidationError("media_type must be 'image' or 'video'")
+            row.media_type = media_type
 
-    if not partial or "media_url" in payload:
-        row.media_url = _validate_url(payload.get("media_url"), field_name="media_url")
+        if not partial or "media_url" in payload:
+            row.media_url = _validate_url(payload.get("media_url"), field_name="media_url")
 
-    if not partial or "poster_url" in payload:
-        row.poster_url = _validate_url(payload.get("poster_url"), field_name="poster_url")
+        if not partial or "poster_url" in payload:
+            row.poster_url = _validate_url(payload.get("poster_url"), field_name="poster_url")
+
+        if not partial or any(k in payload for k in ("media_url", "media_type", "poster_url")):
+            if (row.media_url or "").strip():
+                primary_entry = {
+                    "media_type": row.media_type,
+                    "media_url": row.media_url,
+                    "poster_url": row.poster_url or "",
+                }
+                existing_items = _effective_media_items(row) if partial else []
+                if len(existing_items) > 1:
+                    row.media_items = [primary_entry, *existing_items[1:]]
+                else:
+                    row.media_items = [primary_entry]
+            else:
+                row.media_items = []
 
     if not partial or "prompt" in payload:
         row.prompt = str(payload.get("prompt") or "").strip()
@@ -452,6 +569,18 @@ def update_inspiration(db: Session, item_id: str, payload: dict[str, Any]) -> In
     return row
 
 
+def _url_still_referenced(db: Session, cleaned: str) -> bool:
+    for row in db.scalars(select(InspirationItem)).all():
+        if row.media_url == cleaned or row.poster_url == cleaned:
+            return True
+        for entry in row.media_items or []:
+            if isinstance(entry, dict) and (
+                entry.get("media_url") == cleaned or entry.get("poster_url") == cleaned
+            ):
+                return True
+    return False
+
+
 def _safe_remove_uploaded_file(db: Session, url: str) -> None:
     cleaned = (url or "").strip()
     if not cleaned or cleaned.startswith(("http://", "https://", "data:", "blob:")):
@@ -462,12 +591,7 @@ def _safe_remove_uploaded_file(db: Session, url: str) -> None:
     if not resolved.is_relative_to(inspirations_dir) or not resolved.is_file():
         return
     # Do not delete if another inspiration still points to the same file
-    still_used = db.scalar(
-        select(InspirationItem.id).where(
-            (InspirationItem.media_url == cleaned) | (InspirationItem.poster_url == cleaned)
-        )
-    )
-    if still_used:
+    if _url_still_referenced(db, cleaned):
         return
     resolved.unlink(missing_ok=True)
 
@@ -482,12 +606,15 @@ def delete_inspiration(db: Session, item_id: str) -> dict[str, Any] | None:
         db.commit()
         return {"deleted": True, "soft_hidden": True, "id": item_id}
 
-    old_media = row.media_url
-    old_poster = row.poster_url
+    urls_to_check: list[str] = [row.media_url, row.poster_url]
+    for entry in row.media_items or []:
+        if isinstance(entry, dict):
+            urls_to_check.append(str(entry.get("media_url") or ""))
+            urls_to_check.append(str(entry.get("poster_url") or ""))
     db.delete(row)
     db.commit()
-    _safe_remove_uploaded_file(db, old_media)
-    _safe_remove_uploaded_file(db, old_poster)
+    for url in dict.fromkeys(u for u in urls_to_check if u):
+        _safe_remove_uploaded_file(db, url)
     return {"deleted": True, "soft_hidden": False, "id": item_id}
 
 
@@ -506,6 +633,17 @@ def reset_default_inspirations(db: Session) -> dict[str, Any]:
         row.media_type = seed["media_type"]
         row.media_url = seed["media_url"]
         row.poster_url = seed["poster_url"]
+        row.media_items = (
+            [
+                {
+                    "media_type": seed["media_type"],
+                    "media_url": seed["media_url"],
+                    "poster_url": seed["poster_url"],
+                }
+            ]
+            if seed["media_url"]
+            else []
+        )
         row.prompt = seed["prompt"]
         row.category = seed["category"]
         row.tags = list(seed["tags"])

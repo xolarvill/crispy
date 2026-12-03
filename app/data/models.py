@@ -886,6 +886,7 @@ class InspirationItem(Base):
     media_type: Mapped[str] = mapped_column(String(16), default="image", nullable=False)
     media_url: Mapped[str] = mapped_column(String(1024), default="", nullable=False)
     poster_url: Mapped[str] = mapped_column(String(1024), default="", nullable=False)
+    media_items: Mapped[list] = mapped_column(json_type(), default=list, nullable=False)
     prompt: Mapped[str] = mapped_column(Text, default="", nullable=False)
     category: Mapped[str] = mapped_column(String(64), default="general", nullable=False, index=True)
     tags: Mapped[list] = mapped_column(json_type(), default=list, nullable=False)

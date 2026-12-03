@@ -43,7 +43,7 @@ Set `--actor` to identify your harness (`antigravity`, `codex`, `claude-code`, e
 Use these tools to turn social media posts or visual references directly into reusable Crispy Inspiration Library cards (`#/inspirations`):
 
 - **`list_inspirations`**: Search and list existing inspiration cards, categories, and tag counts (`category`, `media_type`, `query`, `tags`, `limit`).
-- **`save_inspiration`**: Archive an inspiration card with `title`, optional `prompt` (omit or leave empty for visual-only references such as movie posters or 3D shares, and summarize/add later via `update_inspiration`), `media_url` / `local_path` / `data_uri`, optional `poster_url` / `poster_local_path`, `category`, `tags`, `credit_name`, `credit_url` (original post URL), and `notes`.
+- **`save_inspiration`**: Archive an inspiration card with `title`, optional `prompt` (omit or leave empty for visual-only references such as movie posters or 3D shares, and summarize/add later via `update_inspiration`), `media_url` / `local_path` / `data_uri` (or `media_items` list for multi-image/video carousel posts), optional `poster_url` / `poster_local_path`, `category`, `tags`, `credit_name`, `credit_url` (original post URL), and `notes`.
   - By default (`download_media: true`), remote HTTP(S) `media_url` assets are downloaded locally into `assets/inspirations/` so expiring social CDN links stay intact. If a CDN blocks direct download or returns HTML, Crispy keeps the validated URL and returns `download_warning`.
 - **`update_inspiration`**: Update an existing inspiration item's prompt, media, tags, category, or credits.
 - **`delete_inspiration`**: Delete a custom inspiration item (or soft-hide a seeded default item).

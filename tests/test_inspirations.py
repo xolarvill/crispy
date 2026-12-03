@@ -273,3 +273,72 @@ def test_visual_only_inspiration_without_prompt_can_be_created_and_filled_later(
     )
     assert cleared.status_code == 200
     assert cleared.json()["prompt"] == ""
+
+
+def test_multi_media_inspiration_crud_filter_and_cleanup(client, monkeypatch, tmp_path):
+    assets_dir = tmp_path / "assets"
+    monkeypatch.setattr(get_settings(), "assets_dir", assets_dir)
+
+    up1 = client.post("/inspirations/upload", files={"file": ("shot1.png", b"\x89PNG\r\n\x1a\n1", "image/png")}).json()
+    up2 = client.post("/inspirations/upload", files={"file": ("shot2.png", b"\x89PNG\r\n\x1a\n2", "image/png")}).json()
+    up3 = client.post("/inspirations/upload", files={"file": ("shot3.mp4", b"\x00\x00\x00\x18ftypmp42", "video/mp4")}).json()
+
+    created = client.post(
+        "/inspirations",
+        json={
+            "title": "多角度产品大片",
+            "prompt": "Minimalist studio lighting, 3 shots",
+            "media_items": [
+                {"media_type": "image", "media_url": up1["media_url"]},
+                {"media_type": "image", "media_url": up2["media_url"]},
+                {"media_type": "video", "media_url": up3["media_url"], "poster_url": up1["media_url"]},
+            ],
+            "category": "多图合集",
+            "tags": ["多图", "混合媒体"],
+        },
+    )
+    assert created.status_code == 201
+    item = created.json()
+    assert item["media_count"] == 3
+    assert len(item["media_items"]) == 3
+    assert item["media_url"] == up1["media_url"]
+    assert item["media_type"] == "image"
+
+    # Second card sharing up1 so deleting first card must keep up1
+    shared = client.post(
+        "/inspirations",
+        json={
+            "title": "复用首图卡片",
+            "media_items": [{"media_type": "image", "media_url": up1["media_url"]}],
+            "category": "多图合集",
+        },
+    ).json()
+
+    # Mixed card should appear in BOTH image and video filters
+    imgs = client.get("/inspirations", params={"media_type": "image"}).json()["items"]
+    vids = client.get("/inspirations", params={"media_type": "video"}).json()["items"]
+    assert any(r["id"] == item["id"] for r in imgs)
+    assert [r["id"] for r in vids] == [item["id"]]
+
+    # Update media_items order
+    patched = client.patch(
+        f"/inspirations/{item['id']}",
+        json={
+            "media_items": [
+                {"media_type": "image", "media_url": up2["media_url"]},
+                {"media_type": "video", "media_url": up3["media_url"], "poster_url": up1["media_url"]},
+            ]
+        },
+    )
+    assert patched.status_code == 200
+    assert patched.json()["media_count"] == 2
+    assert patched.json()["media_url"] == up2["media_url"]
+
+    # Deleting first card cleans up up2 & up3, keeps up1 because shared card still references it
+    assert client.delete(f"/inspirations/{item['id']}").status_code == 200
+    assert not Path(up2["media_url"]).exists()
+    assert not Path(up3["media_url"]).exists()
+    assert Path(up1["media_url"]).exists()
+
+    assert client.delete(f"/inspirations/{shared['id']}").status_code == 200
+    assert not Path(up1["media_url"]).exists()

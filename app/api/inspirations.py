@@ -22,6 +22,14 @@ from app.services.inspirations import (
 router = APIRouter(prefix="/inspirations", tags=["inspirations"])
 
 
+class InspirationMediaEntry(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    media_type: Literal["image", "video"] = "image"
+    media_url: str = Field(min_length=1, max_length=1024)
+    poster_url: str = Field(default="", max_length=1024)
+
+
 class InspirationCreateRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
@@ -29,6 +37,7 @@ class InspirationCreateRequest(BaseModel):
     media_type: Literal["image", "video"] = "image"
     media_url: str = Field(default="", max_length=1024)
     poster_url: str = Field(default="", max_length=1024)
+    media_items: list[InspirationMediaEntry] | None = Field(default=None, max_length=20)
     prompt: str = Field(default="", max_length=32000)
     category: str = Field(default="general", min_length=1, max_length=64)
     tags: list[str] = Field(default_factory=list, max_length=20)
@@ -45,6 +54,7 @@ class InspirationUpdateRequest(BaseModel):
     media_type: Literal["image", "video"] | None = None
     media_url: str | None = Field(default=None, max_length=1024)
     poster_url: str | None = Field(default=None, max_length=1024)
+    media_items: list[InspirationMediaEntry] | None = Field(default=None, max_length=20)
     prompt: str | None = Field(default=None, max_length=32000)
     category: str | None = Field(default=None, min_length=1, max_length=64)
     tags: list[str] | None = Field(default=None, max_length=20)
