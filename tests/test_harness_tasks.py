@@ -8,7 +8,7 @@ from sqlalchemy import create_engine, select, text
 
 from app.data.models import InspirationItem, PipelineRun, StageTask
 from app.data.session import SessionLocal, apply_runtime_migrations
-from app.schemas.boards import BoardBriefField, BoardBriefNode, BoardScene
+from app.schemas.boards import BoardBriefField, BoardBriefNode, BoardFrameNode, BoardScene
 from app.services.board_tools import BoardToolSession
 from app.services.boards import compile_scene, save_board
 
@@ -150,26 +150,39 @@ def test_brief_card_compile_and_board_tools(client) -> None:
         session.commit(summary="Added copy angles brief card")
         db.commit()
 
-    # Digest includes human brief cards; compile_scene includes brief_cards.
+    # Digest includes human brief cards and frames; compile_scene includes brief_cards.
     scene = BoardScene(
         version=1,
         goal="Summer Drop",
         items=[
+            BoardFrameNode(
+                id="f_test1",
+                type="frame",
+                title="Hero Layout",
+                x=20,
+                y=20,
+                w=800,
+                h=600,
+                created_by="human",
+            ),
             BoardBriefNode(
                 id="br_test1",
                 type="brief",
+                parent="f_test1",
                 section="deliverables",
                 title="Output Spec",
                 body="Deliver 3 clean options",
                 fields=[BoardBriefField(label="Ratio", value="4:5")],
                 created_by="human",
-            )
+            ),
         ],
     )
     compiled = compile_scene(scene, 1)
     assert "Brief cards:" in compiled["digest"]
     assert "[deliverables] Output Spec" in compiled["digest"]
     assert "Ratio: 4:5" in compiled["digest"]
+    assert "Frames:" in compiled["digest"]
+    assert "Hero Layout" in compiled["digest"]
     assert len(compiled["brief_cards"]) == 1
 
 

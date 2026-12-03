@@ -32,6 +32,7 @@ import type {
   BoardAssetItem,
   BoardBriefField,
   BoardBriefItem,
+  BoardFrameItem,
   BoardItem,
   BoardLink,
   BoardNoteItem,
@@ -168,12 +169,55 @@ export function loadScene(editor: Editor, scene: BoardScene) {
 
   editor.run(
     () => {
+      // Pass 1: create frames first (top-level then nested) so child parentId resolves.
+      const frames = scene.items.filter(
+        (item): item is BoardFrameItem => item.type === "frame",
+      );
+      const pendingFrames = [...frames];
+      let guard = 0;
+      while (pendingFrames.length && guard < frames.length + 2) {
+        guard += 1;
+        let progressed = false;
+        for (let index = 0; index < pendingFrames.length; ) {
+          const item = pendingFrames[index];
+          const needsParent = Boolean(
+            item.parent && frames.some((candidate) => candidate.id === item.parent),
+          );
+          const resolvedParentId = item.parent ? shapeByNode.get(item.parent) : undefined;
+          if (needsParent && !resolvedParentId && guard <= frames.length) {
+            index += 1;
+            continue;
+          }
+          const shapeId = createShapeId();
+          editor.createShape({
+            id: shapeId,
+            type: "frame",
+            ...(resolvedParentId ? { parentId: resolvedParentId } : {}),
+            x: item.x,
+            y: item.y,
+            meta: withMeta(item.id, "frame", item.created_by),
+            props: {
+              w: Math.max(1, item.w || 640),
+              h: Math.max(1, item.h || 480),
+              name: item.title || "",
+            },
+          });
+          shapeByNode.set(item.id, shapeId);
+          pendingFrames.splice(index, 1);
+          progressed = true;
+        }
+        if (!progressed) break;
+      }
+
+      // Pass 2: create assets (region parenting depends on asset shapes existing first).
       for (const item of scene.items) {
         if (item.type === "asset") {
+          const parentId = item.parent ? shapeByNode.get(item.parent) : undefined;
           const shapeId = createShapeId();
           editor.createShape({
             id: shapeId,
             type: ASSET_SHAPE,
+            ...(parentId ? { parentId } : {}),
             x: item.x,
             y: item.y,
             meta: withMeta(item.id, "asset", item.created_by),
@@ -194,7 +238,9 @@ export function loadScene(editor: Editor, scene: BoardScene) {
         }
       }
 
+      // Pass 3: create regions, notes, text, sketches, stages, and brief cards.
       for (const item of scene.items) {
+        const parentId = item.parent ? shapeByNode.get(item.parent) : undefined;
         if (item.type === "region") {
           const assetShapeId = shapeByNode.get(item.assetId);
           if (!assetShapeId) continue;
@@ -222,6 +268,7 @@ export function loadScene(editor: Editor, scene: BoardScene) {
           editor.createShape({
             id: shapeId,
             type: "note",
+            ...(parentId ? { parentId } : {}),
             x: item.x,
             y: item.y,
             meta: withMeta(item.id, "note", item.created_by, item.intent),
@@ -236,6 +283,7 @@ export function loadScene(editor: Editor, scene: BoardScene) {
           editor.createShape({
             id: shapeId,
             type: "text",
+            ...(parentId ? { parentId } : {}),
             x: item.x,
             y: item.y,
             meta: withMeta(item.id, "text", item.created_by),
@@ -249,12 +297,13 @@ export function loadScene(editor: Editor, scene: BoardScene) {
           });
           shapeByNode.set(item.id, shapeId);
         } else if (item.type === "sketch") {
-          shapeByNode.set(item.id, createSketchShape(editor, item));
+          shapeByNode.set(item.id, createSketchShape(editor, item, parentId));
         } else if (item.type === "stage") {
           const shapeId = createShapeId();
           editor.createShape({
             id: shapeId,
             type: STAGE_SHAPE,
+            ...(parentId ? { parentId } : {}),
             x: item.x,
             y: item.y,
             meta: withMeta(item.id, "stage", item.created_by),
@@ -270,6 +319,7 @@ export function loadScene(editor: Editor, scene: BoardScene) {
           editor.createShape({
             id: shapeId,
             type: BRIEF_SHAPE,
+            ...(parentId ? { parentId } : {}),
             x: item.x,
             y: item.y,
             meta: withMeta(item.id, "brief", item.created_by),
@@ -284,8 +334,6 @@ export function loadScene(editor: Editor, scene: BoardScene) {
           });
           shapeByNode.set(item.id, shapeId);
         }
-        // Frames and any future node types are preserved by the caller until
-        // the canvas learns to render them.
       }
 
       for (const link of scene.links) {
@@ -304,7 +352,11 @@ export function loadScene(editor: Editor, scene: BoardScene) {
   return shapeByNode;
 }
 
-function createSketchShape(editor: Editor, item: BoardSketchItem): TLShapeId {
+function createSketchShape(
+  editor: Editor,
+  item: BoardSketchItem,
+  parentId?: TLShapeId,
+): TLShapeId {
   const points = item.points.map(([x, y]) => ({ x, y }));
   const originX = Math.min(...points.map((point) => point.x));
   const originY = Math.min(...points.map((point) => point.y));
@@ -317,6 +369,7 @@ function createSketchShape(editor: Editor, item: BoardSketchItem): TLShapeId {
   editor.createShape({
     id: shapeId,
     type: "draw",
+    ...(parentId ? { parentId } : {}),
     x: originX,
     y: originY,
     meta: withMeta(item.id, "sketch", item.created_by),
@@ -410,9 +463,8 @@ function uniqueId(
 }
 
 /**
- * Read the canvas back into a document. `unmanaged` items (frames, future node
- * types) are passed through untouched so a round-trip never loses data the
- * canvas cannot render yet.
+ * Read the canvas back into a document. `unmanaged` items (future node types
+ * not rendered natively yet) are passed through untouched.
  */
 export function readScene(
   editor: Editor,
@@ -435,6 +487,38 @@ export function readScene(
   const assetWidth = new Map<TLShapeId, number>();
   const assetHeight = new Map<TLShapeId, number>();
 
+  const frameParentOf = (shape: TLShape): string | undefined => {
+    const parent = editor.getShape(shape.parentId);
+    if (parent?.type !== "frame") return undefined;
+    return nodeIdByShape.get(parent.id);
+  };
+
+  // Pass 1: frames first so any child shape (or nested frame) resolves its parent id.
+  const frameEntries: { shape: TLShape; item: BoardFrameItem }[] = [];
+  for (const shape of shapes) {
+    if (shape.type === "frame") {
+      const props = shape.props as { w?: number; h?: number; name?: string };
+      const id = idFor(shape, "f");
+      nodeIdByShape.set(shape.id, id);
+      const frameItem: BoardFrameItem = {
+        type: "frame",
+        id,
+        x: shape.x,
+        y: shape.y,
+        w: Math.max(1, Number(props.w ?? 640)),
+        h: Math.max(1, Number(props.h ?? 480)),
+        title: String(props.name ?? "").slice(0, 160),
+        created_by: metaOf(shape).createdBy,
+      };
+      frameEntries.push({ shape, item: frameItem });
+      items.push(frameItem);
+    }
+  }
+  for (const entry of frameEntries) {
+    const parent = frameParentOf(entry.shape);
+    if (parent) entry.item.parent = parent;
+  }
+
   for (const shape of shapes) {
     if (shape.type === ASSET_SHAPE) {
       const props = shape.props as {
@@ -450,9 +534,11 @@ export function readScene(
       nodeIdByShape.set(shape.id, id);
       assetWidth.set(shape.id, props.w);
       assetHeight.set(shape.id, props.h);
+      const parent = frameParentOf(shape);
       items.push({
         type: "asset",
         id,
+        ...(parent ? { parent } : {}),
         x: shape.x,
         y: shape.y,
         w: props.w,
@@ -469,6 +555,7 @@ export function readScene(
 
   for (const shape of shapes) {
     const kind = boardKindOf(shape);
+    const parent = frameParentOf(shape);
     if (shape.type === "note") {
       const text = renderPlaintextFromRichText(
         editor,
@@ -481,6 +568,7 @@ export function readScene(
       items.push({
         type: "note",
         id,
+        ...(parent ? { parent } : {}),
         x: shape.x,
         y: shape.y,
         w: bounds?.width ?? 240,
@@ -501,6 +589,7 @@ export function readScene(
       items.push({
         type: "text",
         id,
+        ...(parent ? { parent } : {}),
         x: shape.x,
         y: shape.y,
         text,
@@ -528,6 +617,7 @@ export function readScene(
       items.push({
         type: "sketch",
         id,
+        ...(parent ? { parent } : {}),
         x: shape.x,
         y: shape.y,
         points: sampled,
@@ -582,6 +672,7 @@ export function readScene(
       items.push({
         type: "stage",
         id,
+        ...(parent ? { parent } : {}),
         x: shape.x,
         y: shape.y,
         w: props.w,
@@ -621,6 +712,7 @@ export function readScene(
       items.push({
         type: "brief",
         id,
+        ...(parent ? { parent } : {}),
         x: shape.x,
         y: shape.y,
         w: props.w,

@@ -33,6 +33,7 @@ import {
   Copy,
   ExternalLink,
   FilePlus2,
+  Frame,
   Hand,
   History,
   Image as ImageIcon,
@@ -400,8 +401,7 @@ export function InstructionBoard({
       setHistoryOpen(false);
       setFocusedRegion(null);
       expectedRevisionRef.current = payload ? payload.revision : null;
-      unmanagedRef.current =
-        payload?.scene.items.filter((item) => item.type === "frame") ?? [];
+      unmanagedRef.current = [];
       lastRemoteRevisionRef.current = null;
       dirtyRef.current = false;
       setDirty(false);
@@ -430,7 +430,7 @@ export function InstructionBoard({
       savedSceneRef.current = JSON.stringify(
         readScene(editor, {
           goal: payload.scene.goal,
-          unmanaged: payload.scene.items.filter((item) => item.type === "frame"),
+          unmanaged: [],
         }).scene,
       );
       savedTitleRef.current = (payload.title || "").trim();
@@ -1509,6 +1509,7 @@ export function InstructionBoard({
   // `version` ticks on document changes so shape lists stay current.
   void version;
 
+  const frameShapes = shapes.filter((shape) => shape.type === "frame");
   const briefShapes = shapes.filter((shape) => shape.type === BRIEF_SHAPE);
   const assetShapes = shapes.filter((shape) => shape.type === ASSET_SHAPE);
   const notedShapes = shapes.filter(
@@ -1551,7 +1552,9 @@ export function InstructionBoard({
   }) : [];
   const selectedRegion =
     selected.length === 1 && selected[0].type === REGION_SHAPE ? selected[0] : null;
-  const inspectTarget = selectedAsset ?? selectedRegion;
+  const selectedFrame =
+    selected.length === 1 && selected[0].type === "frame" ? selected[0] : null;
+  const inspectTarget = selectedAsset ?? selectedRegion ?? selectedFrame;
   const inspectTargetId = inspectTarget?.id ?? null;
   const showInspector = Boolean(inspectTarget && inspectorDismissedId !== inspectTargetId);
 
@@ -1560,7 +1563,11 @@ export function InstructionBoard({
   }, [inspectTargetId]);
 
   const outlineCount =
-    briefShapes.length + assetShapes.length + notedShapes.length + stageShapes.length;
+    frameShapes.length +
+    briefShapes.length +
+    assetShapes.length +
+    notedShapes.length +
+    stageShapes.length;
   const onBoardAssetCount = assets.filter((item) => onBoardUris.has(item.uri)).length;
   const unpinnedAssetCount = assets.length - onBoardAssetCount;
   const filteredSidebarAssets = assets.filter((item) => {
@@ -1954,7 +1961,9 @@ export function InstructionBoard({
                             `Asset ${circledMark((selectedAsset.props as { mark: number }).mark)}`,
                             `素材 ${circledMark((selectedAsset.props as { mark: number }).mark)}`,
                           )
-                        : t("Marked area", "框选区域")}
+                        : selectedFrame
+                          ? t("Frame", "画框")
+                          : t("Marked area", "框选区域")}
                     </span>
                     <button
                       type="button"
@@ -2000,6 +2009,13 @@ export function InstructionBoard({
                       shape={selectedRegion}
                       focus={focusedRegion === selectedRegion.id}
                     />
+                  ) : selectedFrame ? (
+                    <FrameInspector
+                      key={selectedFrame.id}
+                      editor={editor!}
+                      shape={selectedFrame}
+                      shapes={shapes}
+                    />
                   ) : null}
                 </div>
               ) : sidebarTab === "board" ? (
@@ -2028,6 +2044,53 @@ export function InstructionBoard({
                       }}
                     />
                   </section>
+
+                  {frameShapes.length ? (
+                    <section className="board-layer-group">
+                      <div className="board-layer-head">
+                        <span>{t("Frames", "画框")}</span>
+                        <div className="board-layer-head-actions">
+                          <span className="board-layer-count">{frameShapes.length}</span>
+                          <button
+                            type="button"
+                            className="board-layer-add"
+                            title={t("Draw frame", "绘制画框")}
+                            aria-label={t("Draw frame", "绘制画框")}
+                            onClick={() => editor?.setCurrentTool("frame")}
+                          >
+                            <Plus size={12} />
+                          </button>
+                        </div>
+                      </div>
+                      <div className="board-outline">
+                        {frameShapes.map((shape) => {
+                          const frameName =
+                            String((shape.props as { name?: string }).name || "").trim() ||
+                            t("Frame", "画框");
+                          const childCount = shapes.filter((s) => s.parentId === shape.id).length;
+                          return (
+                            <button
+                              key={shape.id}
+                              type="button"
+                              className={`board-outline-row${selectedIds.has(shape.id) ? " is-selected" : ""}`}
+                              onClick={() => {
+                                editor?.select(shape.id);
+                                if (editor) fitShape(editor, shape);
+                              }}
+                            >
+                              <span className="board-outline-icon">
+                                <Frame size={13} />
+                              </span>
+                              <span className="board-outline-text">{frameName}</span>
+                              {childCount > 0 ? (
+                                <span className="board-outline-count">{childCount}</span>
+                              ) : null}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </section>
+                  ) : null}
 
                   <section className="board-layer-group">
                     <div className="board-layer-head">
@@ -2819,6 +2882,150 @@ function RegionInspector({
   );
 }
 
+function FrameInspector({
+  editor,
+  shape,
+  shapes,
+}: {
+  editor: Editor;
+  shape: TLShape;
+  shapes: TLShape[];
+}) {
+  const { t } = useI18n();
+  const props = shape.props as { w: number; h: number; name?: string };
+  const frameName = String(props.name ?? "");
+  const children = shapes.filter((candidate) => candidate.parentId === shape.id);
+
+  function describeChild(child: TLShape): string {
+    if (child.type === ASSET_SHAPE) {
+      const p = child.props as { mark: number; caption?: string; uri: string };
+      return `${circledMark(p.mark)} ${p.caption?.trim() || p.uri.split(/[\\/]/).pop() || t("Asset", "素材")}`;
+    }
+    if (child.type === BRIEF_SHAPE) {
+      const p = child.props as { title?: string; section?: string };
+      return p.title?.trim() || p.section || t("Brief card", "需求卡");
+    }
+    if (child.type === "frame") {
+      const p = child.props as { name?: string };
+      return p.name?.trim() || t("Frame", "画框");
+    }
+    if (child.type === "note" || child.type === "text") {
+      return (
+        safeRichTextPreview(editor, child) ||
+        (child.type === "note" ? t("Note", "便签") : t("Text", "文字"))
+      );
+    }
+    if (child.type === STAGE_SHAPE) {
+      return String((child.props as { stage?: string }).stage || t("Stage", "阶段"));
+    }
+    return child.type;
+  }
+
+  return (
+    <section className="board-section board-inspector">
+      <div className="board-section-head">
+        <p>{t("Selected frame", "选中的画框")}</p>
+        <span>
+          <Frame size={13} />
+        </span>
+      </div>
+      <label className="board-field">
+        <span>{t("Name", "名称")}</span>
+        <input
+          value={frameName}
+          maxLength={160}
+          placeholder={t("e.g. Hero Layout Frame", "例如：主图版式区")}
+          onChange={(event) =>
+            editor.updateShape({
+              id: shape.id,
+              type: "frame",
+              props: { name: event.target.value },
+            })
+          }
+        />
+      </label>
+      <div className="board-field-grid">
+        <label>
+          <span>{t("Width", "宽")}</span>
+          <input
+            type="number"
+            min={80}
+            value={Math.round(props.w || 640)}
+            onChange={(event) => {
+              const nextW = Number(event.target.value);
+              if (Number.isFinite(nextW) && nextW >= 80) {
+                editor.updateShape({
+                  id: shape.id,
+                  type: "frame",
+                  props: { w: nextW },
+                });
+              }
+            }}
+          />
+        </label>
+        <label>
+          <span>{t("Height", "高")}</span>
+          <input
+            type="number"
+            min={80}
+            value={Math.round(props.h || 480)}
+            onChange={(event) => {
+              const nextH = Number(event.target.value);
+              if (Number.isFinite(nextH) && nextH >= 80) {
+                editor.updateShape({
+                  id: shape.id,
+                  type: "frame",
+                  props: { h: nextH },
+                });
+              }
+            }}
+          />
+        </label>
+      </div>
+      <div className="board-region-actions">
+        <button
+          type="button"
+          className="board-link-button"
+          onClick={() => fitShape(editor, shape)}
+        >
+          <Maximize2 size={12} />
+          {t("Locate on canvas", "在画布定位")}
+        </button>
+      </div>
+      <div className="board-region-list">
+        <div className="board-section-head">
+          <p>{t("Inside this frame", "画框内元素")}</p>
+          <span>{children.length}</span>
+        </div>
+        {children.length ? (
+          <div className="board-outline">
+            {children.map((child) => (
+              <button
+                key={child.id}
+                type="button"
+                className="board-outline-row"
+                onClick={() => {
+                  editor.select(child.id);
+                  fitShape(editor, child);
+                }}
+              >
+                <span className="board-outline-text">{describeChild(child)}</span>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <p className="board-empty-note">
+            {t(
+              "Drag assets or brief cards into this frame to group them.",
+              "把素材或需求卡片拖入此画框即可归组。",
+            )}
+          </p>
+        )}
+      </div>
+    </section>
+  );
+}
+
 const QUICK_HANDLES = [
   { key: "top", fx: 0.5, fy: 0, dx: 0, dy: -1, rotate: -90 },
   { key: "right", fx: 1, fy: 0.5, dx: 1, dy: 0, rotate: 0 },
@@ -3171,6 +3378,7 @@ function BoardToolbar({
     { id: "draw", label: ["Draw", "画笔"], icon: Pencil },
     { id: "note", label: ["Note", "便签"], icon: StickyNote },
     { id: "text", label: ["Text", "文字"], icon: TypeIcon },
+    { id: "frame", label: ["Frame", "画框"], icon: Frame },
     { id: REGION_TOOL, label: ["Mark an area", "框选区域"], icon: SquareDashed },
   ];
 

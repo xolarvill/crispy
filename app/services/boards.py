@@ -30,6 +30,7 @@ from app.data.models import (
 from app.schemas.boards import (
     BoardAssetNode,
     BoardBriefNode,
+    BoardFrameNode,
     BoardNoteNode,
     BoardRegionNode,
     BoardScene,
@@ -435,6 +436,8 @@ def _node_label(item) -> str:
         return circled(item.mark)
     if isinstance(item, BoardBriefNode):
         return f"[Brief: {item.title or item.section}]"
+    if isinstance(item, BoardFrameNode):
+        return f"[Frame: {item.title or item.id[:6]}]"
     return f"{item.type}#{item.id[:6]}"
 
 
@@ -442,6 +445,7 @@ def _compile_digest(scene: BoardScene, revision: int) -> str:
     assets = [item for item in scene.items if isinstance(item, BoardAssetNode)]
     regions = [item for item in scene.items if isinstance(item, BoardRegionNode)]
     brief_cards = [item for item in scene.items if isinstance(item, BoardBriefNode)]
+    frames = [item for item in scene.items if isinstance(item, BoardFrameNode)]
     stage_nodes = [item for item in scene.items if isinstance(item, BoardStageNode)]
     free = [item for item in scene.items if isinstance(item, (BoardNoteNode, BoardTextNode))]
 
@@ -451,6 +455,7 @@ def _compile_digest(scene: BoardScene, revision: int) -> str:
     # the board tools and the compiled ``agent_annotations`` instead.
     human_regions = [item for item in regions if _actor_kind(item.created_by) == "human"]
     human_briefs = [item for item in brief_cards if _actor_kind(item.created_by) == "human"]
+    human_frames = [item for item in frames if _actor_kind(item.created_by) == "human"]
     human_free = [item for item in free if _actor_kind(item.created_by) == "human"]
     human_links = [link for link in scene.links if _actor_kind(link.created_by) == "human"]
     goal_is_human = _actor_kind(scene.goal_created_by) == "human"
@@ -467,6 +472,12 @@ def _compile_digest(scene: BoardScene, revision: int) -> str:
                 brief_lines.append(f"    - {field.label}: {field.value.strip()}")
         if card.body.strip():
             brief_lines.append(f"    {card.body.strip()}")
+
+    frame_lines = ["Frames:"] if human_frames else []
+    for frame in human_frames:
+        children = [_node_label(item) for item in scene.items if getattr(item, "parent", None) == frame.id]
+        child_suffix = f" ({', '.join(children[:6])})" if children else ""
+        frame_lines.append(f"  - {frame.title or 'Frame'}{child_suffix}")
 
     asset_lines = ["Assets:"] if assets else []
     for item in sorted(assets, key=lambda node: node.mark):
@@ -504,7 +515,7 @@ def _compile_digest(scene: BoardScene, revision: int) -> str:
 
     blocks = [
         line
-        for line in [*head, goal_line, *brief_lines, *asset_lines, *link_lines, *region_lines, *stage_lines]
+        for line in [*head, goal_line, *brief_lines, *frame_lines, *asset_lines, *link_lines, *region_lines, *stage_lines]
         if line
     ]
     digest = "\n".join(blocks)
