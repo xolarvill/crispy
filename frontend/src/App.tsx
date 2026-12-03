@@ -8,6 +8,7 @@ import {
   CalendarDays,
   Check,
   ChevronRight,
+  ChevronsUpDown,
   Copy,
   FolderClosed,
   Image,
@@ -81,6 +82,7 @@ export default function App() {
   const reduced = useReducedMotion() ?? false;
   const settingsRef = useRef<HTMLDivElement>(null);
   const settingsButtonRef = useRef<HTMLButtonElement>(null);
+  const projectSwitcherRef = useRef<HTMLDivElement>(null);
   const [preview, setPreview] = useState<{
     run: Run;
     media: RunMedia;
@@ -111,6 +113,7 @@ export default function App() {
       { id: "example", name: "Example Shop", is_example: true, active: true, valid_state: true },
     ]),
     [activeProjectId, setActiveProjectId] = useState("example"),
+    [projectMenuOpen, setProjectMenuOpen] = useState(false),
     [projectCreateOpen, setProjectCreateOpen] = useState(false),
     [newProjectId, setNewProjectId] = useState(""),
     [newProjectName, setNewProjectName] = useState(""),
@@ -161,6 +164,8 @@ export default function App() {
       setPath(route());
       setMobileNav(false);
       setSettingsOpen(false);
+      setProjectMenuOpen(false);
+      setProjectCreateOpen(false);
       setError("");
       setPreview(null);
       setStudio(null);
@@ -188,6 +193,26 @@ export default function App() {
       window.removeEventListener("keydown", onKeyDown);
     };
   }, [settingsOpen]);
+  useEffect(() => {
+    if (!projectMenuOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (!projectSwitcherRef.current?.contains(event.target as Node)) {
+        setProjectMenuOpen(false);
+        setProjectCreateOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setProjectMenuOpen(false);
+      setProjectCreateOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [projectMenuOpen]);
   const filters: [string, string][] = [
     ["all", t("All", "全部")],
     ...HARNESS_STATUS_ORDER.map((s): [string, string] => [
@@ -427,6 +452,7 @@ export default function App() {
       setNewProjectName("");
       setNewProjectShop("");
       setProjectCreateOpen(false);
+      setProjectMenuOpen(false);
       setToast(t(`Created demo project ${id}`, `已创建演示项目：${id}`));
       return;
     }
@@ -451,6 +477,7 @@ export default function App() {
       setNewProjectName("");
       setNewProjectShop("");
       setProjectCreateOpen(false);
+      setProjectMenuOpen(false);
       setToast(t(`Created project ${id}`, `已创建并切换至项目：${id}`));
     } catch (e) {
       setToast((e as Error).message);
@@ -469,6 +496,14 @@ export default function App() {
         .toLowerCase()
         .includes(query.toLowerCase()),
   );
+  const activeProject =
+    workspaceProjects.find((p) => p.id === activeProjectId) ??
+    workspaceProjects[0] ??
+    null;
+  const projectInitial = (project: WorkspaceProject | null) => {
+    const source = (project?.name || project?.id || activeProjectId || "S").trim();
+    return source ? source[0].toUpperCase() : "S";
+  };
   return (
     <Tooltip.Provider delayDuration={300}>
       <div className="console">
@@ -487,80 +522,136 @@ export default function App() {
             onClick={() => navigate("/tasks")}
           >
             <span className="brand-mark">
-              <SwatchBook size={24} strokeWidth={1.8} />
+              <SwatchBook size={15} strokeWidth={2} />
             </span>
-            <span>
-              <strong>crispy</strong>
-            </span>
+            <strong>crispy</strong>
           </a>
-          <div className="project-switcher">
-            <div className="project-switcher-row">
-              <FolderClosed size={15} />
-              <select
-                aria-label={t("Active project", "当前店铺项目")}
-                value={activeProjectId}
-                disabled={projectBusy || workspaceProjects.length === 0}
-                onChange={(e) => switchProject(e.target.value)}
+          <div className="project-switcher" ref={projectSwitcherRef}>
+            <button
+              type="button"
+              className={`project-switcher-trigger${projectMenuOpen ? " is-open" : ""}`}
+              aria-haspopup="listbox"
+              aria-expanded={projectMenuOpen}
+              aria-label={t("Switch shop project", "切换店铺项目")}
+              disabled={projectBusy}
+              onClick={() => {
+                setProjectMenuOpen((open) => {
+                  if (open) setProjectCreateOpen(false);
+                  return !open;
+                });
+              }}
+            >
+              <span className="project-avatar" aria-hidden="true">
+                {projectInitial(activeProject)}
+              </span>
+              <span className="project-switcher-meta">
+                <strong>
+                  {activeProject?.name || activeProjectId || t("No shop", "未选择店铺")}
+                </strong>
+                {activeProject?.id && activeProject.name !== activeProject.id ? (
+                  <small>{activeProject.id}</small>
+                ) : null}
+              </span>
+              <ChevronsUpDown size={14} className="project-switcher-chevron" />
+            </button>
+            {projectMenuOpen && (
+              <div
+                className="project-switcher-menu"
+                role="dialog"
+                aria-label={t("Shop project menu", "店铺项目菜单")}
               >
-                {workspaceProjects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name && p.name !== p.id ? `${p.name} (${p.id})` : p.id}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                className="project-switcher-add"
-                aria-label={t("New project", "新建项目")}
-                aria-expanded={projectCreateOpen}
-                title={t("New shop project", "新建店铺项目")}
-                onClick={() => setProjectCreateOpen((open) => !open)}
-              >
-                <Plus size={14} />
-              </button>
-            </div>
-            {projectCreateOpen && (
-              <form className="project-create-form" onSubmit={createProject}>
-                <input
-                  type="text"
-                  required
-                  pattern="[a-z0-9][a-z0-9-]*"
-                  placeholder={t("slug (e.g. acme-shop)", "目录 ID（如 acme-shop）")}
-                  aria-label={t("Project slug", "项目目录 ID")}
-                  value={newProjectId}
-                  onChange={(e) => setNewProjectId(e.target.value)}
-                />
-                <input
-                  type="text"
-                  placeholder={t("Display name", "店铺名称")}
-                  aria-label={t("Project display name", "项目显示名称")}
-                  value={newProjectName}
-                  onChange={(e) => setNewProjectName(e.target.value)}
-                />
-                <input
-                  type="text"
-                  placeholder={t("Workspace shop (optional)", "关联店铺名（可选）")}
-                  aria-label={t("Workspace shop name", "关联店铺名")}
-                  value={newProjectShop}
-                  onChange={(e) => setNewProjectShop(e.target.value)}
-                />
-                <div className="project-create-actions">
-                  <button
-                    type="button"
-                    className="project-create-cancel"
-                    onClick={() => setProjectCreateOpen(false)}
-                  >
-                    {t("Cancel", "取消")}
-                  </button>
-                  <button
-                    type="submit"
-                    className="project-create-submit"
-                    disabled={projectBusy || !newProjectId.trim()}
-                  >
-                    {t("Create", "创建")}
-                  </button>
-                </div>
-              </form>
+                {!projectCreateOpen ? (
+                  <>
+                    <div className="project-switcher-menu-head">
+                      <span>{t("Shops & projects", "店铺项目")}</span>
+                    </div>
+                    <div className="project-switcher-list" role="listbox">
+                      {workspaceProjects.map((p) => {
+                        const selected = p.id === activeProjectId;
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            role="option"
+                            aria-selected={selected}
+                            className={`project-switcher-item${selected ? " is-selected" : ""}`}
+                            onClick={() => {
+                              setProjectMenuOpen(false);
+                              void switchProject(p.id);
+                            }}
+                          >
+                            <span className="project-avatar is-sm" aria-hidden="true">
+                              {projectInitial(p)}
+                            </span>
+                            <span className="project-switcher-item-meta">
+                              <strong>{p.name || p.id}</strong>
+                              <small>{p.id}</small>
+                            </span>
+                            {selected ? (
+                              <Check size={13} className="project-switcher-check" />
+                            ) : null}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="project-switcher-divider" />
+                    <button
+                      type="button"
+                      className="project-switcher-new"
+                      onClick={() => setProjectCreateOpen(true)}
+                    >
+                      <Plus size={13} />
+                      <span>{t("New shop project", "新建店铺项目")}</span>
+                    </button>
+                  </>
+                ) : (
+                  <form className="project-create-form" onSubmit={createProject}>
+                    <div className="project-switcher-menu-head">
+                      <span>{t("New shop project", "新建店铺项目")}</span>
+                    </div>
+                    <input
+                      type="text"
+                      required
+                      autoFocus
+                      pattern="[a-z0-9][a-z0-9-]*"
+                      placeholder={t("slug (e.g. acme-shop)", "目录 ID（如 acme-shop）")}
+                      aria-label={t("Project slug", "项目目录 ID")}
+                      value={newProjectId}
+                      onChange={(e) => setNewProjectId(e.target.value)}
+                    />
+                    <input
+                      type="text"
+                      placeholder={t("Display name", "店铺名称")}
+                      aria-label={t("Project display name", "项目显示名称")}
+                      value={newProjectName}
+                      onChange={(e) => setNewProjectName(e.target.value)}
+                    />
+                    <input
+                      type="text"
+                      placeholder={t("Workspace shop (optional)", "关联店铺名（可选）")}
+                      aria-label={t("Workspace shop name", "关联店铺名")}
+                      value={newProjectShop}
+                      onChange={(e) => setNewProjectShop(e.target.value)}
+                    />
+                    <div className="project-create-actions">
+                      <button
+                        type="button"
+                        className="project-create-cancel"
+                        onClick={() => setProjectCreateOpen(false)}
+                      >
+                        {t("Back", "返回")}
+                      </button>
+                      <button
+                        type="submit"
+                        className="project-create-submit"
+                        disabled={projectBusy || !newProjectId.trim()}
+                      >
+                        {t("Create", "创建")}
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </div>
             )}
           </div>
           <div className="nav-context">
