@@ -3,6 +3,12 @@ import type { Locale } from "./i18n";
 
 export type InspirationMediaType = "image" | "video";
 
+export type InspirationMediaItem = {
+  media_type: InspirationMediaType;
+  media_url: string;
+  poster_url: string;
+};
+
 export type InspirationItem = {
   id: string;
   seed_key: string | null;
@@ -13,6 +19,8 @@ export type InspirationItem = {
   media_type: InspirationMediaType;
   media_url: string;
   poster_url: string;
+  media_items?: InspirationMediaItem[];
+  media_count?: number;
   prompt: string;
   category: string;
   tags: string[];
@@ -29,6 +37,7 @@ export type InspirationDraft = {
   media_type: InspirationMediaType;
   media_url: string;
   poster_url: string;
+  media_items: InspirationMediaItem[];
   prompt: string;
   category: string;
   tags: string[];
@@ -58,6 +67,30 @@ export function resolveInspirationMediaUrl(uri: string | null | undefined): stri
     return cleaned;
   }
   return `/api/media?path=${encodeURIComponent(cleaned)}`;
+}
+
+export function getItemMediaList(
+  item: Pick<InspirationItem, "media_items" | "media_type" | "media_url" | "poster_url">,
+): InspirationMediaItem[] {
+  if (item.media_items && item.media_items.length > 0) {
+    return item.media_items
+      .filter((entry) => Boolean((entry.media_url || "").trim()))
+      .map((entry) => ({
+        media_type: entry.media_type === "video" ? "video" : "image",
+        media_url: entry.media_url.trim(),
+        poster_url: (entry.poster_url || "").trim(),
+      }));
+  }
+  if ((item.media_url || "").trim()) {
+    return [
+      {
+        media_type: item.media_type === "video" ? "video" : "image",
+        media_url: item.media_url.trim(),
+        poster_url: (item.poster_url || "").trim(),
+      },
+    ];
+  }
+  return [];
 }
 
 export function extractCategories(items: InspirationItem[]): string[] {
@@ -112,7 +145,14 @@ export function filterInspirations(
   return items.filter((item) => {
     if (item.is_hidden) return false;
     if (category !== "all" && item.category !== category) return false;
-    if (mediaType !== "all" && item.media_type !== mediaType) return false;
+    if (mediaType !== "all") {
+      const mediaList = getItemMediaList(item);
+      const matchesType =
+        mediaList.length > 0
+          ? mediaList.some((entry) => entry.media_type === mediaType)
+          : item.media_type === mediaType;
+      if (!matchesType) return false;
+    }
     if (normalizedTags.length > 0) {
       const itemTagSet = new Set(item.tags.map((tag) => tag.trim().toLowerCase()));
       if (!normalizedTags.every((tag) => itemTagSet.has(tag))) return false;
@@ -241,6 +281,12 @@ export function demoDefaultInspirations(locale: Locale): InspirationItem[] {
       media_type: "image",
       media_url: "/silver.jpg",
       poster_url: "",
+      media_items: [
+        { media_type: "image", media_url: "/silver.jpg", poster_url: "" },
+        { media_type: "image", media_url: "/dress.jpg", poster_url: "" },
+        { media_type: "image", media_url: "/robe.jpg", poster_url: "" },
+      ],
+      media_count: 3,
       prompt: zh
         ? "为咖啡新品制作一张 3:4 竖版封面底图。参考包装立在画面右下方，正面朝向镜头，标签保持可读。左上三分之一是受窗光照亮的平静墙面，供后期排两行深色标题。桌面与背景的交界线落在标题区下方，柔和阴影朝右延伸。保留品牌包装上的原有文字和配色，底图不另行生成标题或角标。"
         : "Make a 3:4 vertical cover base for a new coffee product. Stand the reference packaging at the lower right, facing the camera with its label legible. The upper-left third is a calm wall lit by window light, reserved for two lines of dark headline type later. The table-to-background boundary falls below the headline area, and a soft shadow reaches to the right. Keep the existing text and colors on the brand packaging, and generate no headline or corner badge in the base image.",

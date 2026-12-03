@@ -10,11 +10,15 @@ import {
 import * as Dialog from "@radix-ui/react-dialog";
 import * as Tooltip from "@radix-ui/react-tooltip";
 import {
+  ArrowLeft,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   ExternalLink,
   Film,
   Image as ImageIcon,
+  Images,
   LoaderCircle,
   Maximize2,
   Pencil,
@@ -41,21 +45,24 @@ import {
   extractTags,
   fetchInspirations,
   filterInspirations,
+  getItemMediaList,
   resetDefaultInspirations,
   resolveInspirationMediaUrl,
   updateInspiration,
   uploadInspirationMedia,
   type InspirationDraft,
   type InspirationItem,
+  type InspirationMediaItem,
   type InspirationMediaType,
 } from "../inspirations-data";
 
 type EditorState = {
   id: string | null;
   title: string;
-  media_type: InspirationMediaType;
-  media_url: string;
-  poster_url: string;
+  media_items: InspirationMediaItem[];
+  draftMediaUrl: string;
+  draftMediaType: InspirationMediaType;
+  draftPosterUrl: string;
   prompt: string;
   category: string;
   tagsText: string;
@@ -68,9 +75,10 @@ function emptyEditor(defaultCategory = ""): EditorState {
   return {
     id: null,
     title: "",
-    media_type: "image",
-    media_url: "",
-    poster_url: "",
+    media_items: [],
+    draftMediaUrl: "",
+    draftMediaType: "image",
+    draftPosterUrl: "",
     prompt: "",
     category: defaultCategory,
     tagsText: "",
@@ -84,9 +92,10 @@ function itemToEditor(item: InspirationItem): EditorState {
   return {
     id: item.id,
     title: item.title,
-    media_type: item.media_type,
-    media_url: item.media_url,
-    poster_url: item.poster_url,
+    media_items: getItemMediaList(item),
+    draftMediaUrl: "",
+    draftMediaType: item.media_type,
+    draftPosterUrl: "",
     prompt: item.prompt,
     category: item.category,
     tagsText: item.tags.join(", "),
@@ -104,34 +113,37 @@ function parseTagsInput(raw: string): string[] {
 }
 
 function MediaPreviewThumb({
-  item,
+  media,
+  title,
   reduced,
 }: {
-  item: InspirationItem;
+  media: InspirationMediaItem | undefined;
+  title: string;
   reduced: boolean;
 }) {
   const { t } = useI18n();
   const [broken, setBroken] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
-  const src = resolveInspirationMediaUrl(item.media_url);
-  const poster = resolveInspirationMediaUrl(item.poster_url);
+  const src = resolveInspirationMediaUrl(media?.media_url);
+  const poster = resolveInspirationMediaUrl(media?.poster_url);
 
   useEffect(() => {
     setBroken(false);
-  }, [item.media_url, item.media_type]);
+  }, [media?.media_url, media?.media_type]);
 
-  if (!src || broken) {
+  if (!media || !src || broken) {
     return (
       <div className="inspiration-media-fallback">
-        {item.media_type === "video" ? <Film size={24} /> : <ImageIcon size={24} />}
+        {media?.media_type === "video" ? <Film size={24} /> : <ImageIcon size={24} />}
         <span>{t("No media preview", "暂无媒体预览")}</span>
       </div>
     );
   }
 
-  if (item.media_type === "video") {
+  if (media.media_type === "video") {
     return (
       <video
+        key={media.media_url}
         ref={videoRef}
         src={src}
         poster={poster || undefined}
@@ -155,8 +167,9 @@ function MediaPreviewThumb({
 
   return (
     <img
+      key={media.media_url}
       src={src}
-      alt={item.title}
+      alt={title}
       loading="lazy"
       onError={() => setBroken(true)}
     />
@@ -191,8 +204,10 @@ export function InspirationLibrary({
   const [query, setQuery] = useState("");
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [cardMediaIndex, setCardMediaIndex] = useState<Record<string, number>>({});
 
   const [lightboxItem, setLightboxItem] = useState<InspirationItem | null>(null);
+  const [lightboxIndex, setLightboxIndex] = useState(0);
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [editorBusy, setEditorBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -320,36 +335,78 @@ export function InspirationLibrary({
     setEditor(itemToEditor(item));
   }
 
-  async function handleFileUpload(file: File | undefined) {
-    if (!file || !editor) return;
+  const lightboxMedia = useMemo(
+    () => (lightboxItem ? getItemMediaList(lightboxItem) : []),
+    [lightboxItem],
+  );
+
+  const stepLightbox = useCallback(
+    (delta: number) => {
+      if (!lightboxItem || lightboxMedia.length <= 1) return;
+      const next = (lightboxIndex + delta + lightboxMedia.length) % lightboxMedia.length;
+      setLightboxIndex(next);
+      setCardMediaIndex((prev) => ({ ...prev, [lightboxItem.id]: next }));
+    },
+    [lightboxItem, lightboxIndex, lightboxMedia.length],
+  );
+
+  useEffect(() => {
+    if (!lightboxItem || lightboxMedia.length <= 1) return;
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
+      if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        stepLightbox(-1);
+      } else if (event.key === "ArrowRight") {
+        event.preventDefault();
+        stepLightbox(1);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [lightboxItem, lightboxMedia.length, stepLightbox]);
+
+  async function handleFilesUpload(fileList: FileList | null) {
+    if (!fileList || !fileList.length || !editor) return;
+    const selectedFiles = Array.from(fileList);
     setEditorError("");
+
     if (demo) {
-      const detectedType: InspirationMediaType = file.type.startsWith("video/")
-        ? "video"
-        : "image";
-      const objectUrl = URL.createObjectURL(file);
+      const added: InspirationMediaItem[] = selectedFiles.map((file) => ({
+        media_type: file.type.startsWith("video/") ? "video" : "image",
+        media_url: URL.createObjectURL(file),
+        poster_url: "",
+      }));
       setEditor((prev) =>
         prev
           ? {
               ...prev,
-              media_type: detectedType,
-              media_url: objectUrl,
-              title: prev.title || file.name.replace(/\.[^.]+$/, ""),
+              media_items: [...prev.media_items, ...added].slice(0, 20),
+              title: prev.title || selectedFiles[0].name.replace(/\.[^.]+$/, ""),
             }
           : prev,
       );
       return;
     }
+
     setUploading(true);
     try {
-      const result = await uploadInspirationMedia(file);
+      const uploaded: InspirationMediaItem[] = [];
+      for (const file of selectedFiles) {
+        const result = await uploadInspirationMedia(file);
+        uploaded.push({
+          media_type: result.media_type,
+          media_url: result.media_url,
+          poster_url: "",
+        });
+      }
       setEditor((prev) =>
         prev
           ? {
               ...prev,
-              media_type: result.media_type,
-              media_url: result.media_url,
-              title: prev.title || file.name.replace(/\.[^.]+$/, ""),
+              media_items: [...prev.media_items, ...uploaded].slice(0, 20),
+              title: prev.title || selectedFiles[0].name.replace(/\.[^.]+$/, ""),
             }
           : prev,
       );
@@ -360,14 +417,55 @@ export function InspirationLibrary({
     }
   }
 
+  function appendDraftMediaUrl() {
+    if (!editor) return;
+    const cleanUrl = editor.draftMediaUrl.trim();
+    if (!cleanUrl) return;
+    const nextItem: InspirationMediaItem = {
+      media_type: editor.draftMediaType,
+      media_url: cleanUrl,
+      poster_url: editor.draftMediaType === "video" ? editor.draftPosterUrl.trim() : "",
+    };
+    setEditor((prev) => {
+      if (!prev) return prev;
+      const exists = prev.media_items.some(
+        (m) => m.media_type === nextItem.media_type && m.media_url === nextItem.media_url,
+      );
+      return {
+        ...prev,
+        media_items: exists ? prev.media_items : [...prev.media_items, nextItem].slice(0, 20),
+        draftMediaUrl: "",
+        draftPosterUrl: "",
+      };
+    });
+  }
+
   async function handleSaveEditor(event: FormEvent) {
     event.preventDefault();
     if (!editor || editorBusy) return;
+    const pendingUrl = editor.draftMediaUrl.trim();
+    let mediaItems = [...editor.media_items];
+    if (pendingUrl) {
+      const candidate: InspirationMediaItem = {
+        media_type: editor.draftMediaType,
+        media_url: pendingUrl,
+        poster_url: editor.draftMediaType === "video" ? editor.draftPosterUrl.trim() : "",
+      };
+      if (
+        !mediaItems.some(
+          (m) => m.media_type === candidate.media_type && m.media_url === candidate.media_url,
+        )
+      ) {
+        mediaItems = [...mediaItems, candidate].slice(0, 20);
+      }
+    }
+    const primary = mediaItems[0];
     const draft: InspirationDraft = {
       title: editor.title.trim(),
-      media_type: editor.media_type,
-      media_url: editor.media_url.trim(),
-      poster_url: editor.poster_url.trim(),
+      media_type: primary?.media_type ?? editor.draftMediaType ?? "image",
+      media_url: primary?.media_url ?? "",
+      poster_url: primary?.poster_url ?? "",
+      media_items: mediaItems,
       prompt: editor.prompt.trim(),
       category: editor.category.trim() || t("General", "未分类"),
       tags: parseTagsInput(editor.tagsText),
@@ -389,6 +487,7 @@ export function InspirationLibrary({
               ? {
                   ...row,
                   ...draft,
+                  media_count: draft.media_items.length,
                   is_customized: row.is_default ? true : row.is_customized,
                   updated_at: now,
                 }
@@ -408,6 +507,7 @@ export function InspirationLibrary({
           sort_order: 100,
           created_at: now,
           updated_at: now,
+          media_count: draft.media_items.length,
           ...draft,
         };
         setItems((prev) => [created, ...prev]);
@@ -496,7 +596,8 @@ export function InspirationLibrary({
     }
   }
 
-  const editorPreviewUrl = editor ? resolveInspirationMediaUrl(editor.media_url) : "";
+  const editorPreviewMedia = editor ? editor.media_items[0] : undefined;
+  const activeLightboxMedia = lightboxMedia[lightboxIndex] ?? lightboxMedia[0];
   const cardMotion = reduced
     ? {}
     : {
@@ -744,33 +845,103 @@ export function InspirationLibrary({
               {visibleItems.map((item) => {
                 const isCopied = copiedId === item.id;
                 const hasPrompt = Boolean(item.prompt.trim());
+                const mediaList = getItemMediaList(item);
+                const rawSlideIdx = cardMediaIndex[item.id] ?? 0;
+                const activeIdx = mediaList.length > 0 ? Math.min(rawSlideIdx, mediaList.length - 1) : 0;
+                const activeMedia = mediaList[activeIdx];
                 const copyLabel = isCopied
                   ? t("Copied", "已复制")
                   : t("Copy prompt", "复制 Prompt");
+                const setSlide = (nextIdx: number) => {
+                  if (mediaList.length <= 1) return;
+                  const wrapped = (nextIdx + mediaList.length) % mediaList.length;
+                  setCardMediaIndex((prev) => ({ ...prev, [item.id]: wrapped }));
+                };
                 return (
                   <motion.article
                     key={item.id}
                     className="inspiration-card"
                     {...cardMotion}
                   >
-                    {/* Top: Media display (image or video) */}
-                    <button
-                      type="button"
-                      className="inspiration-card-media"
-                      onClick={() => setLightboxItem(item)}
-                      aria-label={t(`Preview ${item.title}`, `预览 ${item.title}`)}
-                    >
-                      <MediaPreviewThumb item={item} reduced={reduced} />
-                      {item.media_type === "video" && (
-                        <span className="inspiration-media-badge">
-                          <Film size={11} />
-                          {t("Video", "视频")}
+                    {/* Top: Media display (single or multi-asset switcher, contain without crop) */}
+                    <div className="inspiration-card-media-wrap">
+                      <button
+                        type="button"
+                        className="inspiration-card-media"
+                        onClick={() => {
+                          setLightboxIndex(activeIdx);
+                          setLightboxItem(item);
+                        }}
+                        aria-label={t(`Preview ${item.title}`, `预览 ${item.title}`)}
+                      >
+                        <MediaPreviewThumb
+                          media={activeMedia}
+                          title={item.title}
+                          reduced={reduced}
+                        />
+                        {activeMedia?.media_type === "video" && (
+                          <span className="inspiration-media-badge">
+                            <Film size={11} />
+                            {t("Video", "视频")}
+                          </span>
+                        )}
+                        {mediaList.length > 1 && (
+                          <span className="inspiration-media-count">
+                            <Images size={11} />
+                            {activeIdx + 1} / {mediaList.length}
+                          </span>
+                        )}
+                        <span className="inspiration-media-expand" aria-hidden="true">
+                          <Maximize2 size={13} />
                         </span>
+                      </button>
+
+                      {mediaList.length > 1 && (
+                        <>
+                          <button
+                            type="button"
+                            className="inspiration-media-nav prev"
+                            aria-label={t("Previous media", "上一张素材")}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setSlide(activeIdx - 1);
+                            }}
+                          >
+                            <ChevronLeft size={15} />
+                          </button>
+                          <button
+                            type="button"
+                            className="inspiration-media-nav next"
+                            aria-label={t("Next media", "下一张素材")}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setSlide(activeIdx + 1);
+                            }}
+                          >
+                            <ChevronRight size={15} />
+                          </button>
+                          <div
+                            className="inspiration-media-dots"
+                            role="group"
+                            aria-label={t("Select media slide", "切换素材")}
+                          >
+                            {mediaList.map((entry, idx) => (
+                              <button
+                                key={`${entry.media_url}-${idx}`}
+                                type="button"
+                                className={idx === activeIdx ? "active" : ""}
+                                aria-label={t(`Media ${idx + 1}`, `第 ${idx + 1} 个素材`)}
+                                aria-pressed={idx === activeIdx}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  setSlide(idx);
+                                }}
+                              />
+                            ))}
+                          </div>
+                        </>
                       )}
-                      <span className="inspiration-media-expand" aria-hidden="true">
-                        <Maximize2 size={13} />
-                      </span>
-                    </button>
+                    </div>
 
                     {/* Middle: Title + Prompt + bottom-right compact Copy icon (or prompt-free visual state) */}
                     <div className="inspiration-card-prompt-section">
@@ -952,6 +1123,9 @@ export function InspirationLibrary({
                         <Dialog.Description className="inspiration-drawer-desc">
                           {lightboxItem.category}
                           {lightboxItem.credit_name ? ` · ${lightboxItem.credit_name}` : ""}
+                          {lightboxMedia.length > 1
+                            ? ` · ${lightboxIndex + 1} / ${lightboxMedia.length}`
+                            : ""}
                         </Dialog.Description>
                       </div>
                       <Dialog.Close asChild>
@@ -960,26 +1134,105 @@ export function InspirationLibrary({
                     </div>
 
                     <div className="inspiration-lightbox-body">
-                      <div className="inspiration-lightbox-stage">
-                        {resolveInspirationMediaUrl(lightboxItem.media_url) ? (
-                          lightboxItem.media_type === "video" ? (
-                            <video
-                              src={resolveInspirationMediaUrl(lightboxItem.media_url)}
-                              poster={resolveInspirationMediaUrl(lightboxItem.poster_url) || undefined}
-                              controls
-                              autoPlay={!reduced}
-                              playsInline
-                            />
+                      <div className="inspiration-lightbox-stage-wrap">
+                        <div className="inspiration-lightbox-stage">
+                          {activeLightboxMedia &&
+                          resolveInspirationMediaUrl(activeLightboxMedia.media_url) ? (
+                            activeLightboxMedia.media_type === "video" ? (
+                              <video
+                                key={activeLightboxMedia.media_url}
+                                src={resolveInspirationMediaUrl(activeLightboxMedia.media_url)}
+                                poster={
+                                  resolveInspirationMediaUrl(activeLightboxMedia.poster_url) ||
+                                  undefined
+                                }
+                                controls
+                                autoPlay={!reduced}
+                                playsInline
+                              />
+                            ) : (
+                              <img
+                                key={activeLightboxMedia.media_url}
+                                src={resolveInspirationMediaUrl(activeLightboxMedia.media_url)}
+                                alt={`${lightboxItem.title} (${lightboxIndex + 1})`}
+                              />
+                            )
                           ) : (
-                            <img
-                              src={resolveInspirationMediaUrl(lightboxItem.media_url)}
-                              alt={lightboxItem.title}
-                            />
-                          )
-                        ) : (
-                          <div className="inspiration-media-fallback">
-                            <ImageIcon size={28} />
-                            <span>{t("No media attached", "未附带媒体文件")}</span>
+                            <div className="inspiration-media-fallback">
+                              <ImageIcon size={28} />
+                              <span>{t("No media attached", "未附带媒体文件")}</span>
+                            </div>
+                          )}
+
+                          {lightboxMedia.length > 1 && (
+                            <>
+                              <button
+                                type="button"
+                                className="inspiration-media-nav prev"
+                                aria-label={t("Previous media", "上一张素材")}
+                                onClick={() => stepLightbox(-1)}
+                              >
+                                <ChevronLeft size={16} />
+                              </button>
+                              <button
+                                type="button"
+                                className="inspiration-media-nav next"
+                                aria-label={t("Next media", "下一张素材")}
+                                onClick={() => stepLightbox(1)}
+                              >
+                                <ChevronRight size={16} />
+                              </button>
+                            </>
+                          )}
+                        </div>
+
+                        {lightboxMedia.length > 1 && (
+                          <div
+                            className="inspiration-lightbox-filmstrip"
+                            role="group"
+                            aria-label={t("Attached media", "包含素材")}
+                          >
+                            {lightboxMedia.map((entry, idx) => (
+                              <button
+                                key={`${entry.media_url}-${idx}`}
+                                type="button"
+                                className={`inspiration-lightbox-thumb ${idx === lightboxIndex ? "active" : ""}`}
+                                aria-label={t(`View media ${idx + 1}`, `查看第 ${idx + 1} 个素材`)}
+                                aria-pressed={idx === lightboxIndex}
+                                onClick={() => {
+                                  setLightboxIndex(idx);
+                                  setCardMediaIndex((prev) => ({
+                                    ...prev,
+                                    [lightboxItem.id]: idx,
+                                  }));
+                                }}
+                              >
+                                {entry.media_type === "video" ? (
+                                  <>
+                                    {entry.poster_url ? (
+                                      <img
+                                        src={resolveInspirationMediaUrl(entry.poster_url)}
+                                        alt=""
+                                      />
+                                    ) : (
+                                      <video
+                                        src={resolveInspirationMediaUrl(entry.media_url)}
+                                        muted
+                                        preload="metadata"
+                                      />
+                                    )}
+                                    <span className="inspiration-lightbox-thumb-badge">
+                                      <Film size={9} />
+                                    </span>
+                                  </>
+                                ) : (
+                                  <img
+                                    src={resolveInspirationMediaUrl(entry.media_url)}
+                                    alt=""
+                                  />
+                                )}
+                              </button>
+                            ))}
                           </div>
                         )}
                       </div>
@@ -1147,21 +1400,28 @@ export function InspirationLibrary({
 
                       <div className="inspiration-editor-media-bar">
                         <div className="inspiration-editor-preview">
-                          {editorPreviewUrl ? (
-                            editor.media_type === "video" ? (
+                          {editorPreviewMedia &&
+                          resolveInspirationMediaUrl(editorPreviewMedia.media_url) ? (
+                            editorPreviewMedia.media_type === "video" ? (
                               <video
-                                src={editorPreviewUrl}
-                                poster={resolveInspirationMediaUrl(editor.poster_url) || undefined}
+                                src={resolveInspirationMediaUrl(editorPreviewMedia.media_url)}
+                                poster={
+                                  resolveInspirationMediaUrl(editorPreviewMedia.poster_url) ||
+                                  undefined
+                                }
                                 muted
                                 loop
                                 playsInline
                                 controls
                               />
                             ) : (
-                              <img src={editorPreviewUrl} alt={editor.title || "preview"} />
+                              <img
+                                src={resolveInspirationMediaUrl(editorPreviewMedia.media_url)}
+                                alt={editor.title || "preview"}
+                              />
                             )
                           ) : (
-                            <span>{t("Media preview", "媒体预览")}</span>
+                            <span>{t("Cover preview", "封面预览")}</span>
                           )}
                         </div>
 
@@ -1176,29 +1436,62 @@ export function InspirationLibrary({
                               <span>
                                 {uploading
                                   ? t("Uploading…", "正在上传…")
-                                  : t("Upload image / video", "上传本地图片 / 视频")}
+                                  : t(
+                                      "Upload images / videos (multi-select)",
+                                      "上传本地图片 / 视频（可多选）",
+                                    )}
                               </span>
                               <input
                                 type="file"
+                                multiple
                                 accept="image/png,image/jpeg,image/webp,image/gif,image/avif,video/mp4,video/quicktime,video/webm,video/x-m4v"
                                 disabled={uploading || editorBusy}
                                 onChange={(event) => {
-                                  const file = event.target.files?.[0];
-                                  void handleFileUpload(file);
+                                  void handleFilesUpload(event.target.files);
                                   event.target.value = "";
                                 }}
                               />
                             </label>
+                            <span className="muted">
+                              {t(
+                                `${editor.media_items.length} / 20 attached`,
+                                `已添加 ${editor.media_items.length} / 20 个素材`,
+                              )}
+                            </span>
+                          </div>
+
+                          <div className="inspiration-editor-url-add">
+                            <Field label={t("Add media URL", "添加媒体链接")}>
+                              <input
+                                type="text"
+                                value={editor.draftMediaUrl}
+                                onChange={(event) =>
+                                  setEditor((prev) =>
+                                    prev ? { ...prev, draftMediaUrl: event.target.value } : prev,
+                                  )
+                                }
+                                onKeyDown={(event) => {
+                                  if (event.key === "Enter" && editor.draftMediaUrl.trim()) {
+                                    event.preventDefault();
+                                    appendDraftMediaUrl();
+                                  }
+                                }}
+                                placeholder={t(
+                                  "https://... paste URL and click Add",
+                                  "粘贴图片/视频 URL 后点右侧添加",
+                                )}
+                              />
+                            </Field>
 
                             <select
                               aria-label={t("Media type", "媒体类型")}
-                              value={editor.media_type}
+                              value={editor.draftMediaType}
                               onChange={(event) =>
                                 setEditor((prev) =>
                                   prev
                                     ? {
                                         ...prev,
-                                        media_type: event.target.value as InspirationMediaType,
+                                        draftMediaType: event.target.value as InspirationMediaType,
                                       }
                                     : prev,
                                 )
@@ -1206,7 +1499,7 @@ export function InspirationLibrary({
                               style={{
                                 border: "1px solid var(--border)",
                                 borderRadius: 8,
-                                padding: "6px 10px",
+                                padding: "8px 10px",
                                 background: "#fff",
                                 fontSize: 12,
                               }}
@@ -1214,32 +1507,26 @@ export function InspirationLibrary({
                               <option value="image">{t("Image", "图片")}</option>
                               <option value="video">{t("Video", "视频")}</option>
                             </select>
+
+                            <Button
+                              type="button"
+                              variant="outline"
+                              disabled={!editor.draftMediaUrl.trim()}
+                              onClick={appendDraftMediaUrl}
+                            >
+                              <Plus size={14} />
+                              {t("Add", "添加")}
+                            </Button>
                           </div>
 
-                          <Field label={t("Media URL or local path", "媒体链接或本地路径")}>
-                            <input
-                              type="text"
-                              value={editor.media_url}
-                              onChange={(event) =>
-                                setEditor((prev) =>
-                                  prev ? { ...prev, media_url: event.target.value } : prev,
-                                )
-                              }
-                              placeholder={t(
-                                "https://... or upload a file above",
-                                "粘贴图片/视频 URL，或点击上方上传",
-                              )}
-                            />
-                          </Field>
-
-                          {editor.media_type === "video" && (
+                          {editor.draftMediaType === "video" && (
                             <Field label={t("Video poster URL (optional)", "视频封面链接（可选）")}>
                               <input
                                 type="text"
-                                value={editor.poster_url}
+                                value={editor.draftPosterUrl}
                                 onChange={(event) =>
                                   setEditor((prev) =>
-                                    prev ? { ...prev, poster_url: event.target.value } : prev,
+                                    prev ? { ...prev, draftPosterUrl: event.target.value } : prev,
                                   )
                                 }
                                 placeholder="https://..."
@@ -1248,6 +1535,82 @@ export function InspirationLibrary({
                           )}
                         </div>
                       </div>
+
+                      {editor.media_items.length > 0 && (
+                        <div className="inspiration-editor-media-list">
+                          {editor.media_items.map((media, idx) => (
+                            <div
+                              key={`${media.media_url}-${idx}`}
+                              className={`inspiration-editor-media-tile ${idx === 0 ? "cover" : ""}`}
+                            >
+                              <div className="inspiration-editor-media-tile-box">
+                                {media.media_type === "video" ? (
+                                  <video
+                                    src={resolveInspirationMediaUrl(media.media_url)}
+                                    poster={
+                                      resolveInspirationMediaUrl(media.poster_url) || undefined
+                                    }
+                                    muted
+                                    preload="metadata"
+                                  />
+                                ) : (
+                                  <img
+                                    src={resolveInspirationMediaUrl(media.media_url)}
+                                    alt={`media-${idx + 1}`}
+                                  />
+                                )}
+                                {idx === 0 && (
+                                  <span className="inspiration-editor-cover-pill">
+                                    {t("Cover", "封面")}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="inspiration-editor-tile-actions">
+                                {idx > 0 ? (
+                                  <button
+                                    type="button"
+                                    title={t("Move left / set earlier", "前移")}
+                                    aria-label={t("Move left", "前移")}
+                                    onClick={() =>
+                                      setEditor((prev) => {
+                                        if (!prev) return prev;
+                                        const next = [...prev.media_items];
+                                        [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+                                        return { ...prev, media_items: next };
+                                      })
+                                    }
+                                  >
+                                    <ArrowLeft size={11} />
+                                  </button>
+                                ) : (
+                                  <span className="muted" style={{ fontSize: 10 }}>
+                                    #1
+                                  </span>
+                                )}
+                                <button
+                                  type="button"
+                                  title={t("Remove media", "移除")}
+                                  aria-label={t("Remove media", "移除")}
+                                  onClick={() =>
+                                    setEditor((prev) =>
+                                      prev
+                                        ? {
+                                            ...prev,
+                                            media_items: prev.media_items.filter(
+                                              (_, i) => i !== idx,
+                                            ),
+                                          }
+                                        : prev,
+                                    )
+                                  }
+                                >
+                                  <X size={11} />
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
 
                       <div className="inspiration-editor-grid">
                         <Field label={t("Title", "标题")}>
