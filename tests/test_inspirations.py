@@ -1,0 +1,241 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from app.core.config import get_settings
+
+
+def test_list_seeds_defaults_once_and_filters(client):
+    first = client.get("/inspirations")
+    assert first.status_code == 200
+    body = first.json()
+    assert body["total"] == 6
+    assert len(body["items"]) == 6
+    assert body["has_customized_defaults"] is False
+    assert "商品主图" in body["categories"]
+    assert all(item["is_default"] is True for item in body["items"])
+
+    # Second call should be idempotent
+    second = client.get("/inspirations")
+    assert second.status_code == 200
+    assert second.json()["total"] == 6
+
+    # Filter by category
+    by_cat = client.get("/inspirations", params={"category": "材质细节"})
+    assert by_cat.status_code == 200
+    assert len(by_cat.json()["items"]) == 1
+    assert by_cat.json()["items"][0]["seed_key"] == "material_close_up"
+
+    # Filter by query across prompt, tags, credit_name, notes
+    by_prompt = client.get("/inspirations", params={"q": "木刻版画"})
+    assert by_prompt.status_code == 200
+    assert len(by_prompt.json()["items"]) == 1
+    assert by_prompt.json()["items"][0]["seed_key"] == "narrative_illustration"
+
+    by_note = client.get("/inspirations", params={"q": "比例尺度"})
+    assert by_note.status_code == 200
+    assert len(by_note.json()["items"]) == 1
+    assert by_note.json()["items"][0]["seed_key"] == "in_context"
+
+    by_credit = client.get("/inspirations", params={"q": "crispy 内置库"})
+    assert by_credit.status_code == 200
+    assert len(by_credit.json()["items"]) == 6
+
+    # Filter by media_type
+    videos = client.get("/inspirations", params={"media_type": "video"})
+    assert videos.status_code == 200
+    assert videos.json()["items"] == []
+
+
+def test_crud_custom_items_and_upload_cleanup(client, monkeypatch, tmp_path):
+    assets_dir = tmp_path / "assets"
+    monkeypatch.setattr(get_settings(), "assets_dir", assets_dir)
+
+    # Upload PNG image
+    png_bytes = b"\x89PNG\r\n\x1a\nfake-png-content"
+    up_img = client.post(
+        "/inspirations/upload",
+        files={"file": ("hero.png", png_bytes, "image/png")},
+    )
+    assert up_img.status_code == 200
+    img_payload = up_img.json()
+    assert img_payload["media_type"] == "image"
+    assert img_payload["size_bytes"] == len(png_bytes)
+
+    # Verify /media?path=... serves the uploaded image
+    served_img = client.get("/media", params={"path": img_payload["media_url"]})
+    assert served_img.status_code == 200
+    assert served_img.content == png_bytes
+
+    # Upload MP4 video
+    mp4_bytes = b"\x00\x00\x00\x18ftypmp42fake-mp4"
+    up_vid = client.post(
+        "/inspirations/upload",
+        files={"file": ("clip.mp4", mp4_bytes, "video/mp4")},
+    )
+    assert up_vid.status_code == 200
+    vid_payload = up_vid.json()
+    assert vid_payload["media_type"] == "video"
+
+    served_vid = client.get("/media", params={"path": vid_payload["media_url"]})
+    assert served_vid.status_code == 200
+    assert served_vid.content == mp4_bytes
+
+    # Create custom image & video items
+    created_img = client.post(
+        "/inspirations",
+        json={
+            "title": "极简大理石静物",
+            "media_type": "image",
+            "media_url": img_payload["media_url"],
+            "prompt": "大理石台面静物摄影，柔和自然侧光",
+            "category": "静物摆拍",
+            "tags": ["极简", "大理石", "极简"],
+            "credit_name": "Studio Alpha",
+            "credit_url": "https://example.com/studio-alpha",
+            "notes": "适合护肤品主图",
+        },
+    )
+    assert created_img.status_code == 201
+    img_item = created_img.json()
+    assert img_item["is_default"] is False
+    assert img_item["tags"] == ["极简", "大理石"]
+
+    created_vid = client.post(
+        "/inspirations",
+        json={
+            "title": "开箱动效参考",
+            "media_type": "video",
+            "media_url": vid_payload["media_url"],
+            "poster_url": img_payload["media_url"],
+            "prompt": "俯拍开箱慢动作，暖色调桌面",
+            "category": "视频灵感",
+            "tags": ["开箱", "俯拍"],
+            "credit_name": "Creator B",
+            "credit_url": "https://example.com/creator-b",
+            "notes": "前3秒黄金钩子",
+        },
+    )
+    assert created_vid.status_code == 201
+    vid_item = created_vid.json()
+
+    # Filter by video
+    videos = client.get("/inspirations", params={"media_type": "video"})
+    assert videos.status_code == 200
+    assert [row["id"] for row in videos.json()["items"]] == [vid_item["id"]]
+
+    # Update custom item
+    patched = client.patch(
+        f"/inspirations/{img_item['id']}",
+        json={"title": "极简大理石静物 v2", "tags": ["静物", "高奢"]},
+    )
+    assert patched.status_code == 200
+    assert patched.json()["title"] == "极简大理石静物 v2"
+    assert patched.json()["tags"] == ["静物", "高奢"]
+
+    # Delete custom video item removes its unreferenced local video file, but keeps poster still referenced by img_item
+    deleted_vid = client.delete(f"/inspirations/{vid_item['id']}")
+    assert deleted_vid.status_code == 200
+    assert deleted_vid.json()["soft_hidden"] is False
+    assert not Path(vid_payload["media_url"]).exists()
+    assert Path(img_payload["media_url"]).exists()
+
+    # Now delete custom image item -> removes remaining image file
+    deleted_img = client.delete(f"/inspirations/{img_item['id']}")
+    assert deleted_img.status_code == 200
+    assert not Path(img_payload["media_url"]).exists()
+
+
+def test_default_items_edit_soft_hide_and_reset(client):
+    initial = client.get("/inspirations").json()
+    first_default = initial["items"][0]
+    second_default = initial["items"][1]
+
+    # Add a custom item that must survive reset-defaults
+    custom = client.post(
+        "/inspirations",
+        json={
+            "title": "自定义保留项",
+            "media_type": "image",
+            "media_url": "/dress.jpg",
+            "prompt": "自定义提示词内容",
+            "category": "自定义分类",
+            "tags": ["保留"],
+        },
+    ).json()
+
+    # Edit first default -> is_customized=True
+    edited = client.patch(
+        f"/inspirations/{first_default['id']}",
+        json={"title": "改写后的默认项", "prompt": "改写后的提示词"},
+    )
+    assert edited.status_code == 200
+    assert edited.json()["is_customized"] is True
+
+    # Delete second default -> soft-hidden
+    hidden = client.delete(f"/inspirations/{second_default['id']}")
+    assert hidden.status_code == 200
+    assert hidden.json()["soft_hidden"] is True
+
+    # Subsequent GET does not resurrect deleted default
+    after = client.get("/inspirations").json()
+    assert after["has_customized_defaults"] is True
+    ids = {row["id"] for row in after["items"]}
+    assert second_default["id"] not in ids
+    assert custom["id"] in ids
+    assert after["total"] == 6  # 5 visible defaults + 1 custom
+
+    # Reset defaults restores edited & hidden defaults while keeping custom item
+    reset = client.post("/inspirations/reset-defaults")
+    assert reset.status_code == 200
+    reset_body = reset.json()
+    assert reset_body["has_customized_defaults"] is False
+    assert reset_body["total"] == 7  # 6 defaults + 1 custom
+    restored_first = next(row for row in reset_body["items"] if row["id"] == first_default["id"])
+    restored_second = next(row for row in reset_body["items"] if row["id"] == second_default["id"])
+    assert restored_first["title"] == first_default["title"]
+    assert restored_first["is_customized"] is False
+    assert restored_second["is_hidden"] is False
+    assert any(row["id"] == custom["id"] for row in reset_body["items"])
+
+
+def test_rejects_unsafe_urls_and_invalid_uploads(client, monkeypatch, tmp_path):
+    monkeypatch.setattr(get_settings(), "assets_dir", tmp_path / "assets")
+
+    bad_credit = client.post(
+        "/inspirations",
+        json={
+            "title": "bad link",
+            "media_type": "image",
+            "media_url": "/dress.jpg",
+            "prompt": "some prompt",
+            "category": "商品主图",
+            "credit_url": "javascript:alert(1)",
+        },
+    )
+    assert bad_credit.status_code == 400
+
+    bad_media = client.post(
+        "/inspirations",
+        json={
+            "title": "bad media",
+            "media_type": "image",
+            "media_url": "data:text/html,<script>alert(1)</script>",
+            "prompt": "some prompt",
+            "category": "商品主图",
+        },
+    )
+    assert bad_media.status_code == 400
+
+    for filename, ctype in [("malware.exe", "application/octet-stream"), ("vector.svg", "image/svg+xml")]:
+        bad_upload = client.post(
+            "/inspirations/upload",
+            files={"file": (filename, b"payload", ctype)},
+        )
+        assert bad_upload.status_code == 400
+
+    empty_upload = client.post(
+        "/inspirations/upload",
+        files={"file": ("empty.png", b"", "image/png")},
+    )
+    assert empty_upload.status_code == 400

@@ -1,0 +1,128 @@
+"""REST API routes for the editable Inspiration Library ("灵感库")."""
+from __future__ import annotations
+
+from typing import Literal
+
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.orm import Session
+
+from app.data.session import get_db
+from app.services.inspirations import (
+    InspirationValidationError,
+    create_inspiration,
+    delete_inspiration,
+    list_inspirations,
+    reset_default_inspirations,
+    save_inspiration_upload,
+    serialize_inspiration,
+    update_inspiration,
+)
+
+router = APIRouter(prefix="/inspirations", tags=["inspirations"])
+
+
+class InspirationCreateRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    title: str = Field(min_length=1, max_length=160)
+    media_type: Literal["image", "video"] = "image"
+    media_url: str = Field(default="", max_length=1024)
+    poster_url: str = Field(default="", max_length=1024)
+    prompt: str = Field(min_length=1, max_length=32000)
+    category: str = Field(default="general", min_length=1, max_length=64)
+    tags: list[str] = Field(default_factory=list, max_length=20)
+    credit_name: str = Field(default="", max_length=160)
+    credit_url: str = Field(default="", max_length=1024)
+    notes: str = Field(default="", max_length=2000)
+    sort_order: int = 0
+
+
+class InspirationUpdateRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    title: str | None = Field(default=None, min_length=1, max_length=160)
+    media_type: Literal["image", "video"] | None = None
+    media_url: str | None = Field(default=None, max_length=1024)
+    poster_url: str | None = Field(default=None, max_length=1024)
+    prompt: str | None = Field(default=None, min_length=1, max_length=32000)
+    category: str | None = Field(default=None, min_length=1, max_length=64)
+    tags: list[str] | None = Field(default=None, max_length=20)
+    credit_name: str | None = Field(default=None, max_length=160)
+    credit_url: str | None = Field(default=None, max_length=1024)
+    notes: str | None = Field(default=None, max_length=2000)
+    sort_order: int | None = None
+
+
+@router.get("")
+def get_inspirations(
+    category: str | None = Query(default=None),
+    media_type: str | None = Query(default=None),
+    q: str | None = Query(default=None),
+    include_hidden: bool = Query(default=False),
+    db: Session = Depends(get_db),
+) -> dict:
+    return list_inspirations(
+        db,
+        category=category,
+        media_type=media_type,
+        q=q,
+        include_hidden=include_hidden,
+    )
+
+
+@router.post("", status_code=201)
+def post_inspiration(
+    payload: InspirationCreateRequest,
+    db: Session = Depends(get_db),
+) -> dict:
+    try:
+        row = create_inspiration(db, payload.model_dump())
+    except InspirationValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return serialize_inspiration(row)
+
+
+@router.patch("/{item_id}")
+def patch_inspiration(
+    item_id: str,
+    payload: InspirationUpdateRequest,
+    db: Session = Depends(get_db),
+) -> dict:
+    updates = payload.model_dump(exclude_unset=True)
+    try:
+        row = update_inspiration(db, item_id, updates)
+    except InspirationValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if row is None:
+        raise HTTPException(status_code=404, detail="inspiration item not found")
+    return serialize_inspiration(row)
+
+
+@router.delete("/{item_id}")
+def remove_inspiration(
+    item_id: str,
+    db: Session = Depends(get_db),
+) -> dict:
+    result = delete_inspiration(db, item_id)
+    if result is None:
+        raise HTTPException(status_code=404, detail="inspiration item not found")
+    return result
+
+
+@router.post("/reset-defaults")
+def post_reset_default_inspirations(db: Session = Depends(get_db)) -> dict:
+    return reset_default_inspirations(db)
+
+
+@router.post("/upload")
+async def upload_inspiration_media(file: UploadFile = File(...)) -> dict:
+    content = await file.read()
+    try:
+        return save_inspiration_upload(
+            filename=file.filename,
+            content=content,
+            content_type=file.content_type,
+        )
+    except InspirationValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc

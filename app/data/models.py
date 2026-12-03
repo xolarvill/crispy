@@ -875,3 +875,25 @@ class MediaGenerationRequest(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class InspirationItem(Base):
+    __tablename__ = "inspiration_item"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    seed_key: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True, index=True)
+    title: Mapped[str] = mapped_column(String(160), nullable=False)
+    media_type: Mapped[str] = mapped_column(String(16), default="image", nullable=False)
+    media_url: Mapped[str] = mapped_column(String(1024), default="", nullable=False)
+    poster_url: Mapped[str] = mapped_column(String(1024), default="", nullable=False)
+    prompt: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    category: Mapped[str] = mapped_column(String(64), default="general", nullable=False, index=True)
+    tags: Mapped[list] = mapped_column(json_type(), default=list, nullable=False)
+    credit_name: Mapped[str] = mapped_column(String(160), default="", nullable=False)
+    credit_url: Mapped[str] = mapped_column(String(1024), default="", nullable=False)
+    notes: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    is_hidden: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    is_customized: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)

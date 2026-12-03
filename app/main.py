@@ -15,6 +15,7 @@ from app.agents.personas import ensure_default_personas
 from app.api.routes import router
 from app.api.brand_creatives import router as brand_creatives_router
 from app.api.boards import router as boards_router
+from app.api.inspirations import router as inspirations_router
 from app.api.media_models import router as media_models_router
 from app.api.video import router as video_router
 from app.core.config import get_settings
@@ -112,6 +113,7 @@ def create_app() -> FastAPI:
     app.include_router(router)
     app.include_router(brand_creatives_router)
     app.include_router(boards_router)
+    app.include_router(inspirations_router)
     app.include_router(media_models_router)
     app.include_router(video_router)
     return app
