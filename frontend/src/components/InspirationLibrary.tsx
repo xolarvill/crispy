@@ -1051,9 +1051,12 @@ export function InspirationLibrary({
                                 href={item.credit_url}
                                 target="_blank"
                                 rel="noopener noreferrer"
+                                title={item.credit_url}
                               >
-                                <ExternalLink size={11} style={{ display: "inline", marginRight: 4 }} />
-                                {item.credit_name || item.credit_url}
+                                <ExternalLink size={11} style={{ flexShrink: 0 }} />
+                                <span className="inspiration-credit-text">
+                                  {item.credit_name || item.credit_url}
+                                </span>
                               </a>
                             ) : (
                               <span>

@@ -30,6 +30,7 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  ExternalLink,
   FilePlus2,
   Hand,
   History,
@@ -43,6 +44,7 @@ import {
   Redo2,
   RefreshCw,
   Save,
+  Search,
   Sparkles,
   SquareDashed,
   StickyNote,
@@ -60,6 +62,7 @@ import { Button } from "./components/ui/button";
 import { useI18n } from "./i18n";
 import { api, type RunMedia } from "./data";
 import {
+  getItemMediaList,
   resolveInspirationMediaUrl,
   type InspirationItem,
   type InspirationListResponse,
@@ -304,6 +307,7 @@ export function InstructionBoard({
   const [inspirationItems, setInspirationItems] = useState<InspirationItem[]>([]);
   const [inspirationLoading, setInspirationLoading] = useState(false);
   const [inspirationQuery, setInspirationQuery] = useState("");
+  const [deletingAssetUri, setDeletingAssetUri] = useState<string | null>(null);
   const uploadInputRef = useRef<HTMLInputElement>(null);
   const [selected, setSelected] = useState<TLShape[]>([]);
   const [composition, setComposition] = useState<VideoTarget | null>(null);
@@ -1262,6 +1266,7 @@ export function InstructionBoard({
       label,
       value,
     }));
+    const cardHeight = fields.length >= 3 ? 290 : 250;
     const shapeId = createShapeId();
     editor.createShape({
       id: shapeId,
@@ -1270,8 +1275,8 @@ export function InstructionBoard({
       y,
       meta: { boardKind: "brief", boardId: newBoardId("br") },
       props: {
-        w: 340,
-        h: 210,
+        w: 380,
+        h: cardHeight,
         section,
         title: t(preset.title[0], preset.title[1]),
         body: "",
@@ -1340,12 +1345,12 @@ export function InstructionBoard({
   }
 
   async function openInspirationPicker() {
-    const next = !inspirationPickerOpen;
-    setInspirationPickerOpen(next);
-    if (!next || demo) return;
+    setInspirationPickerOpen(true);
+    if (demo) return;
+    if (inspirationItems.length) return;
     setInspirationLoading(true);
     try {
-      const res = await api<InspirationListResponse>("/inspirations?limit=24");
+      const res = await api<InspirationListResponse>("/inspirations?limit=48");
       setInspirationItems(res.items || []);
     } catch (inspError) {
       setNotice((inspError as Error).message);
@@ -1354,21 +1359,79 @@ export function InstructionBoard({
     }
   }
 
-  async function handleAttachInspiration(item: InspirationItem) {
+  async function handleAttachInspiration(
+    item: InspirationItem,
+    options: { mediaIndices: number[]; includePrompt: boolean },
+  ) {
     if (demo) return;
     setBusy(true);
     try {
-      const res = await api<{ pinned?: { uri: string; caption?: string }[] }>(
+      const res = await api<{
+        pinned?: { uri: string; caption?: string }[];
+        prompt_card_id?: string | null;
+      }>(
         `/tasks/${encodeURIComponent(target.runId)}/inspirations/${encodeURIComponent(item.id)}?pin_to_board=true&role=reference`,
-        { method: "POST" },
+        {
+          method: "POST",
+          body: JSON.stringify({
+            media_indices: options.mediaIndices,
+            include_prompt: options.includePrompt,
+            pin_to_board: true,
+            role: "reference",
+          }),
+        },
       );
       await refreshMediaAndCanvas(res.pinned ?? []);
       setInspirationPickerOpen(false);
-      setNotice(t(`Pinned "${item.title}" to board.`, `已将灵感「${item.title}」添加到画布。`));
+      setNotice(
+        t(`Added "${item.title}" to board.`, `已将灵感「${item.title}」添加到画布。`),
+      );
     } catch (attachError) {
       setNotice((attachError as Error).message);
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function handleDeleteTaskAsset(media: RunMedia) {
+    if (demo) {
+      setAssets((current) => current.filter((item) => item.uri !== media.uri));
+      if (editor) {
+        const ids = editor
+          .getCurrentPageShapes()
+          .filter(
+            (shape) =>
+              shape.type === ASSET_SHAPE &&
+              (shape.props as { uri?: string }).uri === media.uri,
+          )
+          .map((shape) => shape.id);
+        if (ids.length) editor.deleteShapes(ids);
+      }
+      return;
+    }
+    setDeletingAssetUri(media.uri);
+    try {
+      await api(
+        `/tasks/${encodeURIComponent(target.runId)}/assets?uri=${encodeURIComponent(media.uri)}&remove_from_boards=true`,
+        { method: "DELETE" },
+      );
+      if (editor && dirtyRef.current) {
+        const ids = editor
+          .getCurrentPageShapes()
+          .filter(
+            (shape) =>
+              shape.type === ASSET_SHAPE &&
+              (shape.props as { uri?: string }).uri === media.uri,
+          )
+          .map((shape) => shape.id);
+        if (ids.length) editor.deleteShapes(ids);
+      }
+      await refreshMediaAndCanvas([]);
+      setNotice(t("Removed asset from task.", "已从任务移除素材。"));
+    } catch (rmError) {
+      setNotice((rmError as Error).message);
+    } finally {
+      setDeletingAssetUri(null);
     }
   }
 
@@ -1507,7 +1570,9 @@ export function InstructionBoard({
   const filteredInspirations = inspirationItems.filter((item) => {
     const q = inspirationQuery.trim().toLowerCase();
     if (!q) return true;
-    return `${item.title} ${item.category} ${(item.tags || []).join(" ")}`.toLowerCase().includes(q);
+    return `${item.title} ${item.category} ${(item.tags || []).join(" ")} ${item.prompt || ""}`
+      .toLowerCase()
+      .includes(q);
   });
 
   return (
@@ -1786,89 +1851,63 @@ export function InstructionBoard({
                       {t("Inspirations", "从灵感库选")}
                     </button>
                   </div>
-                  {inspirationPickerOpen ? (
-                    <div className="board-inspiration-picker">
-                      <input
-                        type="text"
-                        className="board-inspiration-search"
-                        value={inspirationQuery}
-                        placeholder={t("Search inspirations…", "搜索灵感…")}
-                        onChange={(event) => setInspirationQuery(event.target.value)}
-                      />
-                      {inspirationLoading ? (
-                        <p className="board-empty-note">
-                          <LoaderCircle size={12} className="spin" />{" "}
-                          {t("Loading inspirations…", "正在加载灵感库…")}
-                        </p>
-                      ) : filteredInspirations.length ? (
-                        <div className="board-inspiration-grid">
-                          {filteredInspirations.slice(0, 12).map((item) => {
-                            const thumb = resolveInspirationMediaUrl(
-                              item.poster_url || item.media_url,
-                            );
-                            return (
-                              <button
-                                key={item.id}
-                                type="button"
-                                className="board-inspiration-item"
-                                title={item.title}
-                                onClick={() => void handleAttachInspiration(item)}
-                              >
-                                {thumb ? (
-                                  <img src={thumb} alt={item.title} loading="lazy" />
-                                ) : (
-                                  <span>
-                                    <Sparkles size={14} />
-                                  </span>
-                                )}
-                                <small>{item.title}</small>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      ) : (
-                        <p className="board-empty-note">
-                          {t("No matching inspirations.", "没有匹配的灵感。")}
-                        </p>
-                      )}
-                    </div>
-                  ) : null}
                   {assets.length ? (
                   <div className="board-asset-picker">
                     {assets.map((media) => {
                       const used = onBoardUris.has(media.uri);
+                      const isDeleting = deletingAssetUri === media.uri;
+                      const fileName = media.uri.split(/[\\/]/).pop() || (
+                        media.source === "generated"
+                          ? t("Generated", "生成")
+                          : t("Reference", "参考")
+                      );
                       return (
-                        <button
+                        <div
                           key={`${media.uri}-${media.source}`}
-                          type="button"
                           className={`board-asset-chip${used ? " is-used" : ""}`}
-                          title={media.uri}
-                          onClick={() => void addAsset(media)}
                         >
-                          <span className="board-asset-chip-media">
-                            {isVideoUri(media.uri) ? (
-                              <Video size={16} />
+                          <button
+                            type="button"
+                            className="board-asset-chip-btn"
+                            title={media.uri}
+                            onClick={() => void addAsset(media)}
+                          >
+                            <span className="board-asset-chip-media">
+                              {isVideoUri(media.uri) ? (
+                                <Video size={16} />
+                              ) : (
+                                <img src={mediaUrl(media.uri)} alt={fileName} loading="lazy" />
+                              )}
+                              {used ? (
+                                <span className="board-asset-chip-check">
+                                  <Check size={11} />
+                                </span>
+                              ) : (
+                                <span className="board-asset-chip-add">
+                                  <Plus size={11} />
+                                </span>
+                              )}
+                            </span>
+                            <span className="board-asset-chip-label">{fileName}</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="board-asset-chip-delete"
+                            disabled={isDeleting}
+                            title={t("Remove asset from task", "从任务中删除素材")}
+                            aria-label={t(`Remove ${fileName}`, `删除 ${fileName}`)}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              void handleDeleteTaskAsset(media);
+                            }}
+                          >
+                            {isDeleting ? (
+                              <LoaderCircle size={11} className="spin" />
                             ) : (
-                              <img src={mediaUrl(media.uri)} alt="" loading="lazy" />
+                              <Trash2 size={11} />
                             )}
-                            {used ? (
-                              <span className="board-asset-chip-check">
-                                <Check size={11} />
-                              </span>
-                            ) : (
-                              <span className="board-asset-chip-add">
-                                <Plus size={11} />
-                              </span>
-                            )}
-                          </span>
-                          <span className="board-asset-chip-label">
-                            {media.kind === "video"
-                              ? media.uri.split(/[\\/]/).pop()
-                              : media.source === "generated"
-                                ? t("Generated", "生成")
-                                : t("Input", "素材")}
-                          </span>
-                        </button>
+                          </button>
+                        </div>
                       );
                     })}
                   </div>
@@ -2261,14 +2300,27 @@ export function InstructionBoard({
                 <p>{t("Start with a Brief Card or drop an asset", "从需求卡片或参考素材开始")}</p>
                 <span>
                   {t(
-                    "Use + Brief Card to structure requirements right on the board, upload references, box areas to revise, and connect arrows.",
-                    "点击下方 + Brief Card 添加结构化需求卡，上传参考素材，框选要修改的位置并拉出箭头说明关系。",
+                    "Add Brief Cards from the bottom toolbar to structure requirements, upload references, box areas to revise, and connect arrows.",
+                    "点击下方需求卡图标添加结构化卡片，上传参考素材，框选要修改的位置并拉出箭头说明关系。",
                   )}
                 </span>
               </div>
             ) : null}
           </div>
         </div>
+
+        {inspirationPickerOpen ? (
+          <InspirationPickerModal
+            items={filteredInspirations}
+            totalCount={inspirationItems.length}
+            loading={inspirationLoading}
+            busy={busy}
+            query={inspirationQuery}
+            onQueryChange={setInspirationQuery}
+            onClose={() => setInspirationPickerOpen(false)}
+            onConfirm={(item, options) => void handleAttachInspiration(item, options)}
+          />
+        ) : null}
 
         {notice && !composition ? <div className="board-notice">{notice}</div> : null}
         {error ? (
@@ -2889,13 +2941,13 @@ function BoardToolbar({
       <div className="board-brief-anchor">
         <button
           type="button"
-          className={`board-tool-pill${briefMenuOpen ? " is-active" : ""}`}
+          className={`board-tool${briefMenuOpen ? " is-active" : ""}`}
           aria-expanded={briefMenuOpen}
-          title={t("Add a structured Brief Card", "添加结构化需求卡片")}
+          aria-label={t("Add Brief Card", "添加结构化需求卡片")}
+          title={t("Add Brief Card", "添加结构化需求卡片")}
           onClick={() => setBriefMenuOpen((open) => !open)}
         >
-          <LayoutTemplate size={14} />
-          <span>{t("+ Brief Card", "+ 需求卡片")}</span>
+          <LayoutTemplate size={16} />
         </button>
         {briefMenuOpen ? (
           <div className="board-brief-menu" role="menu">
@@ -2985,6 +3037,351 @@ function BoardToolbar({
       >
         <Maximize2 size={16} />
       </button>
+    </div>
+  );
+}
+
+function InspirationPickerModal({
+  items,
+  totalCount,
+  loading,
+  busy,
+  query,
+  onQueryChange,
+  onClose,
+  onConfirm,
+}: {
+  items: InspirationItem[];
+  totalCount: number;
+  loading: boolean;
+  busy: boolean;
+  query: string;
+  onQueryChange: (value: string) => void;
+  onClose: () => void;
+  onConfirm: (
+    item: InspirationItem,
+    options: { mediaIndices: number[]; includePrompt: boolean },
+  ) => void;
+}) {
+  const { t } = useI18n();
+  const [selectedId, setSelectedId] = useState<string>("");
+  const [selectedIndices, setSelectedIndices] = useState<number[]>([0]);
+  const [includePrompt, setIncludePrompt] = useState(true);
+  const [copiedPrompt, setCopiedPrompt] = useState(false);
+
+  const selectedItem =
+    items.find((item) => item.id === selectedId) ?? items[0] ?? null;
+  const mediaList = selectedItem ? getItemMediaList(selectedItem) : [];
+  const hasPrompt = Boolean(selectedItem?.prompt?.trim());
+
+  useEffect(() => {
+    if (!selectedItem) return;
+    const list = getItemMediaList(selectedItem);
+    setSelectedIndices(list.length > 0 ? [0] : []);
+    setIncludePrompt(Boolean(selectedItem.prompt?.trim()));
+    setCopiedPrompt(false);
+  }, [selectedItem?.id]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [onClose]);
+
+  const toggleIndex = (idx: number) => {
+    setSelectedIndices((current) =>
+      current.includes(idx)
+        ? current.filter((v) => v !== idx)
+        : [...current, idx].sort((a, b) => a - b),
+    );
+  };
+
+  const selectAllMedia = () => {
+    setSelectedIndices(mediaList.map((_, idx) => idx));
+  };
+
+  const copyPrompt = async () => {
+    if (!selectedItem?.prompt) return;
+    try {
+      await navigator.clipboard.writeText(selectedItem.prompt);
+      setCopiedPrompt(true);
+      window.setTimeout(() => setCopiedPrompt(false), 1600);
+    } catch {
+      /* Clipboard write can fail if unfocused. */
+    }
+  };
+
+  const willAddPrompt = Boolean(hasPrompt && includePrompt);
+  const canConfirm = Boolean(
+    selectedItem && !busy && (selectedIndices.length > 0 || willAddPrompt),
+  );
+
+  const confirmLabel = (() => {
+    const imgCount = selectedIndices.length;
+    if (imgCount > 0 && willAddPrompt) {
+      return t(
+        `Add ${imgCount} ${imgCount === 1 ? "image" : "images"} + prompt to Board`,
+        `添加 ${imgCount} 张素材 + 提示词卡到画布`,
+      );
+    }
+    if (imgCount > 0) {
+      return t(
+        `Add ${imgCount} ${imgCount === 1 ? "image" : "images"} to Board`,
+        `添加 ${imgCount} 张素材到画布`,
+      );
+    }
+    if (willAddPrompt) {
+      return t("Add prompt card to Board", "仅添加提示词卡片到画布");
+    }
+    return t("Select images or prompt", "请选择素材或提示词");
+  })();
+
+  return (
+    <div
+      className="board-insp-modal-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-label={t("Pick from Inspiration Library", "从灵感库选择参考")}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div className="board-insp-modal">
+        <header className="board-insp-modal-header">
+          <div>
+            <h3>{t("Inspiration Library", "灵感库参考选择")}</h3>
+            <p>
+              {t(
+                "Preview images cleanly, read the full prompt, and choose exactly what to pin onto the canvas.",
+                "完整预览图片与提示词，确认勾选后再添加到白板，避免一次性全部塞入。",
+              )}
+            </p>
+          </div>
+          <button
+            type="button"
+            className="board-close"
+            onClick={onClose}
+            aria-label={t("Close", "关闭")}
+          >
+            <X size={17} />
+          </button>
+        </header>
+
+        <div className="board-insp-modal-body">
+          <div className="board-insp-modal-list-pane">
+            <div className="board-insp-search-wrap">
+              <Search size={14} />
+              <input
+                type="text"
+                value={query}
+                placeholder={t("Search title, tags, or prompt…", "搜索标题、标签或提示词…")}
+                onChange={(event) => onQueryChange(event.target.value)}
+              />
+            </div>
+
+            {loading ? (
+              <div className="board-insp-empty">
+                <LoaderCircle size={18} className="spin" />
+                <span>{t("Loading inspirations…", "正在加载灵感库…")}</span>
+              </div>
+            ) : items.length ? (
+              <div className="board-insp-card-list">
+                {items.map((item) => {
+                  const thumb = resolveInspirationMediaUrl(
+                    item.poster_url || item.media_url,
+                  );
+                  const count = getItemMediaList(item).length;
+                  const active = selectedItem?.id === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className={`board-insp-list-card${active ? " is-selected" : ""}`}
+                      onClick={() => setSelectedId(item.id)}
+                    >
+                      <div className="board-insp-list-thumb">
+                        {thumb ? (
+                          <img src={thumb} alt={item.title} loading="lazy" />
+                        ) : (
+                          <Sparkles size={16} />
+                        )}
+                      </div>
+                      <div className="board-insp-list-meta">
+                        <strong>{item.title}</strong>
+                        <div className="board-insp-list-badges">
+                          {item.category ? <span>{item.category}</span> : null}
+                          {count > 0 ? (
+                            <span>{t(`${count} media`, `${count} 张`)}</span>
+                          ) : null}
+                          {item.prompt?.trim() ? (
+                            <span className="is-prompt">{t("Prompt", "有提示词")}</span>
+                          ) : null}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="board-insp-empty">
+                <span>
+                  {totalCount
+                    ? t("No inspirations match your search.", "没有匹配的灵感。")
+                    : t("Your Inspiration Library is empty.", "灵感库暂无条目。")}
+                </span>
+              </div>
+            )}
+          </div>
+
+          <div className="board-insp-modal-detail-pane">
+            {selectedItem ? (
+              <>
+                <div className="board-insp-detail-head">
+                  <div>
+                    <h4>{selectedItem.title}</h4>
+                    <div className="board-insp-detail-sub">
+                      {selectedItem.category ? (
+                        <span className="board-insp-cat-pill">
+                          {selectedItem.category}
+                        </span>
+                      ) : null}
+                      {selectedItem.credit_url ? (
+                        <a
+                          href={selectedItem.credit_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          <ExternalLink size={11} />
+                          <span>
+                            {selectedItem.credit_name || selectedItem.credit_url}
+                          </span>
+                        </a>
+                      ) : selectedItem.credit_name ? (
+                        <span>{selectedItem.credit_name}</span>
+                      ) : null}
+                    </div>
+                  </div>
+                  {mediaList.length > 1 ? (
+                    <div className="board-insp-select-actions">
+                      <button type="button" onClick={selectAllMedia}>
+                        {t("Select all", "全选图片")}
+                      </button>
+                      <button type="button" onClick={() => setSelectedIndices([])}>
+                        {t("Clear", "清空")}
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+
+                {mediaList.length ? (
+                  <div
+                    className={`board-insp-media-grid${mediaList.length === 1 ? " is-single" : ""}`}
+                  >
+                    {mediaList.map((entry, idx) => {
+                      const src = resolveInspirationMediaUrl(
+                        entry.media_type === "video"
+                          ? entry.poster_url || entry.media_url
+                          : entry.media_url,
+                      );
+                      const checked = selectedIndices.includes(idx);
+                      return (
+                        <button
+                          key={`${entry.media_url}-${idx}`}
+                          type="button"
+                          className={`board-insp-media-tile${checked ? " is-checked" : ""}`}
+                          onClick={() => toggleIndex(idx)}
+                          aria-pressed={checked}
+                        >
+                          <div className="board-insp-media-frame">
+                            {entry.media_type === "video" && !entry.poster_url ? (
+                              <Video size={24} />
+                            ) : (
+                              <img src={src} alt={`${selectedItem.title} ${idx + 1}`} />
+                            )}
+                          </div>
+                          <span className="board-insp-media-check">
+                            {checked ? <Check size={12} /> : idx + 1}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="board-insp-empty">
+                    <span>{t("No media attached to this inspiration.", "此灵感暂无图片。")}</span>
+                  </div>
+                )}
+
+                <div className="board-insp-prompt-box">
+                  <div className="board-insp-prompt-head">
+                    <span>{t("Reference Prompt", "灵感提示词 Prompt")}</span>
+                    {hasPrompt ? (
+                      <div className="board-insp-prompt-actions">
+                        <label className="board-insp-prompt-toggle">
+                          <input
+                            type="checkbox"
+                            checked={includePrompt}
+                            onChange={(event) => setIncludePrompt(event.target.checked)}
+                          />
+                          <span>{t("Add as Brief Card", "同时作为卡片放到画布")}</span>
+                        </label>
+                        <button type="button" onClick={() => void copyPrompt()}>
+                          {copiedPrompt ? <Check size={12} /> : <Copy size={12} />}
+                          <span>{copiedPrompt ? t("Copied", "已复制") : t("Copy", "复制")}</span>
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
+                  {hasPrompt ? (
+                    <pre className="board-insp-prompt-text">{selectedItem.prompt}</pre>
+                  ) : (
+                    <p className="board-insp-prompt-empty">
+                      {t("No prompt saved for this inspiration yet.", "此灵感暂未保存提示词。")}
+                    </p>
+                  )}
+                </div>
+
+                {selectedItem.notes ? (
+                  <p className="board-insp-notes">{selectedItem.notes}</p>
+                ) : null}
+              </>
+            ) : (
+              <div className="board-insp-empty">
+                <span>
+                  {t(
+                    "Select an inspiration on the left to inspect its images and prompt.",
+                    "在左侧选择一个灵感以查看完整图片与提示词。",
+                  )}
+                </span>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <footer className="board-insp-modal-footer">
+          <Button variant="outline" onClick={onClose} disabled={busy}>
+            {t("Cancel", "取消")}
+          </Button>
+          <Button
+            disabled={!canConfirm}
+            onClick={() => {
+              if (!selectedItem) return;
+              onConfirm(selectedItem, {
+                mediaIndices: selectedIndices,
+                includePrompt: willAddPrompt,
+              });
+            }}
+          >
+            {busy ? <LoaderCircle size={14} className="spin" /> : <Plus size={14} />}
+            {confirmLabel}
+          </Button>
+        </footer>
+      </div>
     </div>
   );
 }

@@ -7,6 +7,7 @@
  * freehand drawings use tldraw's own shapes and are mapped back to plain
  * document nodes when the board is saved.
  */
+import { useLayoutEffect, useRef } from "react";
 import {
   BaseBoxShapeTool,
   BaseBoxShapeUtil,
@@ -312,14 +313,166 @@ export const briefShapeProps = {
   fieldsJson: T.string,
 };
 
+function BriefCardContent({
+  editor,
+  shape,
+}: {
+  editor: Editor;
+  shape: BoardBriefShape;
+}) {
+  const { w, h, section, title, body, fieldsJson } = shape.props;
+  const meta = metaOf(shape);
+  const agent = meta.createdBy?.startsWith("agent:");
+  const zh = currentLocale() === "zh";
+  const sectionMeta = BRIEF_SECTION_LABELS[section] ?? BRIEF_SECTION_LABELS.custom;
+  const fields = parseBriefFields(fieldsJson);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const notesRef = useRef<HTMLTextAreaElement>(null);
+
+  const stopPointer = (event: React.PointerEvent) => {
+    event.stopPropagation();
+  };
+  const stopKey = (event: React.KeyboardEvent) => {
+    if (event.key !== "Escape") event.stopPropagation();
+  };
+  const patchProps = (next: Partial<BoardBriefShapeProps>) => {
+    editor.updateShape({
+      id: shape.id,
+      type: BRIEF_SHAPE,
+      props: next,
+    });
+  };
+
+  useLayoutEffect(() => {
+    const bodyEl = bodyRef.current;
+    const notesEl = notesRef.current;
+    if (!bodyEl) return;
+    const notesOverflow = notesEl ? Math.max(0, notesEl.scrollHeight - notesEl.clientHeight) : 0;
+    const bodyOverflow = Math.max(0, bodyEl.scrollHeight - bodyEl.clientHeight);
+    const overflow = Math.max(notesOverflow, bodyOverflow);
+    if (overflow > 2) {
+      const targetH = Math.min(760, Math.ceil(shape.props.h + overflow + 6));
+      if (targetH > shape.props.h + 2) {
+        editor.updateShape({
+          id: shape.id,
+          type: BRIEF_SHAPE,
+          props: { h: targetH },
+        });
+      }
+    }
+  }, [body, fieldsJson, title, shape.id, w, editor]);
+
+  return (
+    <HTMLContainer
+      className={`board-brief-shape is-${section}${agent ? " is-agent" : ""}`}
+      style={{ width: w, height: h }}
+      title={agent ? meta.createdBy : undefined}
+    >
+      <div className="board-brief-header">
+        <span className="board-brief-pill">
+          {zh ? sectionMeta.zh : sectionMeta.en}
+        </span>
+        {agent ? <span className="board-brief-agent">A</span> : null}
+      </div>
+      <div
+        ref={bodyRef}
+        className="board-brief-body"
+        onPointerDown={stopPointer}
+        onKeyDown={stopKey}
+      >
+        <input
+          type="text"
+          className="board-brief-title"
+          value={title}
+          maxLength={120}
+          placeholder={zh ? "卡片标题" : "Card title"}
+          onChange={(event) => patchProps({ title: event.target.value })}
+        />
+        {fields.length > 0 && (
+          <div className="board-brief-fields">
+            {fields.map((field, index) => (
+              <div key={index} className="board-brief-field-row">
+                <input
+                  type="text"
+                  className="board-brief-field-label"
+                  value={field.label}
+                  maxLength={80}
+                  placeholder={zh ? "字段" : "Label"}
+                  onChange={(event) => {
+                    const next = fields.map((f, i) =>
+                      i === index ? { ...f, label: event.target.value } : f,
+                    );
+                    patchProps({ fieldsJson: JSON.stringify(next) });
+                  }}
+                />
+                <input
+                  type="text"
+                  className="board-brief-field-value"
+                  value={field.value}
+                  maxLength={500}
+                  placeholder={zh ? "填写要求…" : "Enter detail…"}
+                  onChange={(event) => {
+                    const next = fields.map((f, i) =>
+                      i === index ? { ...f, value: event.target.value } : f,
+                    );
+                    patchProps({ fieldsJson: JSON.stringify(next) });
+                  }}
+                />
+                <button
+                  type="button"
+                  className="board-brief-field-remove"
+                  aria-label={zh ? "移除字段" : "Remove field"}
+                  onClick={() => {
+                    const next = fields.filter((_, i) => i !== index);
+                    patchProps({ fieldsJson: JSON.stringify(next) });
+                  }}
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+        <textarea
+          ref={notesRef}
+          className="board-brief-notes"
+          value={body}
+          maxLength={2000}
+          placeholder={
+            zh
+              ? "补充具体要求、氛围、文案或参考说明…"
+              : "Write requirements, tone, copy notes, or constraints…"
+          }
+          onChange={(event) => patchProps({ body: event.target.value })}
+        />
+        <div className="board-brief-footer">
+          <button
+            type="button"
+            className="board-brief-add-field"
+            onClick={() => {
+              const next = [...fields, { label: zh ? "要求" : "Spec", value: "" }];
+              patchProps({
+                fieldsJson: JSON.stringify(next),
+                h: Math.max(h, 230 + next.length * 32),
+              });
+            }}
+          >
+            {zh ? "+ 添加字段" : "+ Field"}
+          </button>
+        </div>
+      </div>
+    </HTMLContainer>
+  );
+}
+
 export class BoardBriefShapeUtil extends BaseBoxShapeUtil<BoardBriefShape> {
   static override type = BRIEF_SHAPE;
   static override props = briefShapeProps;
 
   getDefaultProps(): BoardBriefShape["props"] {
     return {
-      w: 340,
-      h: 210,
+      w: 380,
+      h: 250,
       section: "custom",
       title: "Brief",
       body: "",
@@ -328,126 +481,7 @@ export class BoardBriefShapeUtil extends BaseBoxShapeUtil<BoardBriefShape> {
   }
 
   component(shape: BoardBriefShape) {
-    const { w, h, section, title, body, fieldsJson } = shape.props;
-    const meta = metaOf(shape);
-    const agent = meta.createdBy?.startsWith("agent:");
-    const zh = currentLocale() === "zh";
-    const sectionMeta = BRIEF_SECTION_LABELS[section] ?? BRIEF_SECTION_LABELS.custom;
-    const fields = parseBriefFields(fieldsJson);
-
-    const stopPointer = (event: React.PointerEvent) => {
-      event.stopPropagation();
-    };
-    const stopKey = (event: React.KeyboardEvent) => {
-      if (event.key !== "Escape") event.stopPropagation();
-    };
-    const patchProps = (next: Partial<BoardBriefShapeProps>) => {
-      this.editor.updateShape({
-        id: shape.id,
-        type: BRIEF_SHAPE,
-        props: next,
-      });
-    };
-
-    return (
-      <HTMLContainer
-        className={`board-brief-shape is-${section}${agent ? " is-agent" : ""}`}
-        style={{ width: w, height: h }}
-        title={agent ? meta.createdBy : undefined}
-      >
-        <div className="board-brief-header">
-          <span className="board-brief-pill">
-            {zh ? sectionMeta.zh : sectionMeta.en}
-          </span>
-          {agent ? <span className="board-brief-agent">A</span> : null}
-        </div>
-        <div
-          className="board-brief-body"
-          onPointerDown={stopPointer}
-          onKeyDown={stopKey}
-        >
-          <input
-            type="text"
-            className="board-brief-title"
-            value={title}
-            maxLength={120}
-            placeholder={zh ? "卡片标题" : "Card title"}
-            onChange={(event) => patchProps({ title: event.target.value })}
-          />
-          {fields.length > 0 && (
-            <div className="board-brief-fields">
-              {fields.map((field, index) => (
-                <div key={index} className="board-brief-field-row">
-                  <input
-                    type="text"
-                    className="board-brief-field-label"
-                    value={field.label}
-                    maxLength={80}
-                    placeholder={zh ? "字段" : "Label"}
-                    onChange={(event) => {
-                      const next = fields.map((f, i) =>
-                        i === index ? { ...f, label: event.target.value } : f,
-                      );
-                      patchProps({ fieldsJson: JSON.stringify(next) });
-                    }}
-                  />
-                  <input
-                    type="text"
-                    className="board-brief-field-value"
-                    value={field.value}
-                    maxLength={500}
-                    placeholder={zh ? "填写要求…" : "Enter detail…"}
-                    onChange={(event) => {
-                      const next = fields.map((f, i) =>
-                        i === index ? { ...f, value: event.target.value } : f,
-                      );
-                      patchProps({ fieldsJson: JSON.stringify(next) });
-                    }}
-                  />
-                  <button
-                    type="button"
-                    className="board-brief-field-remove"
-                    aria-label={zh ? "移除字段" : "Remove field"}
-                    onClick={() => {
-                      const next = fields.filter((_, i) => i !== index);
-                      patchProps({ fieldsJson: JSON.stringify(next) });
-                    }}
-                  >
-                    ×
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-          <textarea
-            className="board-brief-notes"
-            value={body}
-            maxLength={2000}
-            placeholder={
-              zh
-                ? "补充具体要求、氛围、文案或参考说明…"
-                : "Write requirements, tone, copy notes, or constraints…"
-            }
-            onChange={(event) => patchProps({ body: event.target.value })}
-          />
-          <div className="board-brief-footer">
-            <button
-              type="button"
-              className="board-brief-add-field"
-              onClick={() => {
-                const next = [...fields, { label: zh ? "要求" : "Spec", value: "" }];
-                patchProps({
-                  fieldsJson: JSON.stringify(next),
-                  h: Math.max(h, 190 + next.length * 30),
-                });
-              }}
-            >
-              {zh ? "+ 添加字段" : "+ Field"}
-            </button>
-          </div>
-        </div>
-      </HTMLContainer>
-    );
+    return <BriefCardContent editor={this.editor} shape={shape} />;
   }
 
   getIndicatorPath(shape: BoardBriefShape) {
