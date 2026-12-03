@@ -8,6 +8,7 @@ import {
   type FormEvent,
 } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
+import * as Tooltip from "@radix-ui/react-tooltip";
 import {
   Check,
   Copy,
@@ -22,6 +23,7 @@ import {
   RotateCcw,
   Search,
   Sparkles,
+  Tag,
   Trash2,
   Upload,
   X,
@@ -36,6 +38,7 @@ import {
   deleteInspiration,
   demoDefaultInspirations,
   extractCategories,
+  extractTags,
   fetchInspirations,
   filterInspirations,
   resetDefaultInspirations,
@@ -186,6 +189,7 @@ export function InspirationLibrary({
   const [category, setCategory] = useState("all");
   const [mediaType, setMediaType] = useState<"all" | InspirationMediaType>("all");
   const [query, setQuery] = useState("");
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const [lightboxItem, setLightboxItem] = useState<InspirationItem | null>(null);
@@ -246,6 +250,33 @@ export function InspirationLibrary({
   }, [copiedId]);
 
   const categories = useMemo(() => extractCategories(items), [items]);
+  const allTags = useMemo(() => extractTags(items), [items]);
+
+  const toggleTag = useCallback((tag: string) => {
+    const key = tag.trim().toLowerCase();
+    if (!key) return;
+    setSelectedTags((prev) =>
+      prev.some((existing) => existing.toLowerCase() === key)
+        ? prev.filter((existing) => existing.toLowerCase() !== key)
+        : [...prev, tag.trim()],
+    );
+  }, []);
+
+  const quickTags = useMemo(() => {
+    const selectedKeys = new Set(selectedTags.map((tag) => tag.toLowerCase()));
+    const q = query.trim().toLowerCase();
+    const matched = q
+      ? allTags.filter(
+          (entry) =>
+            entry.tag.toLowerCase().includes(q) || selectedKeys.has(entry.tag.toLowerCase()),
+        )
+      : allTags;
+    return [...matched].sort((a, b) => {
+      const aSelected = selectedKeys.has(a.tag.toLowerCase()) ? 1 : 0;
+      const bSelected = selectedKeys.has(b.tag.toLowerCase()) ? 1 : 0;
+      return bSelected - aSelected || b.count - a.count || a.tag.localeCompare(b.tag);
+    });
+  }, [allTags, query, selectedTags]);
 
   useEffect(() => {
     if (category !== "all" && !categories.includes(category)) {
@@ -254,8 +285,8 @@ export function InspirationLibrary({
   }, [categories, category]);
 
   const visibleItems = useMemo(
-    () => filterInspirations(items, { category, mediaType, query }),
-    [items, category, mediaType, query],
+    () => filterInspirations(items, { category, mediaType, query, tags: selectedTags }),
+    [items, category, mediaType, query, selectedTags],
   );
 
   const categoryCounts = useMemo(() => {
@@ -549,31 +580,55 @@ export function InspirationLibrary({
 
       <section className="surface inspiration-surface" aria-busy={loading}>
         <div className="inspiration-toolbar">
-          <label className="search" htmlFor={searchInputId}>
+          <div className="inspiration-search-box">
             <Search size={16} />
+            {selectedTags.map((tag) => (
+              <span key={tag} className="inspiration-active-tag">
+                #{tag}
+                <button
+                  type="button"
+                  aria-label={t(`Remove tag ${tag}`, `移除标签 ${tag}`)}
+                  onClick={() => toggleTag(tag)}
+                >
+                  <X size={11} />
+                </button>
+              </span>
+            ))}
             <input
               id={searchInputId}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder={t(
-                "Search title, prompt, tags, credit or notes",
-                "快速查找标题、提示词、标签、出处或备注",
-              )}
+              onKeyDown={(event) => {
+                if (event.key === "Backspace" && !query && selectedTags.length > 0) {
+                  setSelectedTags((prev) => prev.slice(0, -1));
+                }
+              }}
+              placeholder={
+                selectedTags.length > 0
+                  ? t("Filter further or press Backspace…", "继续输入关键词，或按退格清除标签…")
+                  : t(
+                      "Search title, prompt, tags, credit or notes",
+                      "快速查找标题、提示词、标签、出处或备注",
+                    )
+              }
               aria-label={t("Search inspirations", "搜索灵感库")}
             />
-            {query ? (
+            {query || selectedTags.length > 0 ? (
               <button
                 type="button"
                 className="inspiration-search-clear"
-                aria-label={t("Clear search", "清空搜索")}
-                onClick={() => setQuery("")}
+                aria-label={t("Clear search and tags", "清空搜索与标签")}
+                onClick={() => {
+                  setQuery("");
+                  setSelectedTags([]);
+                }}
               >
                 <X size={14} />
               </button>
             ) : (
               mode === "manage" && <kbd>⌘ K</kbd>
             )}
-          </label>
+          </div>
 
           <div className="toolbar-right">
             <div
@@ -625,6 +680,36 @@ export function InspirationLibrary({
           </div>
         </div>
 
+        {quickTags.length > 0 && (
+          <div
+            className="inspiration-quick-tags"
+            role="group"
+            aria-label={t("Quick tag filters", "标签快速筛选")}
+          >
+            <span className="inspiration-quick-tags-label">
+              <Tag size={12} />
+              {t("Tags:", "标签：")}
+            </span>
+            {quickTags.map(({ tag, count }) => {
+              const active = selectedTags.some(
+                (selected) => selected.toLowerCase() === tag.toLowerCase(),
+              );
+              return (
+                <button
+                  key={tag}
+                  type="button"
+                  className={`inspiration-quick-tag ${active ? "active" : ""}`}
+                  aria-pressed={active}
+                  onClick={() => toggleTag(tag)}
+                >
+                  #{tag}
+                  <span>{count}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {loading && !items.length ? (
           <div className="inspiration-empty">
             <LoaderCircle size={20} className="spin" />
@@ -635,15 +720,16 @@ export function InspirationLibrary({
             <Sparkles size={22} />
             <p>{t("No matching inspirations", "没有找到匹配的素材")}</p>
             <small>
-              {query || category !== "all" || mediaType !== "all"
-                ? t("Try clearing your search or category filter.", "试试清空搜索关键词或切换分类筛选。")
+              {query || category !== "all" || mediaType !== "all" || selectedTags.length > 0
+                ? t("Try clearing your search, tags, or category filter.", "试试清空搜索关键词、标签或切换分类筛选。")
                 : t("Add your first image or video prompt reference.", "点击上方“新增素材”，收藏你的第一条媒体与提示词灵感。")}
             </small>
-            {(query || category !== "all" || mediaType !== "all") && (
+            {(query || category !== "all" || mediaType !== "all" || selectedTags.length > 0) && (
               <Button
                 variant="outline"
                 onClick={() => {
                   setQuery("");
+                  setSelectedTags([]);
                   setCategory("all");
                   setMediaType("all");
                 }}
@@ -657,6 +743,9 @@ export function InspirationLibrary({
             <AnimatePresence mode="popLayout" initial={false}>
               {visibleItems.map((item) => {
                 const isCopied = copiedId === item.id;
+                const copyLabel = isCopied
+                  ? t("Copied", "已复制")
+                  : t("Copy prompt", "复制 Prompt");
                 return (
                   <motion.article
                     key={item.id}
@@ -682,7 +771,7 @@ export function InspirationLibrary({
                       </span>
                     </button>
 
-                    {/* Middle: Title + Prompt + Copy / Pick actions */}
+                    {/* Middle: Title + Prompt + bottom-right compact Copy icon */}
                     <div className="inspiration-card-prompt-section">
                       <div className="inspiration-card-head">
                         <span className="inspiration-card-title">{item.title}</span>
@@ -699,39 +788,59 @@ export function InspirationLibrary({
                         <p className="inspiration-prompt-text" title={item.prompt}>
                           {item.prompt}
                         </p>
+                        <Tooltip.Root>
+                          <Tooltip.Trigger asChild>
+                            <button
+                              type="button"
+                              className={`inspiration-prompt-copy ${isCopied ? "copied" : ""}`}
+                              aria-label={copyLabel}
+                              onClick={() => void copyPrompt(item)}
+                            >
+                              {isCopied ? <Check size={13} /> : <Copy size={13} />}
+                            </button>
+                          </Tooltip.Trigger>
+                          <Tooltip.Portal>
+                            <Tooltip.Content className="tooltip" sideOffset={6}>
+                              {copyLabel}
+                              <Tooltip.Arrow />
+                            </Tooltip.Content>
+                          </Tooltip.Portal>
+                        </Tooltip.Root>
                       </div>
 
-                      <div className="inspiration-card-actions">
-                        {mode === "picker" && onPickPrompt && (
+                      {mode === "picker" && onPickPrompt && (
+                        <div className="inspiration-card-actions">
                           <Button onClick={() => onPickPrompt(item)}>
                             <Sparkles size={13} />
                             {t("Use prompt", "选用提示词")}
                           </Button>
-                        )}
-                        <Button
-                          variant={mode === "picker" ? "outline" : "default"}
-                          onClick={() => void copyPrompt(item)}
-                        >
-                          {isCopied ? <Check size={13} /> : <Copy size={13} />}
-                          {isCopied
-                            ? t("Copied", "已复制")
-                            : t("Copy prompt", "复制 Prompt")}
-                        </Button>
-                      </div>
+                        </div>
+                      )}
                     </div>
 
-                    {/* Bottom: Metadata — Notes, Category, Tags, Credits, Manage actions */}
+                    {/* Bottom: Metadata — Notes, Category, Clickable Tags, Credits, Manage actions */}
                     <footer className="inspiration-card-footer">
                       {item.notes && (
                         <p className="inspiration-card-notes">{item.notes}</p>
                       )}
                       <div className="inspiration-tag-row">
                         <span className="inspiration-category-chip">{item.category}</span>
-                        {item.tags.map((tag) => (
-                          <span key={tag} className="inspiration-tag-chip">
-                            #{tag}
-                          </span>
-                        ))}
+                        {item.tags.map((tag) => {
+                          const isTagSelected = selectedTags.some(
+                            (selected) => selected.toLowerCase() === tag.toLowerCase(),
+                          );
+                          return (
+                            <button
+                              key={tag}
+                              type="button"
+                              className={`inspiration-tag-chip ${isTagSelected ? "active" : ""}`}
+                              aria-pressed={isTagSelected}
+                              onClick={() => toggleTag(tag)}
+                            >
+                              #{tag}
+                            </button>
+                          );
+                        })}
                       </div>
                       <div className="inspiration-meta-row">
                         <div className="inspiration-credit">
@@ -747,7 +856,7 @@ export function InspirationLibrary({
                               </a>
                             ) : (
                               <span>
-                                {t("Credit:", "出处：")}
+                                {t("Credit: ", "出处：")}
                                 {item.credit_name}
                               </span>
                             )
@@ -885,7 +994,7 @@ export function InspirationLibrary({
                           ) : (
                             <span>
                               {lightboxItem.credit_name
-                                ? `${t("Credit:", "出处：")}${lightboxItem.credit_name}`
+                                ? `${t("Credit: ", "出处：")}${lightboxItem.credit_name}`
                                 : t("No credit noted", "未标注出处")}
                             </span>
                           )}

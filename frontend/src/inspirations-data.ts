@@ -74,23 +74,49 @@ export function extractCategories(items: InspirationItem[]): string[] {
   return categories;
 }
 
+export function extractTags(items: InspirationItem[]): { tag: string; count: number }[] {
+  const counts = new Map<string, { tag: string; count: number }>();
+  for (const item of items) {
+    if (item.is_hidden) continue;
+    for (const raw of item.tags) {
+      const cleaned = raw.trim();
+      if (!cleaned) continue;
+      const key = cleaned.toLowerCase();
+      const existing = counts.get(key);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        counts.set(key, { tag: cleaned, count: 1 });
+      }
+    }
+  }
+  return [...counts.values()].sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
+}
+
 export function filterInspirations(
   items: InspirationItem[],
   {
     category,
     mediaType,
     query,
+    tags = [],
   }: {
     category: string;
     mediaType: "all" | InspirationMediaType;
     query: string;
+    tags?: string[];
   },
 ): InspirationItem[] {
   const q = query.trim().toLowerCase();
+  const normalizedTags = tags.map((tag) => tag.trim().toLowerCase()).filter(Boolean);
   return items.filter((item) => {
     if (item.is_hidden) return false;
     if (category !== "all" && item.category !== category) return false;
     if (mediaType !== "all" && item.media_type !== mediaType) return false;
+    if (normalizedTags.length > 0) {
+      const itemTagSet = new Set(item.tags.map((tag) => tag.trim().toLowerCase()));
+      if (!normalizedTags.every((tag) => itemTagSet.has(tag))) return false;
+    }
     if (!q) return true;
     const haystack = [
       item.title,
