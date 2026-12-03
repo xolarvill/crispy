@@ -15,6 +15,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from PIL import Image
 
+from app.core.config import get_settings
 from app.data.models import InstructionBoard, MediaGenerationRequest
 from app.data.session import SessionLocal, get_active_database_url
 from app.mcp.workbench import WorkbenchMcpConfig, call_tool, parse_args
@@ -49,11 +50,18 @@ def _create_run(client, code: str) -> str:
     return resp.json()["id"]
 
 
-def _server_params(secrets_path: Path, *, actor: str = ACTOR) -> StdioServerParameters:
+def _server_params(
+    secrets_path: Path,
+    *,
+    actor: str = ACTOR,
+    assets_dir: Path | None = None,
+) -> StdioServerParameters:
     env = dict(os.environ)
     env["PYTHONPATH"] = str(ROOT) + os.pathsep + env.get("PYTHONPATH", "")
     env["CRISPY_ENABLE_WORKER"] = "false"
     env["CRISPY_SECRETS_FILE"] = str(secrets_path)
+    if assets_dir is not None:
+        env["CRISPY_ASSETS_DIR"] = str(assets_dir)
     return StdioServerParameters(
         command=sys.executable,
         args=[
@@ -269,3 +277,236 @@ def test_workbench_generate_image_tool_routes_through_configured_profile(
     assert data["provenance"]["model_profile_id"] == profile["id"]
     assert data["board_node_id"]
     assert any(getattr(b, "type", None) == "image" for b in res.content)
+
+
+def test_workbench_mcp_inspiration_library_workflow(
+    client, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    secrets_path = tmp_path / "secrets.json"
+    assets_dir = tmp_path / "assets"
+    monkeypatch.setenv("CRISPY_SECRETS_FILE", str(secrets_path))
+    monkeypatch.setattr(get_settings(), "assets_dir", assets_dir)
+
+    local_img = tmp_path / "post_hero.png"
+    local_img.write_bytes(_png_bytes((40, 110, 170)))
+    local_vid = tmp_path / "post_reel.mp4"
+    local_vid.write_bytes(b"\x00\x00\x00\x18ftypmp42fake-reel-bytes")
+    b64_data_uri = "data:image/png;base64," + base64.b64encode(_png_bytes((150, 90, 50))).decode("ascii")
+
+    async def _run_mcp():
+        async with stdio_client(_server_params(secrets_path, assets_dir=assets_dir)) as (read, write):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                tools = await session.list_tools()
+                initial = _payload(await session.call_tool("list_inspirations", {}))
+
+                saved_img_call = await session.call_tool(
+                    "save_inspiration",
+                    {
+                        "title": "X 帖子 · 柔光陶瓷静物",
+                        "prompt": "Soft morning sunlight on ceramic cup, shallow depth of field",
+                        "local_path": str(local_img),
+                        "category": "社媒参考",
+                        "tags": ["陶瓷", "柔光", "X帖子"],
+                        "credit_name": "@designer",
+                        "credit_url": "https://x.com/designer/status/123456",
+                        "notes": "原帖点赞很高，适合早安咖啡新品",
+                    },
+                )
+                saved_data_call = await session.call_tool(
+                    "save_inspiration",
+                    {
+                        "title": "小红书 · 极简白底",
+                        "prompt": "Minimalist studio lighting on white pedestal",
+                        "data_uri": b64_data_uri,
+                        "category": "商品主图",
+                        "tags": ["极简", "白底"],
+                        "credit_name": "@studio_min",
+                        "credit_url": "https://www.xiaohongshu.com/explore/abc",
+                    },
+                )
+                saved_vid_call = await session.call_tool(
+                    "save_inspiration",
+                    {
+                        "title": "TikTok · 开箱转场",
+                        "prompt": "Top-down unboxing whip pan with crisp sound",
+                        "local_path": str(local_vid),
+                        "poster_local_path": str(local_img),
+                        "category": "视频灵感",
+                        "tags": ["开箱", "转场"],
+                        "credit_name": "@tiktok_creator",
+                        "credit_url": "https://www.tiktok.com/@creator/video/999",
+                    },
+                )
+                filtered_videos = _payload(
+                    await session.call_tool(
+                        "list_inspirations",
+                        {"media_type": "video", "tags": ["开箱"]},
+                    )
+                )
+                img_id = _payload(saved_img_call)["item"]["id"]
+                updated = _payload(
+                    await session.call_tool(
+                        "update_inspiration",
+                        {
+                            "item_id": img_id,
+                            "tags": ["陶瓷", "柔光", "已归档"],
+                            "notes": "补充：适合3:4竖版",
+                        },
+                    )
+                )
+                data_id = _payload(saved_data_call)["item"]["id"]
+                deleted = _payload(
+                    await session.call_tool("delete_inspiration", {"item_id": data_id})
+                )
+                return tools, initial, saved_img_call, saved_vid_call, filtered_videos, updated, deleted
+
+    tools, initial, saved_img_call, saved_vid_call, filtered_videos, updated, deleted = asyncio.run(_run_mcp())
+
+    tool_names = {tool.name for tool in tools.tools}
+    assert {
+        "list_inspirations",
+        "save_inspiration",
+        "update_inspiration",
+        "delete_inspiration",
+    }.issubset(tool_names)
+
+    assert initial["ok"] is True
+    assert initial["total"] == 6
+    assert len(initial["categories"]) >= 4
+    assert len(initial["tags"]) > 0
+
+    assert not saved_img_call.isError
+    assert any(getattr(b, "type", None) == "image" for b in saved_img_call.content)
+    saved_img = _payload(saved_img_call)
+    assert saved_img["ok"] is True
+    assert saved_img["media_downloaded"] is True
+    assert saved_img["item"]["credit_url"] == "https://x.com/designer/status/123456"
+    assert Path(saved_img["item"]["media_url"]).is_file()
+
+    assert not saved_vid_call.isError
+    saved_vid = _payload(saved_vid_call)
+    assert saved_vid["item"]["media_type"] == "video"
+    assert Path(saved_vid["item"]["media_url"]).is_file()
+    assert Path(saved_vid["item"]["poster_url"]).is_file()
+
+    assert [row["id"] for row in filtered_videos["items"]] == [saved_vid["item"]["id"]]
+    assert "已归档" in updated["item"]["tags"]
+    assert updated["item"]["notes"] == "补充：适合3:4竖版"
+    assert deleted["ok"] is True
+    assert deleted["deleted"] is True
+
+    # Confirm FastAPI GET /inspirations sees the MCP-created & updated items
+    api_list = client.get("/inspirations", params={"q": "X 帖子"}).json()
+    assert len(api_list["items"]) == 1
+    assert api_list["items"][0]["id"] == saved_img["item"]["id"]
+
+
+def test_workbench_mcp_save_inspiration_remote_url_download_and_fallback(
+    client, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    assets_dir = tmp_path / "assets"
+    monkeypatch.setattr(get_settings(), "assets_dir", assets_dir)
+
+    png_payload = _png_bytes((210, 120, 60))
+
+    class FakeStreamResp:
+        def __init__(self, status_code: int, content_type: str, body: bytes):
+            self.status_code = status_code
+            self.headers = {"content-type": content_type}
+            self._body = body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise httpx.HTTPStatusError("err", request=None, response=None)  # type: ignore[arg-type]
+
+        def iter_bytes(self):
+            yield self._body
+
+    class FakeHttpClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def stream(self, method: str, url: str):
+            if url.endswith(".png"):
+                return FakeStreamResp(200, "image/png", png_payload)
+            return FakeStreamResp(200, "text/html; charset=utf-8", b"<html>post page</html>")
+
+    monkeypatch.setattr(httpx, "Client", FakeHttpClient)
+
+    cfg = WorkbenchMcpConfig(actor="antigravity", root=ROOT)
+    state: dict = {"run_id": None, "board_id": None}
+
+    # 1. Direct remote image URL with download_media=True archives locally and serves via /media
+    direct_res = call_tool(
+        cfg,
+        state,
+        "save_inspiration",
+        {
+            "title": "Remote CDN image",
+            "prompt": "Editorial linen dress outdoors",
+            "media_url": "https://cdn.example.com/look.png",
+            "credit_name": "@editorial",
+            "credit_url": "https://x.com/editorial/status/1",
+            "download_media": True,
+        },
+    )
+    assert not direct_res.isError
+    direct_data = _payload(direct_res)
+    assert direct_data["media_downloaded"] is True
+    assert direct_data["download_warning"] is None
+    assert Path(direct_data["item"]["media_url"]).read_bytes() == png_payload
+    served = client.get("/media", params={"path": direct_data["item"]["media_url"]})
+    assert served.status_code == 200
+    assert served.content == png_payload
+
+    # 2. Non-media HTML response falls back cleanly with warning and still saves prompt + credit URL
+    html_res = call_tool(
+        cfg,
+        state,
+        "save_inspiration",
+        {
+            "title": "HTML fallback post",
+            "prompt": "Warm woodcut poster style",
+            "media_url": "https://x.com/editorial/status/2",
+            "credit_name": "@editorial",
+            "credit_url": "https://x.com/editorial/status/2",
+            "download_media": True,
+        },
+    )
+    assert not html_res.isError
+    html_data = _payload(html_res)
+    assert html_data["media_downloaded"] is False
+    assert "non-media content" in (html_data["download_warning"] or "")
+    assert html_data["item"]["media_url"] == "https://x.com/editorial/status/2"
+    assert html_data["item"]["credit_url"] == "https://x.com/editorial/status/2"
+
+    # 3. download_media=False skips download and stores remote URL directly
+    skip_res = call_tool(
+        cfg,
+        state,
+        "save_inspiration",
+        {
+            "title": "Remote reference only",
+            "prompt": "Studio glassware",
+            "media_url": "https://cdn.example.com/glass.png",
+            "download_media": False,
+        },
+    )
+    assert not skip_res.isError
+    skip_data = _payload(skip_res)
+    assert skip_data["media_downloaded"] is False
+    assert skip_data["download_warning"] is None
+    assert skip_data["item"]["media_url"] == "https://cdn.example.com/glass.png"

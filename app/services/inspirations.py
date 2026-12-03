@@ -1,11 +1,17 @@
 """Service layer for the editable Inspiration Library ("灵感库")."""
 from __future__ import annotations
 
+import base64
+import binascii
+import io
+import re
 import uuid
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+import httpx
+from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -17,6 +23,44 @@ ALLOWED_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".avif"}
 ALLOWED_VIDEO_EXTS = {".mp4", ".mov", ".webm", ".m4v"}
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024  # 50 MB
 MAX_TAGS = 20
+
+_DATA_URI_RE = re.compile(
+    r"^data:(image|video)/([a-zA-Z0-9.+-]+);base64,(.+)$",
+    re.IGNORECASE | re.DOTALL,
+)
+_MIME_SUBTYPE_TO_EXT = {
+    "png": ".png",
+    "jpeg": ".jpg",
+    "jpg": ".jpg",
+    "webp": ".webp",
+    "gif": ".gif",
+    "avif": ".avif",
+    "mp4": ".mp4",
+    "webm": ".webm",
+    "quicktime": ".mov",
+    "x-m4v": ".m4v",
+    "m4v": ".m4v",
+}
+_CONTENT_TYPE_TO_EXT = {
+    "image/png": ".png",
+    "image/jpeg": ".jpg",
+    "image/jpg": ".jpg",
+    "image/webp": ".webp",
+    "image/gif": ".gif",
+    "image/avif": ".avif",
+    "video/mp4": ".mp4",
+    "video/webm": ".webm",
+    "video/quicktime": ".mov",
+    "video/x-m4v": ".m4v",
+}
+_PIL_FORMAT_TO_EXT = {
+    "PNG": ".png",
+    "JPEG": ".jpg",
+    "JPG": ".jpg",
+    "WEBP": ".webp",
+    "GIF": ".gif",
+    "AVIF": ".avif",
+}
 
 DEFAULT_INSPIRATIONS: tuple[dict[str, Any], ...] = (
     {
@@ -254,6 +298,8 @@ def list_inspirations(
     category: str | None = None,
     media_type: str | None = None,
     q: str | None = None,
+    tags: list[str] | None = None,
+    limit: int | None = None,
     include_hidden: bool = False,
 ) -> dict[str, Any]:
     ensure_default_inspirations(db)
@@ -271,11 +317,27 @@ def list_inspirations(
 
     categories: list[str] = []
     seen_categories: set[str] = set()
+    tag_counts: dict[str, dict[str, Any]] = {}
     for row in visible_rows:
         cat = (row.category or "").strip()
         if cat and cat not in seen_categories:
             seen_categories.add(cat)
             categories.append(cat)
+        for raw_tag in row.tags or []:
+            cleaned_tag = str(raw_tag).strip()
+            if not cleaned_tag:
+                continue
+            key = cleaned_tag.lower()
+            entry = tag_counts.get(key)
+            if entry:
+                entry["count"] += 1
+            else:
+                tag_counts[key] = {"tag": cleaned_tag, "count": 1}
+
+    tag_summary = sorted(
+        tag_counts.values(),
+        key=lambda entry: (-int(entry["count"]), str(entry["tag"]).lower()),
+    )
 
     filtered = visible_rows
     cat_filter = (category or "").strip()
@@ -285,6 +347,17 @@ def list_inspirations(
     type_filter = (media_type or "").strip().lower()
     if type_filter and type_filter != "all":
         filtered = [row for row in filtered if row.media_type == type_filter]
+
+    required_tags = [str(tag).strip().lower() for tag in (tags or []) if str(tag).strip()]
+    if required_tags:
+        filtered = [
+            row
+            for row in filtered
+            if all(
+                req in {str(tag).strip().lower() for tag in (row.tags or [])}
+                for req in required_tags
+            )
+        ]
 
     query_text = (q or "").strip().lower()
     if query_text:
@@ -304,9 +377,13 @@ def list_inspirations(
             ).lower()
         ]
 
+    if limit is not None and limit >= 0:
+        filtered = filtered[:limit]
+
     return {
         "items": [serialize_inspiration(row) for row in filtered],
         "categories": categories,
+        "tags": tag_summary,
         "total": len(visible_rows),
         "has_customized_defaults": has_customized_defaults,
     }
@@ -489,4 +566,196 @@ def save_inspiration_upload(
         "media_type": media_type,
         "filename": original_name,
         "size_bytes": len(content),
+    }
+
+
+def _infer_media_type_from_url(url: str, explicit_media_type: str | None) -> str:
+    if explicit_media_type in ALLOWED_MEDIA_TYPES:
+        return explicit_media_type
+    suffix = Path(urlsplit(url).path).suffix.lower()
+    if suffix in ALLOWED_VIDEO_EXTS:
+        return "video"
+    return "image"
+
+
+def _resolve_ext_for_remote_media(
+    *,
+    content_type: str,
+    url: str,
+    raw: bytes,
+) -> str | None:
+    if content_type in _CONTENT_TYPE_TO_EXT:
+        return _CONTENT_TYPE_TO_EXT[content_type]
+    suffix = Path(urlsplit(url).path).suffix.lower()
+    if suffix in ALLOWED_IMAGE_EXTS or suffix in ALLOWED_VIDEO_EXTS:
+        return suffix
+    if content_type.startswith("image/") or not content_type:
+        try:
+            with Image.open(io.BytesIO(raw)) as img:
+                fmt = (img.format or "").upper()
+            if fmt in _PIL_FORMAT_TO_EXT:
+                return _PIL_FORMAT_TO_EXT[fmt]
+        except Exception:
+            return None
+    return None
+
+
+def ingest_inspiration_media(
+    *,
+    local_path: str | None = None,
+    data_uri: str | None = None,
+    media_url: str | None = None,
+    media_type: str | None = None,
+    download_media: bool = True,
+    root: Path | None = None,
+) -> dict[str, Any]:
+    """Resolve and optionally persist local, data-URI, or remote HTTP media for an inspiration item."""
+    clean_local = (local_path or "").strip()
+    clean_data = (data_uri or "").strip()
+    clean_url = (media_url or "").strip()
+    explicit_type = (media_type or "").strip().lower() or None
+    if explicit_type is not None and explicit_type not in ALLOWED_MEDIA_TYPES:
+        raise InspirationValidationError("media_type must be 'image' or 'video'")
+
+    provided_count = sum(1 for val in (clean_local, clean_data, clean_url) if val)
+    if provided_count > 1:
+        raise InspirationValidationError("Provide only one of local_path, data_uri, or media_url")
+
+    if clean_local:
+        candidate = Path(clean_local).expanduser()
+        if candidate.is_absolute():
+            resolved = candidate.resolve()
+        else:
+            base = root.resolve() if root else Path.cwd().resolve()
+            resolved = (base / candidate).resolve()
+            if not resolved.is_file():
+                resolved = (Path.cwd().resolve() / candidate).resolve()
+        if not resolved.exists() or not resolved.is_file():
+            raise InspirationValidationError(f"Local media file not found: {clean_local}")
+        if resolved.stat().st_size > MAX_UPLOAD_BYTES:
+            raise InspirationValidationError("Local media file exceeds the 50 MB limit")
+        raw = resolved.read_bytes()
+        saved = save_inspiration_upload(filename=resolved.name, content=raw)
+        if explicit_type and explicit_type != saved["media_type"]:
+            raise InspirationValidationError(
+                f"media_type '{explicit_type}' does not match file type '{saved['media_type']}'"
+            )
+        return {
+            "media_url": saved["media_url"],
+            "media_type": saved["media_type"],
+            "media_downloaded": True,
+            "download_warning": None,
+        }
+
+    if clean_data:
+        match = _DATA_URI_RE.match(clean_data)
+        if not match:
+            raise InspirationValidationError("Invalid data_uri media payload")
+        kind = match.group(1).lower()
+        subtype = match.group(2).lower()
+        ext = _MIME_SUBTYPE_TO_EXT.get(subtype)
+        if not ext:
+            raise InspirationValidationError(f"Unsupported data_uri subtype '{subtype}'")
+        try:
+            raw = base64.b64decode(re.sub(r"\s+", "", match.group(3)), validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise InspirationValidationError(f"Invalid base64 data_uri payload: {exc}") from exc
+        if explicit_type and explicit_type != kind:
+            raise InspirationValidationError(
+                f"media_type '{explicit_type}' does not match data_uri kind '{kind}'"
+            )
+        saved = save_inspiration_upload(
+            filename=f"inline{ext}",
+            content=raw,
+            content_type=f"{kind}/{subtype}",
+        )
+        return {
+            "media_url": saved["media_url"],
+            "media_type": saved["media_type"],
+            "media_downloaded": True,
+            "download_warning": None,
+        }
+
+    if clean_url:
+        validated_url = _validate_url(clean_url, field_name="media_url")
+        inferred_type = _infer_media_type_from_url(validated_url, explicit_type)
+        if validated_url.lower().startswith(("http://", "https://")) and download_media:
+            try:
+                chunks: list[bytes] = []
+                total = 0
+                with httpx.Client(
+                    timeout=20.0,
+                    follow_redirects=True,
+                    headers={"User-Agent": "crispy-workbench-mcp/0.1"},
+                ) as client:
+                    with client.stream("GET", validated_url) as resp:
+                        resp.raise_for_status()
+                        content_type = (resp.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
+                        if content_type.startswith("text/") or content_type == "application/json":
+                            return {
+                                "media_url": validated_url,
+                                "media_type": inferred_type,
+                                "media_downloaded": False,
+                                "download_warning": (
+                                    f"Remote URL returned non-media content ({content_type}); "
+                                    "kept original URL. Pass the direct image/video URL in media_url "
+                                    "and the post URL in credit_url."
+                                ),
+                            }
+                        for chunk in resp.iter_bytes():
+                            total += len(chunk)
+                            if total > MAX_UPLOAD_BYTES:
+                                return {
+                                    "media_url": validated_url,
+                                    "media_type": inferred_type,
+                                    "media_downloaded": False,
+                                    "download_warning": "Remote media exceeded the 50 MB limit; kept remote URL.",
+                                }
+                            chunks.append(chunk)
+                raw = b"".join(chunks)
+                ext = _resolve_ext_for_remote_media(
+                    content_type=content_type,
+                    url=validated_url,
+                    raw=raw,
+                )
+                if not ext:
+                    return {
+                        "media_url": validated_url,
+                        "media_type": inferred_type,
+                        "media_downloaded": False,
+                        "download_warning": (
+                            f"Could not verify supported image/video format "
+                            f"(content-type: {content_type or 'unknown'}); kept remote URL."
+                        ),
+                    }
+                saved = save_inspiration_upload(
+                    filename=f"remote{ext}",
+                    content=raw,
+                    content_type=content_type or None,
+                )
+                return {
+                    "media_url": saved["media_url"],
+                    "media_type": explicit_type or saved["media_type"],
+                    "media_downloaded": True,
+                    "download_warning": None,
+                }
+            except (httpx.HTTPError, InspirationValidationError, OSError) as exc:
+                return {
+                    "media_url": validated_url,
+                    "media_type": inferred_type,
+                    "media_downloaded": False,
+                    "download_warning": f"Failed to download remote media ({exc}); kept remote URL.",
+                }
+        return {
+            "media_url": validated_url,
+            "media_type": inferred_type,
+            "media_downloaded": False,
+            "download_warning": None,
+        }
+
+    return {
+        "media_url": "",
+        "media_type": explicit_type or "image",
+        "media_downloaded": False,
+        "download_warning": None,
     }

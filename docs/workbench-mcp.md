@@ -37,3 +37,13 @@ Set `--actor` to identify your harness (`antigravity`, `codex`, `claude-code`, e
 
 - When an operator triggers a redraw on a **harness-native** image from the Crispy web UI, Crispy creates a pending `MediaGenerationRequest` assigned to the original `generator_actor` (unless the operator explicitly reassigned it or chose a built-in model).
 - External harnesses check `list_generation_requests` (`for_me_only: true`), claim a request via `claim_generation_request`, produce the updated image, and pass `fulfills_request_id` to `ingest_generated_image` (or `generate_image`).
+
+## Inspiration Library (Social Post Saver)
+
+Use these tools to turn social media posts or visual references directly into reusable Crispy Inspiration Library cards (`#/inspirations`):
+
+- **`list_inspirations`**: Search and list existing inspiration cards, categories, and tag counts (`category`, `media_type`, `query`, `tags`, `limit`).
+- **`save_inspiration`**: Archive an inspiration card with `title`, `prompt`, `media_url` / `local_path` / `data_uri`, optional `poster_url` / `poster_local_path`, `category`, `tags`, `credit_name`, `credit_url` (original post URL), and `notes`.
+  - By default (`download_media: true`), remote HTTP(S) `media_url` assets are downloaded locally into `assets/inspirations/` so expiring social CDN links stay intact. If a CDN blocks direct download or returns HTML, Crispy keeps the validated URL and returns `download_warning`.
+- **`update_inspiration`**: Update an existing inspiration item's prompt, media, tags, category, or credits.
+- **`delete_inspiration`**: Delete a custom inspiration item (or soft-hide a seeded default item).

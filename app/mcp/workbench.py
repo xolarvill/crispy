@@ -44,11 +44,21 @@ from app.data.models import (  # noqa: E402
 from app.data.session import (  # noqa: E402
     SessionLocal,
     get_active_database_url,
+    init_db,
     switch_database_url,
 )
 from app.mcp.boardwright import _error_result, _image_contents  # noqa: E402
 from app.services.board_tools import TOOL_SPECS, BoardToolError, BoardToolSession  # noqa: E402
 from app.services.boards import BoardConflict, BoardError, get_board, latest_board, run_boards  # noqa: E402
+from app.services.inspirations import (  # noqa: E402
+    InspirationValidationError,
+    create_inspiration,
+    delete_inspiration,
+    ingest_inspiration_media,
+    list_inspirations,
+    serialize_inspiration,
+    update_inspiration,
+)
 from app.services.media_generation import (  # noqa: E402
     claim_generation_request,
     generate_run_image,
@@ -76,7 +86,13 @@ SERVER_INSTRUCTIONS = (
     "else call Crispy's generate_image tool.\n"
     "4. Check list_generation_requests for pending redraw requests assigned to your actor "
     "(or unassigned), claim with claim_generation_request, and pass fulfills_request_id when "
-    "submitting the replacement image."
+    "submitting the replacement image.\n"
+    "Inspiration library (social post saver) rule:\n"
+    "5. When asked to archive a social media post or creative reference into Crispy's inspiration library, "
+    "optionally call list_inspirations first to inspect existing categories/tags, then call save_inspiration "
+    "with title, extracted prompt, direct media_url (or local_path/data_uri), credit_name, credit_url "
+    "(the original post URL), category, tags, and notes. Remote HTTP media URLs are downloaded locally "
+    "by default (download_media=True) so social CDN links do not expire."
 )
 
 
@@ -152,6 +168,7 @@ def parse_args(argv: list[str] | None = None) -> WorkbenchMcpConfig:
 def prepare(config: WorkbenchMcpConfig) -> None:
     if config.database_url:
         switch_database_url(config.database_url)
+    init_db()
     if config.run_id:
         with SessionLocal() as db:
             run = db.get(PipelineRun, config.run_id)
@@ -252,6 +269,59 @@ class GenerateImageArgs(_McpArgs):
     )
 
 
+class ListInspirationsArgs(_McpArgs):
+    category: str = Field(default="", description="Optional exact category filter.")
+    media_type: Literal["", "image", "video"] = Field(default="", description="Optional media type filter.")
+    query: str = Field(default="", description="Substring filter across title, prompt, tags, credit, and notes.")
+    tags: list[str] = Field(default_factory=list, description="Optional tag filters (all listed tags must match).")
+    limit: int = Field(default=30, ge=1, le=100, description="Maximum number of items to return.")
+
+
+class SaveInspirationArgs(_McpArgs):
+    title: str = Field(min_length=1, max_length=160, description="Short descriptive card title.")
+    prompt: str = Field(min_length=1, max_length=32000, description="Reusable image/video prompt text.")
+    media_url: str | None = Field(default=None, description="Direct HTTP(S) image/video URL or root-relative path.")
+    local_path: str | None = Field(default=None, description="Local file path to an image or video to archive.")
+    data_uri: str | None = Field(default=None, description="Base64 data URI (data:image/... or data:video/...).")
+    media_type: Literal["image", "video"] | None = Field(
+        default=None,
+        description="Explicit media type ('image' or 'video'); auto-detected when omitted.",
+    )
+    poster_url: str | None = Field(default=None, description="Optional video poster/thumbnail URL.")
+    poster_local_path: str | None = Field(default=None, description="Optional local video poster image path.")
+    category: str = Field(default="general", min_length=1, max_length=64, description="Category name.")
+    tags: list[str] = Field(default_factory=list, max_length=20, description="Tag strings.")
+    credit_name: str = Field(default="", max_length=160, description="Original author / account / creator attribution.")
+    credit_url: str = Field(default="", max_length=1024, description="Original social post or source page URL.")
+    notes: str = Field(default="", max_length=2000, description="Usage notes or style annotations.")
+    download_media: bool = Field(
+        default=True,
+        description="When true, download HTTP(S) media_url locally into Crispy assets with graceful fallback.",
+    )
+
+
+class UpdateInspirationArgs(_McpArgs):
+    item_id: str = Field(min_length=1, description="Inspiration item ID to update.")
+    title: str | None = Field(default=None, min_length=1, max_length=160)
+    prompt: str | None = Field(default=None, min_length=1, max_length=32000)
+    media_url: str | None = Field(default=None)
+    local_path: str | None = Field(default=None)
+    data_uri: str | None = Field(default=None)
+    media_type: Literal["image", "video"] | None = Field(default=None)
+    poster_url: str | None = Field(default=None)
+    poster_local_path: str | None = Field(default=None)
+    category: str | None = Field(default=None, min_length=1, max_length=64)
+    tags: list[str] | None = Field(default=None, max_length=20)
+    credit_name: str | None = Field(default=None, max_length=160)
+    credit_url: str | None = Field(default=None, max_length=1024)
+    notes: str | None = Field(default=None, max_length=2000)
+    download_media: bool = Field(default=True)
+
+
+class DeleteInspirationArgs(_McpArgs):
+    item_id: str = Field(min_length=1, description="Inspiration item ID to delete (or hide if seeded default).")
+
+
 _WORKBENCH_SPECS: list[tuple[str, type[BaseModel], bool, str]] = [
     (
         "list_runs",
@@ -294,6 +364,30 @@ _WORKBENCH_SPECS: list[tuple[str, type[BaseModel], bool, str]] = [
         GenerateImageArgs,
         False,
         "Generate an image via Crispy's configured gateway or built-in OpenAI/Gemini adapter and pin it to the board.",
+    ),
+    (
+        "list_inspirations",
+        ListInspirationsArgs,
+        True,
+        "List and search Crispy's Inspiration Library cards, categories, and tags.",
+    ),
+    (
+        "save_inspiration",
+        SaveInspirationArgs,
+        False,
+        "Save an image/video, reusable prompt, tags, notes, and source credit URL into Crispy's Inspiration Library.",
+    ),
+    (
+        "update_inspiration",
+        UpdateInspirationArgs,
+        False,
+        "Update an existing Inspiration Library item's prompt, media, tags, category, or credits.",
+    ),
+    (
+        "delete_inspiration",
+        DeleteInspirationArgs,
+        False,
+        "Delete a custom Inspiration Library item (or soft-hide a seeded default item).",
     ),
 ]
 
@@ -576,6 +670,158 @@ def call_tool(
             except Exception as exc:
                 db.rollback()
                 return _error_result(str(exc))
+
+    if name == "list_inspirations":
+        parsed = ListInspirationsArgs.model_validate(raw_args)
+        with SessionLocal() as db:
+            result = list_inspirations(
+                db,
+                category=parsed.category or None,
+                media_type=parsed.media_type or None,
+                q=parsed.query or None,
+                tags=parsed.tags or None,
+                limit=parsed.limit,
+            )
+            return _ok_result({"ok": True, **result}, root=config.root)
+
+    if name == "save_inspiration":
+        parsed = SaveInspirationArgs.model_validate(raw_args)
+        try:
+            ingested = ingest_inspiration_media(
+                local_path=parsed.local_path,
+                data_uri=parsed.data_uri,
+                media_url=parsed.media_url,
+                media_type=parsed.media_type,
+                download_media=parsed.download_media,
+                root=config.root,
+            )
+            poster_ingested = (
+                ingest_inspiration_media(
+                    local_path=parsed.poster_local_path,
+                    media_url=parsed.poster_url,
+                    media_type="image",
+                    download_media=parsed.download_media,
+                    root=config.root,
+                )
+                if (parsed.poster_local_path or parsed.poster_url)
+                else {"media_url": "", "download_warning": None}
+            )
+        except InspirationValidationError as exc:
+            return _error_result(str(exc))
+
+        with SessionLocal() as db:
+            try:
+                row = create_inspiration(
+                    db,
+                    {
+                        "title": parsed.title,
+                        "prompt": parsed.prompt,
+                        "media_type": ingested["media_type"],
+                        "media_url": ingested["media_url"],
+                        "poster_url": poster_ingested["media_url"],
+                        "category": parsed.category,
+                        "tags": parsed.tags,
+                        "credit_name": parsed.credit_name,
+                        "credit_url": parsed.credit_url,
+                        "notes": parsed.notes,
+                    },
+                )
+            except (InspirationValidationError, ValueError) as exc:
+                db.rollback()
+                return _error_result(str(exc))
+            item = serialize_inspiration(row)
+            warnings = [
+                w
+                for w in (ingested.get("download_warning"), poster_ingested.get("download_warning"))
+                if w
+            ]
+            media_path = item["media_url"]
+            local_images = (
+                [media_path]
+                if item["media_type"] == "image"
+                and media_path
+                and not media_path.startswith(("http://", "https://"))
+                and (not media_path.startswith("/") or Path(media_path).is_file())
+                else None
+            )
+            return _ok_result(
+                {
+                    "ok": True,
+                    "item": item,
+                    "media_downloaded": bool(ingested["media_downloaded"]),
+                    "download_warning": "; ".join(warnings) if warnings else None,
+                },
+                images=local_images,
+                root=config.root,
+            )
+
+    if name == "update_inspiration":
+        parsed = UpdateInspirationArgs.model_validate(raw_args)
+        updates: dict[str, Any] = {}
+        for field in ("title", "prompt", "category", "tags", "credit_name", "credit_url", "notes"):
+            val = getattr(parsed, field)
+            if val is not None:
+                updates[field] = val
+
+        media_downloaded = False
+        warnings: list[str] = []
+        try:
+            if parsed.local_path is not None or parsed.data_uri is not None or parsed.media_url is not None:
+                ingested = ingest_inspiration_media(
+                    local_path=parsed.local_path,
+                    data_uri=parsed.data_uri,
+                    media_url=parsed.media_url,
+                    media_type=parsed.media_type,
+                    download_media=parsed.download_media,
+                    root=config.root,
+                )
+                updates["media_url"] = ingested["media_url"]
+                updates["media_type"] = ingested["media_type"]
+                media_downloaded = bool(ingested["media_downloaded"])
+                if ingested.get("download_warning"):
+                    warnings.append(str(ingested["download_warning"]))
+            elif parsed.media_type is not None:
+                updates["media_type"] = parsed.media_type
+
+            if parsed.poster_local_path is not None or parsed.poster_url is not None:
+                poster_ingested = ingest_inspiration_media(
+                    local_path=parsed.poster_local_path,
+                    media_url=parsed.poster_url,
+                    media_type="image",
+                    download_media=parsed.download_media,
+                    root=config.root,
+                )
+                updates["poster_url"] = poster_ingested["media_url"]
+                if poster_ingested.get("download_warning"):
+                    warnings.append(str(poster_ingested["download_warning"]))
+        except InspirationValidationError as exc:
+            return _error_result(str(exc))
+
+        with SessionLocal() as db:
+            try:
+                row = update_inspiration(db, parsed.item_id.strip(), updates)
+            except (InspirationValidationError, ValueError) as exc:
+                db.rollback()
+                return _error_result(str(exc))
+            if row is None:
+                return _error_result(f"inspiration item '{parsed.item_id}' not found")
+            return _ok_result(
+                {
+                    "ok": True,
+                    "item": serialize_inspiration(row),
+                    "media_downloaded": media_downloaded,
+                    "download_warning": "; ".join(warnings) if warnings else None,
+                },
+                root=config.root,
+            )
+
+    if name == "delete_inspiration":
+        parsed = DeleteInspirationArgs.model_validate(raw_args)
+        with SessionLocal() as db:
+            result = delete_inspiration(db, parsed.item_id.strip())
+            if result is None:
+                return _error_result(f"inspiration item '{parsed.item_id}' not found")
+            return _ok_result({"ok": True, **result}, root=config.root)
 
     if name in TOOL_SPECS:
         explicit_run_id = raw_args.pop("run_id", None)
