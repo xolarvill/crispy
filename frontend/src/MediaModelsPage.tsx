@@ -18,7 +18,8 @@ import {
 } from "lucide-react";
 import { Button } from "./components/ui/button";
 import { Breadcrumb, Field, IconButton } from "./components/console-controls";
-import { PolishedSurface } from "./components/polish";
+import { AnimatedSelection, PolishedSurface } from "./components/polish";
+import * as Tooltip from "@radix-ui/react-tooltip";
 import { useI18n } from "./i18n";
 import {
   createMediaModel,
@@ -368,44 +369,52 @@ export default function MediaModelsPage({
         <div className="resource-name">
           <p className="page-title">{t("Media models", "媒体模型")}</p>
         </div>
-        <div className="resource-actions">
-          <div className="media-modality-tabs" role="group" aria-label={t("Modality", "媒体类型")}>
-            <button
-              type="button"
-              className={modality === "image" ? "active" : ""}
-              onClick={() => setModality("image")}
+        {modality === "image" && (
+          <div className="resource-actions">
+            <IconButton
+              icon={RefreshCw}
+              label={t("Refresh models", "刷新模型")}
+              disabled={loading || busy}
+              onClick={() => setRevision((r) => r + 1)}
+            />
+            <Button
+              disabled={busy}
+              onClick={() => {
+                setEditingSecretStatus(null);
+                setForm({ ...emptyForm, is_default: models.length === 0 });
+              }}
             >
-              {t("Image", "生图")}
-            </button>
-            <button
-              type="button"
-              className={modality === "video" ? "active" : ""}
-              onClick={() => setModality("video")}
-            >
-              {t("Video", "视频")}
-            </button>
+              <Plus size={14} />
+              {t("Add image model", "添加生图模型")}
+            </Button>
           </div>
-          {modality === "image" && (
-            <>
-              <IconButton
-                icon={RefreshCw}
-                label={t("Refresh models", "刷新模型")}
-                disabled={loading || busy}
-                onClick={() => setRevision((r) => r + 1)}
-              />
-              <Button
-                disabled={busy}
-                onClick={() => {
-                  setEditingSecretStatus(null);
-                  setForm({ ...emptyForm, is_default: models.length === 0 });
-                }}
-              >
-                <Plus size={14} />
-                {t("Add image model", "添加生图模型")}
-              </Button>
-            </>
-          )}
-        </div>
+        )}
+      </div>
+
+      <div
+        className="resource-tabs"
+        role="group"
+        aria-label={t("Modality", "媒体类型")}
+      >
+        <AnimatedSelection active={modality}>
+          {(
+            [
+              ["image", t("Image", "生图")],
+              ["video", t("Video", "视频")],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              data-selection-id={id}
+              aria-pressed={modality === id}
+              className={modality === id ? "active" : ""}
+              onClick={() => setModality(id)}
+            >
+              {label}
+            </button>
+          ))}
+        </AnimatedSelection>
       </div>
 
       {error && (
@@ -515,39 +524,42 @@ export default function MediaModelsPage({
                 )}
 
                 {policy.routing_mode === "auto" && (
-                  <div className="media-policy-toggles">
-                    <label>
-                      <input
-                        type="checkbox"
-                        checked={policy.prefer_harness_native}
-                        disabled={busy}
-                        onChange={(e) =>
-                          void savePolicy({
-                            prefer_harness_native: e.target.checked,
-                          })
-                        }
-                      />
-                      {t(
-                        "Tier 1: Prefer Harness native image generation when collaborating via MCP",
-                        "优先层：MCP 协作时优先使用 Harness 原生生图",
-                      )}
-                    </label>
-                    <label>
-                      <input
-                        type="checkbox"
-                        checked={policy.prefer_external_gateway}
-                        disabled={busy}
-                        onChange={(e) =>
-                          void savePolicy({
-                            prefer_external_gateway: e.target.checked,
-                          })
-                        }
-                      />
-                      {t(
-                        "Tier 2: Prefer external gateway (CC Switch / proxy) before built-in fallback",
-                        "中间层：内置兜底前优先使用外部网关 / 管理器",
-                      )}
-                    </label>
+                  <div className="field">
+                    <label>{t("Fallback preferences", "降级偏好")}</label>
+                    <div className="media-policy-toggles">
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={policy.prefer_harness_native}
+                          disabled={busy}
+                          onChange={(e) =>
+                            void savePolicy({
+                              prefer_harness_native: e.target.checked,
+                            })
+                          }
+                        />
+                        {t(
+                          "Tier 1: Prefer Harness native image generation when collaborating via MCP",
+                          "优先层：MCP 协作时优先使用 Harness 原生生图",
+                        )}
+                      </label>
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={policy.prefer_external_gateway}
+                          disabled={busy}
+                          onChange={(e) =>
+                            void savePolicy({
+                              prefer_external_gateway: e.target.checked,
+                            })
+                          }
+                        />
+                        {t(
+                          "Tier 2: Prefer external gateway (CC Switch / proxy) before built-in fallback",
+                          "中间层：内置兜底前优先使用外部网关 / 管理器",
+                        )}
+                      </label>
+                    </div>
                   </div>
                 )}
               </div>
@@ -854,124 +866,189 @@ export default function MediaModelsPage({
                 </span>
               </div>
             ) : (
-              <div className="media-models-list">
-                {models.map((m) => {
-                  const testState = testResults[m.id];
-                  return (
-                    <div
-                      key={m.id}
-                      className={`media-model-row ${!m.enabled ? "disabled" : ""}`}
-                    >
-                      <div className="media-model-main">
-                        <div className="media-model-title-row">
-                          <strong>{m.name}</strong>
-                          {m.is_default && (
-                            <span className="media-badge primary">
-                              <Star size={11} />
-                              {t("Default", "默认")}
-                            </span>
-                          )}
-                          <span className="media-badge">
-                            {m.tier === "external_gateway"
-                              ? t("Tier 2 · Gateway", "中间层 · 网关")
-                              : t("Tier 3 · Built-in", "兜底层 · 内置")}
-                          </span>
-                          <span className="media-badge subtle">
-                            {locale === "zh"
-                              ? protocolLabels[m.protocol]?.zh || m.protocol
-                              : protocolLabels[m.protocol]?.en || m.protocol}
-                          </span>
-                        </div>
-                        <div className="media-model-meta">
-                          <code>{m.model_name}</code>
-                          <span>{m.api_base_url || t("Default endpoint", "默认端点")}</span>
-                          <span
-                            className={`credential-state ${
-                              m.secret_status.configured ? "ready" : "missing"
-                            }`}
-                          >
-                            <span />
-                            <KeyRound size={11} />
-                            {m.secret_status.configured
-                              ? m.secret_status.source === "local_secret"
-                                ? t(
-                                    `Local key (${m.secret_status.masked})`,
-                                    `本地密钥 (${m.secret_status.masked})`,
-                                  )
-                                : `${m.api_key_env} (${m.secret_status.masked})`
-                              : m.api_key_env
-                                ? t(`Missing env ${m.api_key_env}`, `缺少环境变量 ${m.api_key_env}`)
-                                : t("No key configured", "未配置密钥")}
-                          </span>
-                        </div>
-                        {testState && (
-                          <div
-                            className={`media-test-result ${
-                              testState === "testing"
-                                ? "testing"
-                                : testState.ok
-                                  ? "ok"
-                                  : "fail"
-                            }`}
-                          >
-                            {testState === "testing" ? (
-                              <>
-                                <LoaderCircle size={12} className="spin" />
-                                <span>{t("Testing connection…", "正在测试连通性…")}</span>
-                              </>
-                            ) : (
-                              <span>
-                                {testState.ok ? "✓ " : "✕ "}
-                                {testState.detail} ({testState.latency_ms} ms)
+              <div className="table-scroll">
+                <table className="accounts-table media-models-table">
+                  <thead>
+                    <tr>
+                      <th>{t("Model", "模型")}</th>
+                      <th>{t("Tier & protocol", "层级与协议")}</th>
+                      <th>{t("Credentials", "凭证状态")}</th>
+                      <th>
+                        <span className="sr-only">{t("Actions", "操作")}</span>
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {models.map((m) => {
+                      const testState = testResults[m.id];
+                      return (
+                        <tr
+                          key={m.id}
+                          className={!m.enabled ? "is-disabled" : ""}
+                        >
+                          <td>
+                            <div className="media-model-cell">
+                              <div className="media-model-title-row">
+                                <strong>{m.name}</strong>
+                                {m.is_default && (
+                                  <span className="media-badge primary">
+                                    <Star size={11} fill="currentColor" />
+                                    {t("Default", "默认")}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="media-model-subline">
+                                <code>{m.model_name}</code>
+                                <span>
+                                  {m.api_base_url ||
+                                    t("Default endpoint", "默认端点")}
+                                </span>
+                              </div>
+                              {testState && (
+                                <div
+                                  className={`media-test-result ${
+                                    testState === "testing"
+                                      ? "testing"
+                                      : testState.ok
+                                        ? "ok"
+                                        : "fail"
+                                  }`}
+                                >
+                                  {testState === "testing" ? (
+                                    <>
+                                      <LoaderCircle
+                                        size={12}
+                                        className="spin"
+                                      />
+                                      <span>
+                                        {t(
+                                          "Testing connection…",
+                                          "正在测试连通性…",
+                                        )}
+                                      </span>
+                                    </>
+                                  ) : (
+                                    <span>
+                                      {testState.ok ? "✓ " : "✕ "}
+                                      {testState.detail} ({testState.latency_ms}{" "}
+                                      ms)
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          </td>
+                          <td>
+                            <div className="media-tier-cell">
+                              <span className="media-badge">
+                                {m.tier === "external_gateway"
+                                  ? t("Tier 2 · Gateway", "中间层 · 网关")
+                                  : t("Tier 3 · Built-in", "兜底层 · 内置")}
                               </span>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                      <div className="row-actions">
-                        <IconButton
-                          icon={PlugZap}
-                          label={t("Test connection", "测试连通性")}
-                          disabled={busy || testState === "testing"}
-                          onClick={() => void handleTest(m)}
-                        />
-                        {!m.is_default && (
-                          <IconButton
-                            icon={Star}
-                            label={t("Set as default", "设为默认")}
-                            disabled={busy}
-                            onClick={() => void handleSetDefault(m)}
-                          />
-                        )}
-                        <IconButton
-                          icon={Power}
-                          label={
-                            m.enabled
-                              ? t("Disable model", "停用模型")
-                              : t("Enable model", "启用模型")
-                          }
-                          disabled={busy}
-                          onClick={() => void handleToggleEnabled(m)}
-                        />
-                        <IconButton
-                          icon={Pencil}
-                          label={t("Edit model", "编辑模型")}
-                          disabled={busy}
-                          onClick={() => {
-                            setEditingSecretStatus(m.secret_status);
-                            setForm(profileToForm(m));
-                          }}
-                        />
-                        <IconButton
-                          icon={Trash2}
-                          label={t("Delete model", "删除模型")}
-                          disabled={busy}
-                          onClick={() => void handleDelete(m)}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
+                              <span className="muted">
+                                {locale === "zh"
+                                  ? protocolLabels[m.protocol]?.zh || m.protocol
+                                  : protocolLabels[m.protocol]?.en || m.protocol}
+                              </span>
+                            </div>
+                          </td>
+                          <td>
+                            <span
+                              className={`credential-state ${
+                                m.secret_status.configured ? "ready" : "missing"
+                              }`}
+                            >
+                              <span />
+                              <KeyRound size={11} />
+                              {m.secret_status.configured
+                                ? m.secret_status.source === "local_secret"
+                                  ? t(
+                                      `Local key (${m.secret_status.masked})`,
+                                      `本地密钥 (${m.secret_status.masked})`,
+                                    )
+                                  : `${m.api_key_env} (${m.secret_status.masked})`
+                                : m.api_key_env
+                                  ? t(
+                                      `Missing env ${m.api_key_env}`,
+                                      `缺少环境变量 ${m.api_key_env}`,
+                                    )
+                                  : t("No key configured", "未配置密钥")}
+                            </span>
+                          </td>
+                          <td>
+                            <div className="row-actions media-row-actions">
+                              <IconButton
+                                icon={PlugZap}
+                                label={t("Test connection", "测试连通性")}
+                                disabled={busy || testState === "testing"}
+                                onClick={() => void handleTest(m)}
+                              />
+                              {m.is_default ? (
+                                <Tooltip.Root>
+                                  <Tooltip.Trigger asChild>
+                                    <Button
+                                      size="icon"
+                                      variant="ghost"
+                                      className="media-default-star"
+                                      disabled
+                                      aria-label={t(
+                                        "Current default model",
+                                        "当前默认模型",
+                                      )}
+                                    >
+                                      <Star size={16} fill="currentColor" />
+                                    </Button>
+                                  </Tooltip.Trigger>
+                                  <Tooltip.Portal>
+                                    <Tooltip.Content
+                                      className="tooltip"
+                                      sideOffset={6}
+                                    >
+                                      {t("Current default model", "当前默认模型")}
+                                      <Tooltip.Arrow />
+                                    </Tooltip.Content>
+                                  </Tooltip.Portal>
+                                </Tooltip.Root>
+                              ) : (
+                                <IconButton
+                                  icon={Star}
+                                  label={t("Set as default", "设为默认")}
+                                  disabled={busy}
+                                  onClick={() => void handleSetDefault(m)}
+                                />
+                              )}
+                              <IconButton
+                                icon={Power}
+                                label={
+                                  m.enabled
+                                    ? t("Disable model", "停用模型")
+                                    : t("Enable model", "启用模型")
+                                }
+                                disabled={busy}
+                                onClick={() => void handleToggleEnabled(m)}
+                              />
+                              <IconButton
+                                icon={Pencil}
+                                label={t("Edit model", "编辑模型")}
+                                disabled={busy}
+                                onClick={() => {
+                                  setEditingSecretStatus(m.secret_status);
+                                  setForm(profileToForm(m));
+                                }}
+                              />
+                              <IconButton
+                                icon={Trash2}
+                                label={t("Delete model", "删除模型")}
+                                disabled={busy}
+                                onClick={() => void handleDelete(m)}
+                              />
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
             )}
           </section>
