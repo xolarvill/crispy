@@ -43,6 +43,8 @@ import { AnimatedSelection, PolishedAsset, TabPanel } from "./components/polish"
 import { Breadcrumb, IconButton, Status } from "./components/console-controls";
 import { go } from "./navigation";
 import {
+  mediaFor,
+  mediaUrl,
   PendingRedrawPanel,
   RunMediaGallery,
   RunMediaStrip,
@@ -960,28 +962,46 @@ export default function App() {
                   </div>
                   {isAssets ? (
                     <div className="asset-grid">
-                      {visible.map((r) => (
-                        <PolishedAsset href={`#/tasks/${r.id}`} key={r.id}>
-                          {r.image ? (
-                            <img
-                              src={r.image}
-                              alt={r.name || r.product_code}
-                              loading="lazy"
-                            />
-                          ) : (
-                            <div className="asset-placeholder">
-                              <Image size={24} />
+                      {visible.map((r) => {
+                        const previews = mediaFor(r);
+                        const cover =
+                          previews.find((m) => m.kind === "image") ?? previews[0];
+                        const count = r.media_count ?? previews.length;
+                        return (
+                          <PolishedAsset href={`#/tasks/${r.id}`} key={r.id}>
+                            {cover ? (
+                              cover.kind === "video" ? (
+                                <video
+                                  src={mediaUrl(cover.uri, demo)}
+                                  muted
+                                  preload="metadata"
+                                />
+                              ) : (
+                                <img
+                                  src={mediaUrl(cover.uri, demo)}
+                                  alt={r.name || r.product_code}
+                                  loading="lazy"
+                                />
+                              )
+                            ) : (
+                              <div className="asset-placeholder">
+                                <Image size={24} />
+                                <span>{t("No media yet", "暂无素材")}</span>
+                              </div>
+                            )}
+                            <div>
+                              <strong>{r.name || r.product_code}</strong>
+                              <ArrowUpRight size={14} />
                             </div>
-                          )}
-                          <div>
-                            <strong>{r.name || r.product_code}</strong>
-                            <ArrowUpRight size={14} />
-                          </div>
-                          <small>
-                            {r.product_code} · {t("Reference assets", "参考素材")}
-                          </small>
-                        </PolishedAsset>
-                      ))}
+                            <small>
+                              {r.product_code} ·{" "}
+                              {count > 0
+                                ? t(`${count} assets`, `${count} 个素材`)
+                                : t("No media yet", "暂无素材")}
+                            </small>
+                          </PolishedAsset>
+                        );
+                      })}
                     </div>
                   ) : (
                     <div className="table-scroll">

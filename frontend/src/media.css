@@ -116,14 +116,19 @@
   display: none;
 }
 .empty-media {
-  display: grid;
-  place-items: center;
-  width: 39px;
-  height: 48px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 76px;
+  height: 44px;
+  padding: 0 10px;
   border: 1px dashed var(--border);
   border-radius: 7px;
   background: var(--panel);
   color: #89858a;
+  font-size: 11px;
+  white-space: nowrap;
 }
 .media-gallery-overlay {
   position: fixed;
@@ -360,8 +365,9 @@
     gap: 5px;
   }
   .empty-media {
-    width: 44px;
-    height: 48px;
+    min-width: 72px;
+    height: 44px;
+    padding: 0 8px;
   }
   .media-gallery {
     width: calc(100vw - 24px);

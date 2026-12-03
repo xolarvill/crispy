@@ -1,5 +1,5 @@
 """Lightweight, batched media metadata for run lists and their preview gallery."""
-from sqlalchemy import case, func, literal, or_, select, union_all
+from sqlalchemy import case, exists, func, literal, or_, select, union_all
 from sqlalchemy.orm import Session
 
 from app.data.models import Artifact, VariantAsset
@@ -26,6 +26,13 @@ def run_media_summaries(
         VariantAsset.uri.is_not(None), func.trim(VariantAsset.uri) != "",
         VariantAsset.failure_category.is_(None), ~VariantAsset.uri.contains("_generation_error."),
     )
+    failed_variant_asset = exists(
+        select(1).where(
+            VariantAsset.run_id == Artifact.run_id,
+            VariantAsset.uri == Artifact.uri,
+            VariantAsset.failure_category.is_not(None),
+        )
+    )
     inputs = select(
         Artifact.run_id.label("run_id"), Artifact.uri.label("uri"),
         case((or_(video_input, Artifact.artifact_type == "generated_video"), "video"), else_="image").label("kind"),
@@ -35,6 +42,7 @@ def run_media_summaries(
         Artifact.artifact_type.in_(["input_file", "generated_image", "generated_video", "storyboard_frame"]),
         or_(Artifact.artifact_type != "input_file", image_input, video_input),
         func.trim(Artifact.uri) != "", ~Artifact.uri.contains("_generation_error."),
+        ~failed_variant_asset,
     )
     candidates = union_all(generated, inputs).subquery()
     # A repeated URI is one media item even if several variants reference it.

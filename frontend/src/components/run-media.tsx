@@ -58,7 +58,7 @@ export function mediaFor(run: Run): RunMedia[] {
     (run.image ? [{ uri: run.image, kind: "image", source: "input" }] : [])
   );
 }
-function mediaUrl(uri: string, demo: boolean) {
+export function mediaUrl(uri: string, demo: boolean) {
   if (/^https?:\/\//i.test(uri)) return uri;
   return demo && uri.startsWith("/")
     ? uri
@@ -162,7 +162,8 @@ export function RunMediaStrip({
         aria-label={t("No media", "暂无媒体")}
         title={t("No media", "暂无媒体")}
       >
-        <Image size={18} />
+        <Image size={14} />
+        <span>{t("No media", "暂无媒体")}</span>
       </span>
     );
   return (

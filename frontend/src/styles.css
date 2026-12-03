@@ -780,6 +780,7 @@ dd {
   padding: 0 0 17px;
 }
 .asset-tile > img,
+.asset-tile > video,
 .asset-placeholder {
   width: 100%;
   height: 290px;
@@ -788,10 +789,15 @@ dd {
   padding: 15px;
   border: 1px solid var(--border);
   border-radius: 4px;
-  display: grid;
-  place-items: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--muted-foreground);
+  font-size: 12px;
 }
-.asset-tile > div {
+.asset-tile > div:not(.asset-placeholder) {
   display: flex;
   justify-content: space-between;
   gap: 10px;
@@ -1351,6 +1357,7 @@ dd {
     gap: 20px 14px;
   }
   .asset-tile > img,
+  .asset-tile > video,
   .asset-placeholder {
     height: 210px;
     padding: 8px;

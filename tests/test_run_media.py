@@ -37,6 +37,7 @@ def test_run_list_previews_are_batched_deduplicated_and_exclude_failed_media(cli
             ('input_file', 'artifacts/products.csv'),
             ('input_video_frame', 'artifacts/auxiliary-frame.jpg'),
             ('generated_image', 'artifacts/generated.jpg'),
+            ('generated_image', 'artifacts/broken.png'),
             ('generated_image', 'https://example.test/legacy-image?v=1'),
         ]:
             db.add(Artifact(run_id=run_id, stage_name='intake', artifact_type=kind, uri=uri))

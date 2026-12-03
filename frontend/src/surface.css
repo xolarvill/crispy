@@ -707,6 +707,7 @@ td:first-child {
   box-shadow: 0 2px 3px #32291f04;
 }
 .asset-tile > img,
+.asset-tile > video,
 .asset-placeholder {
   border-radius: 9px;
   border-color: var(--border);
@@ -714,8 +715,11 @@ td:first-child {
   padding: 12px;
   height: 285px;
 }
-.asset-tile > div {
+.asset-tile > div:not(.asset-placeholder) {
   margin: 14px 4px 8px;
+}
+.asset-placeholder {
+  margin: 0;
 }
 .asset-tile strong {
   color: var(--foreground);
@@ -747,7 +751,8 @@ td:first-child {
   .global-header {
     padding: 0 40px;
   }
-  .asset-tile > img {
+  .asset-tile > img,
+  .asset-tile > video {
     height: 320px;
   }
 }
