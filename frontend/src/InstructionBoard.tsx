@@ -24,21 +24,26 @@ import {
 import "tldraw/tldraw.css";
 import {
   AlignHorizontalSpaceAround,
+  ArrowLeft,
   ArrowUpRight,
   BookOpen,
+  Bot,
   Check,
-  ChevronDown,
   ChevronRight,
   Copy,
   ExternalLink,
   FilePlus2,
   Hand,
   History,
+  Image as ImageIcon,
+  Layers,
   LayoutTemplate,
   LoaderCircle,
   Maximize2,
   Minimize2,
   MousePointer2,
+  PanelLeftClose,
+  PanelLeftOpen,
   Pencil,
   Plus,
   Redo2,
@@ -145,6 +150,43 @@ function shortHash(value: string) {
     hash = (hash * 31 + value.charCodeAt(index)) | 0;
   }
   return (hash >>> 0).toString(36);
+}
+
+function formatAssetLabel(
+  media: RunMedia,
+  index: number,
+  caption: string | undefined,
+  t: (en: string, zh: string) => string,
+): string {
+  const cleanedCaption = (caption || "").trim();
+  if (cleanedCaption) return cleanedCaption;
+  const filename = (media.uri.split(/[\\/]/).pop() || "").trim();
+  const stem = filename.replace(/\.[^.]+$/, "");
+  const looksOpaqueHash =
+    (/^[0-9a-f]{16,}$/i.test(stem) && /\d/.test(stem)) ||
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-/i.test(stem);
+  if (!filename || looksOpaqueHash) {
+    return media.source === "generated"
+      ? t(`Generated ${index + 1}`, `生成素材 ${index + 1}`)
+      : t(`Reference ${index + 1}`, `参考素材 ${index + 1}`);
+  }
+  return filename;
+}
+
+function safeRichTextPreview(editor: Editor | null, shape: TLShape): string {
+  if (!editor) return "";
+  try {
+    const richText = (shape.props as { richText?: unknown }).richText;
+    if (!richText) return "";
+    return renderPlaintextFromRichText(
+      editor,
+      richText as Parameters<typeof renderPlaintextFromRichText>[1],
+    )
+      .replace(/\s+/g, " ")
+      .trim();
+  } catch {
+    return "";
+  }
 }
 
 function loadImage(src: string): Promise<HTMLImageElement> {
@@ -295,12 +337,12 @@ export function InstructionBoard({
   const [goal, setGoal] = useState("");
   const [dirty, setDirty] = useState(false);
   const [digest, setDigest] = useState("");
-  const [digestOpen, setDigestOpen] = useState(false);
   const [trace, setTrace] = useState<BoardEvent[]>([]);
   const [traceError, setTraceError] = useState("");
-  const [openAssets, setOpenAssets] = useState(true);
-  const [openOutline, setOpenOutline] = useState(true);
-  const [openTrace, setOpenTrace] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarTab, setSidebarTab] = useState<"board" | "assets" | "agent">("board");
+  const [assetFilter, setAssetFilter] = useState<"all" | "on_board" | "unused">("all");
+  const [inspectorDismissedId, setInspectorDismissedId] = useState<TLShapeId | null>(null);
   const [assets, setAssets] = useState<RunMedia[]>([]);
   const [uploadingFiles, setUploadingFiles] = useState(false);
   const [inspirationPickerOpen, setInspirationPickerOpen] = useState(false);
@@ -1435,7 +1477,7 @@ export function InstructionBoard({
     }
   }
 
-  async function refreshDigest() {
+  const refreshDigest = useCallback(async () => {
     if (!editor) return;
     if (demo) {
       const { scene } = readScene(editor, {
@@ -1443,7 +1485,6 @@ export function InstructionBoard({
         unmanaged: unmanagedRef.current,
       });
       setDigest(scene.goal || t("Demo mode preview", "演示模式预览"));
-      setDigestOpen(true);
       return;
     }
     try {
@@ -1453,11 +1494,16 @@ export function InstructionBoard({
       });
       const compiled = await compileBoard(target.runId, scene);
       setDigest(compiled.digest);
-      setDigestOpen(true);
     } catch (compileError) {
       setNotice((compileError as Error).message);
     }
-  }
+  }, [demo, editor, t, target.runId]);
+
+  useEffect(() => {
+    if (sidebarTab === "agent" && editor && !loading) {
+      void refreshDigest();
+    }
+  }, [sidebarTab, editor, loading, refreshDigest]);
 
   const shapes = editor?.getCurrentPageShapes() ?? [];
   // `version` ticks on document changes so shape lists stay current.
@@ -1472,6 +1518,20 @@ export function InstructionBoard({
   const onBoardUris = new Set(
     assetShapes.map((shape) => String((shape.props as { uri?: string }).uri)),
   );
+  const boardAssetByUri = new Map(
+    assetShapes.map((shape) => {
+      const props = shape.props as { uri?: string; mark?: number; caption?: string; role?: BoardRole };
+      return [
+        String(props.uri || ""),
+        {
+          mark: Number(props.mark || 0),
+          caption: String(props.caption || ""),
+          role: (props.role || "source") as BoardRole,
+        },
+      ] as const;
+    }),
+  );
+  const selectedIds = new Set(selected.map((shape) => shape.id));
   const selectedAsset =
     selected.length === 1 && selected[0].type === ASSET_SHAPE ? selected[0] : null;
   const boardVideoLayers = composition && editor ? shapes.flatMap((shape): BoardVideoLayer[] => {
@@ -1491,6 +1551,23 @@ export function InstructionBoard({
   }) : [];
   const selectedRegion =
     selected.length === 1 && selected[0].type === REGION_SHAPE ? selected[0] : null;
+  const inspectTarget = selectedAsset ?? selectedRegion;
+  const inspectTargetId = inspectTarget?.id ?? null;
+  const showInspector = Boolean(inspectTarget && inspectorDismissedId !== inspectTargetId);
+
+  useEffect(() => {
+    setInspectorDismissedId(null);
+  }, [inspectTargetId]);
+
+  const outlineCount =
+    briefShapes.length + assetShapes.length + notedShapes.length + stageShapes.length;
+  const onBoardAssetCount = assets.filter((item) => onBoardUris.has(item.uri)).length;
+  const unpinnedAssetCount = assets.length - onBoardAssetCount;
+  const filteredSidebarAssets = assets.filter((item) => {
+    if (assetFilter === "on_board") return onBoardUris.has(item.uri);
+    if (assetFilter === "unused") return !onBoardUris.has(item.uri);
+    return true;
+  });
 
   const traceView = trace.map((event) => {
     const data = event.payload || {},
@@ -1585,6 +1662,24 @@ export function InstructionBoard({
       <div className={`board-shell${isModal ? "" : " is-embedded"}`}>
         <header className="board-header" inert={!!composition} aria-hidden={!!composition}>
           <div className="board-tabbar">
+            <button
+              type="button"
+              className={`board-sidebar-toggle${sidebarOpen ? " is-active" : ""}`}
+              aria-expanded={sidebarOpen}
+              aria-label={
+                sidebarOpen
+                  ? t("Collapse sidebar", "收起侧栏")
+                  : t("Expand sidebar", "展开侧栏")
+              }
+              title={
+                sidebarOpen
+                  ? t("Collapse sidebar", "收起侧栏")
+                  : t("Expand sidebar", "展开侧栏")
+              }
+              onClick={() => setSidebarOpen((value) => !value)}
+            >
+              {sidebarOpen ? <PanelLeftClose size={15} /> : <PanelLeftOpen size={15} />}
+            </button>
             <div
               className="board-tabs"
               role="tablist"
@@ -1771,63 +1866,355 @@ export function InstructionBoard({
           )}
         </header>
 
-        <div className="board-body" inert={!!composition} aria-hidden={!!composition}>
+        <div
+          className={`board-body${sidebarOpen ? "" : " is-sidebar-collapsed"}`}
+          inert={!!composition}
+          aria-hidden={!!composition}
+        >
+          {sidebarOpen ? (
           <aside className="board-sidebar">
-            <section className="board-section">
-              <label className="board-label" htmlFor="board-goal">
-                {t("What should the agents do?", "要 agent 做什么？")}
-              </label>
-              <textarea
-                id="board-goal"
-                className="board-goal"
-                value={goal}
-                maxLength={2000}
-                rows={3}
-                placeholder={t(
-                  "e.g. Merge the model from ① into the scene from ②, keep her pose and the shoe detail.",
-                  "例如：把①里的模特放进②的场景，保留姿势和鞋子细节。",
-                )}
-                onChange={(event) => {
-                  setGoal(event.target.value);
-                  dirtyRef.current = true;
-                  setDirty(true);
-                }}
-              />
-            </section>
+            <input
+              ref={uploadInputRef}
+              type="file"
+              multiple
+              accept=".png,.jpg,.jpeg,.webp,.mp4,.mov,.m4v,.csv,.xlsx"
+              hidden
+              onChange={(event) => {
+                void handleUploadFiles(event.target.files);
+                event.target.value = "";
+              }}
+            />
 
-            <section className="board-section">
-              <div className="board-section-head">
-                <button
-                  type="button"
-                  className="board-section-toggle"
-                  aria-expanded={openAssets}
-                  onClick={() => setOpenAssets((value) => !value)}
-                >
-                  {openAssets ? (
-                    <ChevronDown size={13} />
-                  ) : (
-                    <ChevronRight size={13} />
-                  )}
-                  <span className="board-section-name">
-                    {t("Assets & references", "参考与素材")}
-                  </span>
-                </button>
-                <span>{assets.length}</span>
-              </div>
-              {openAssets ? (
+            <div
+              className="board-sidebar-tabs"
+              role="tablist"
+              aria-label={t("Sidebar panels", "侧栏视图")}
+            >
+              {(
+                [
+                  {
+                    id: "board" as const,
+                    label: t("Board", "画板"),
+                    icon: Layers,
+                    count: outlineCount,
+                  },
+                  {
+                    id: "assets" as const,
+                    label: t("Assets", "素材"),
+                    icon: ImageIcon,
+                    count: assets.length,
+                  },
+                  {
+                    id: "agent" as const,
+                    label: t("Agent", "Agent"),
+                    icon: Bot,
+                    count: trace.length > 0 ? trace.length : null,
+                  },
+                ] as const
+              ).map((tabItem) => {
+                const TabIcon = tabItem.icon;
+                const active = !showInspector && sidebarTab === tabItem.id;
+                return (
+                  <button
+                    key={tabItem.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    className={`board-sidebar-tab${active ? " is-active" : ""}`}
+                    onClick={() => {
+                      if (inspectTargetId) setInspectorDismissedId(inspectTargetId);
+                      setSidebarTab(tabItem.id);
+                    }}
+                  >
+                    <TabIcon size={13} />
+                    <span>{tabItem.label}</span>
+                    {tabItem.count !== null ? (
+                      <span className="board-sidebar-tab-badge">{tabItem.count}</span>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="board-sidebar-scroll">
+              {showInspector && inspectTarget ? (
+                <div className="board-inspector-pane">
+                  <div className="board-inspector-bar">
+                    <button
+                      type="button"
+                      className="board-inspector-back"
+                      onClick={() => setInspectorDismissedId(inspectTarget.id)}
+                    >
+                      <ArrowLeft size={13} />
+                      <span>{t("Back", "返回")}</span>
+                    </button>
+                    <span className="board-inspector-title">
+                      {selectedAsset
+                        ? t(
+                            `Asset ${circledMark((selectedAsset.props as { mark: number }).mark)}`,
+                            `素材 ${circledMark((selectedAsset.props as { mark: number }).mark)}`,
+                          )
+                        : t("Marked area", "框选区域")}
+                    </span>
+                    <button
+                      type="button"
+                      className="board-inspector-delete"
+                      title={t("Remove from canvas", "从画布移除")}
+                      aria-label={t("Remove selected item", "删除选中项")}
+                      onClick={() => editor?.deleteShapes([inspectTarget.id])}
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+
+                  {selectedAsset ? (
+                    <>
+                      {selectedAsset.props.mediaKind === "video" ? (
+                        <Button
+                          ref={compositionTrigger}
+                          variant="outline"
+                          onClick={() =>
+                            setComposition({
+                              runId: target.runId,
+                              uri: selectedAsset.props.uri,
+                              boardKey: `board-video:${selectedAsset.meta.boardId ?? selectedAsset.id}:${shortHash(selectedAsset.props.uri)}`,
+                            })
+                          }
+                        >
+                          <Video size={15} />
+                          {t("Edit video on board", "在白板编辑视频")}
+                        </Button>
+                      ) : null}
+                      <AssetInspector
+                        key={selectedAsset.id}
+                        editor={editor!}
+                        shape={selectedAsset}
+                        shapes={shapes}
+                        onNotice={setNotice}
+                      />
+                    </>
+                  ) : selectedRegion ? (
+                    <RegionInspector
+                      key={selectedRegion.id}
+                      editor={editor!}
+                      shape={selectedRegion}
+                      focus={focusedRegion === selectedRegion.id}
+                    />
+                  ) : null}
+                </div>
+              ) : sidebarTab === "board" ? (
                 <>
-                  <div className="board-asset-actions">
-                    <input
-                      ref={uploadInputRef}
-                      type="file"
-                      multiple
-                      accept=".png,.jpg,.jpeg,.webp,.mp4,.mov,.m4v,.csv,.xlsx"
-                      hidden
+                  <section className="board-goal-card">
+                    <div className="board-goal-card-head">
+                      <label htmlFor="board-goal">{t("Goal", "任务目标")}</label>
+                      {goal.trim() ? null : (
+                        <span>{t("What should agents create?", "告诉 agent 要产出什么")}</span>
+                      )}
+                    </div>
+                    <textarea
+                      id="board-goal"
+                      className="board-goal-input"
+                      value={goal}
+                      maxLength={2000}
+                      rows={2}
+                      placeholder={t(
+                        "e.g. Hero visuals for BFCM launch, keep product label sharp and lighting warm…",
+                        "例如：双十一产品主图，保持包装清晰，整体暖调自然光…",
+                      )}
                       onChange={(event) => {
-                        void handleUploadFiles(event.target.files);
-                        event.target.value = "";
+                        setGoal(event.target.value);
+                        dirtyRef.current = true;
+                        setDirty(true);
                       }}
                     />
+                  </section>
+
+                  <section className="board-layer-group">
+                    <div className="board-layer-head">
+                      <span>{t("Brief cards", "需求卡片")}</span>
+                      <div className="board-layer-head-actions">
+                        <span className="board-layer-count">{briefShapes.length}</span>
+                        <button
+                          type="button"
+                          className="board-layer-add"
+                          title={t("Add brief card", "添加需求卡片")}
+                          aria-label={t("Add brief card", "添加需求卡片")}
+                          onClick={() => void addBriefCard("custom")}
+                        >
+                          <Plus size={12} />
+                        </button>
+                      </div>
+                    </div>
+                    {briefShapes.length ? (
+                      <div className="board-outline">
+                        {briefShapes.map((shape) => {
+                          const props = shape.props as {
+                            section: BriefSection;
+                            title: string;
+                          };
+                          return (
+                            <button
+                              key={shape.id}
+                              type="button"
+                              className={`board-outline-row${selectedIds.has(shape.id) ? " is-selected" : ""}`}
+                              onClick={() => {
+                                editor?.select(shape.id);
+                                if (editor) fitShape(editor, shape);
+                              }}
+                            >
+                              <span
+                                className={`board-section-dot is-${props.section}`}
+                                aria-hidden="true"
+                              />
+                              <span className="board-outline-text">
+                                {props.title || props.section}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <p className="board-empty-note">
+                        {t("No brief cards yet.", "还没有需求卡片。")}
+                      </p>
+                    )}
+                  </section>
+
+                  <section className="board-layer-group">
+                    <div className="board-layer-head">
+                      <span>{t("Pinned media", "画布素材")}</span>
+                      <div className="board-layer-head-actions">
+                        <span className="board-layer-count">{assetShapes.length}</span>
+                        <button
+                          type="button"
+                          className="board-layer-add"
+                          title={t("Browse & pin assets", "管理与添加素材")}
+                          aria-label={t("Browse & pin assets", "管理与添加素材")}
+                          onClick={() => setSidebarTab("assets")}
+                        >
+                          <Plus size={12} />
+                        </button>
+                      </div>
+                    </div>
+                    {assetShapes.length ? (
+                      <div className="board-outline">
+                        {assetShapes.map((shape, idx) => {
+                          const props = shape.props as {
+                            mark: number;
+                            caption: string;
+                            uri: string;
+                            role: BoardRole;
+                            mediaKind?: string;
+                          };
+                          const roleMeta = ROLES.find((r) => r.value === props.role);
+                          const displayLabel =
+                            props.caption?.trim() ||
+                            props.uri.split(/[\\/]/).pop() ||
+                            t(`Asset ${idx + 1}`, `素材 ${idx + 1}`);
+                          return (
+                            <button
+                              key={shape.id}
+                              type="button"
+                              className={`board-outline-row is-media${selectedIds.has(shape.id) ? " is-selected" : ""}`}
+                              onClick={() => {
+                                editor?.select(shape.id);
+                                if (editor) fitShape(editor, shape);
+                              }}
+                            >
+                              <span className="board-outline-thumb">
+                                {props.mediaKind === "video" || isVideoUri(props.uri) ? (
+                                  <Video size={13} />
+                                ) : (
+                                  <img src={mediaUrl(props.uri)} alt={displayLabel} loading="lazy" />
+                                )}
+                              </span>
+                              <span className="board-outline-mark">
+                                {circledMark(props.mark)}
+                              </span>
+                              <span className="board-outline-meta">
+                                <span className="board-outline-text">{displayLabel}</span>
+                                {roleMeta ? (
+                                  <small className="board-outline-role">
+                                    {t(roleMeta.en, roleMeta.zh)}
+                                  </small>
+                                ) : null}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <p className="board-empty-note">
+                        {t(
+                          "Pin images or videos from Assets to reference them by number.",
+                          "从「素材」页将图片或视频钉到画布，即可用编号引用。",
+                        )}
+                      </p>
+                    )}
+                  </section>
+
+                  {notedShapes.length + stageShapes.length > 0 ? (
+                    <section className="board-layer-group">
+                      <div className="board-layer-head">
+                        <span>{t("Notes & stages", "便签与阶段")}</span>
+                        <span className="board-layer-count">
+                          {notedShapes.length + stageShapes.length}
+                        </span>
+                      </div>
+                      <div className="board-outline">
+                        {notedShapes.map((shape) => {
+                          const preview = safeRichTextPreview(editor, shape);
+                          return (
+                            <button
+                              key={shape.id}
+                              type="button"
+                              className={`board-outline-row${selectedIds.has(shape.id) ? " is-selected" : ""}`}
+                              onClick={() => {
+                                editor?.select(shape.id);
+                                if (editor) fitShape(editor, shape);
+                              }}
+                            >
+                              <span className="board-outline-icon">
+                                {shape.type === "note" ? (
+                                  <StickyNote size={13} />
+                                ) : (
+                                  <TypeIcon size={13} />
+                                )}
+                              </span>
+                              <span className="board-outline-text">
+                                {preview ||
+                                  (shape.type === "note"
+                                    ? t("Sticky note", "空白便签")
+                                    : t("Text block", "空白文字"))}
+                              </span>
+                            </button>
+                          );
+                        })}
+                        {stageShapes.map((shape) => (
+                          <button
+                            key={shape.id}
+                            type="button"
+                            className={`board-outline-row${selectedIds.has(shape.id) ? " is-selected" : ""}`}
+                            onClick={() => {
+                              editor?.select(shape.id);
+                              if (editor) fitShape(editor, shape);
+                            }}
+                          >
+                            <span className="board-outline-icon">
+                              <SquareDashed size={13} />
+                            </span>
+                            <span className="board-outline-text">
+                              {(shape.props as { stage?: string }).stage}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </section>
+                  ) : null}
+                </>
+              ) : sidebarTab === "assets" ? (
+                <div className="board-assets-tab">
+                  <div className="board-asset-actions">
                     <button
                       type="button"
                       className="board-action-chip"
@@ -1851,388 +2238,239 @@ export function InstructionBoard({
                       {t("Inspirations", "从灵感库选")}
                     </button>
                   </div>
-                  {assets.length ? (
-                  <div className="board-asset-picker">
-                    {assets.map((media) => {
-                      const used = onBoardUris.has(media.uri);
-                      const isDeleting = deletingAssetUri === media.uri;
-                      const fileName = media.uri.split(/[\\/]/).pop() || (
-                        media.source === "generated"
-                          ? t("Generated", "生成")
-                          : t("Reference", "参考")
-                      );
-                      return (
-                        <div
-                          key={`${media.uri}-${media.source}`}
-                          className={`board-asset-chip${used ? " is-used" : ""}`}
+
+                  {assets.length > 0 && onBoardAssetCount > 0 && unpinnedAssetCount > 0 ? (
+                    <div className="board-asset-filters" role="group" aria-label={t("Filter assets", "筛选素材")}>
+                      {(
+                        [
+                          { id: "all" as const, label: t(`All (${assets.length})`, `全部 ${assets.length}`) },
+                          { id: "on_board" as const, label: t(`On board (${onBoardAssetCount})`, `画布 ${onBoardAssetCount}`) },
+                          { id: "unused" as const, label: t(`Unpinned (${unpinnedAssetCount})`, `未钉 ${unpinnedAssetCount}`) },
+                        ] as const
+                      ).map((flt) => (
+                        <button
+                          key={flt.id}
+                          type="button"
+                          className={`board-asset-filter${assetFilter === flt.id ? " is-active" : ""}`}
+                          onClick={() => setAssetFilter(flt.id)}
                         >
-                          <button
-                            type="button"
-                            className="board-asset-chip-btn"
-                            title={media.uri}
-                            onClick={() => void addAsset(media)}
+                          {flt.label}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+
+                  {filteredSidebarAssets.length ? (
+                    <div className="board-asset-picker">
+                      {filteredSidebarAssets.map((media, index) => {
+                        const boardMeta = boardAssetByUri.get(media.uri);
+                        const used = Boolean(boardMeta);
+                        const isDeleting = deletingAssetUri === media.uri;
+                        const label = formatAssetLabel(media, index, boardMeta?.caption, t);
+                        return (
+                          <div
+                            key={`${media.uri}-${media.source}`}
+                            className={`board-asset-chip${used ? " is-used" : ""}`}
                           >
-                            <span className="board-asset-chip-media">
-                              {isVideoUri(media.uri) ? (
-                                <Video size={16} />
+                            <button
+                              type="button"
+                              className="board-asset-chip-btn"
+                              title={
+                                used
+                                  ? t(`${label} · On board (click to locate)`, `${label} · 已在画布（点击定位）`)
+                                  : t(`${label} · Click to pin onto board`, `${label} · 点击钉到画布`)
+                              }
+                              onClick={() => void addAsset(media)}
+                            >
+                              <span className="board-asset-chip-media">
+                                {isVideoUri(media.uri) ? (
+                                  <Video size={18} />
+                                ) : (
+                                  <img src={mediaUrl(media.uri)} alt={label} loading="lazy" />
+                                )}
+                                {boardMeta?.mark ? (
+                                  <span className="board-asset-chip-mark">
+                                    {circledMark(boardMeta.mark)}
+                                  </span>
+                                ) : (
+                                  <span className="board-asset-chip-add">
+                                    <Plus size={11} />
+                                  </span>
+                                )}
+                              </span>
+                              <span className="board-asset-chip-label">{label}</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="board-asset-chip-delete"
+                              disabled={isDeleting}
+                              title={t("Remove asset from task", "从任务中删除素材")}
+                              aria-label={t(`Remove ${label}`, `删除 ${label}`)}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                void handleDeleteTaskAsset(media);
+                              }}
+                            >
+                              {isDeleting ? (
+                                <LoaderCircle size={11} className="spin" />
                               ) : (
-                                <img src={mediaUrl(media.uri)} alt={fileName} loading="lazy" />
+                                <Trash2 size={11} />
                               )}
-                              {used ? (
-                                <span className="board-asset-chip-check">
-                                  <Check size={11} />
-                                </span>
-                              ) : (
-                                <span className="board-asset-chip-add">
-                                  <Plus size={11} />
-                                </span>
-                              )}
-                            </span>
-                            <span className="board-asset-chip-label">{fileName}</span>
-                          </button>
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : assets.length ? (
+                    <p className="board-empty-note">
+                      {t("No assets match this filter.", "当前筛选下没有素材。")}
+                    </p>
+                  ) : (
+                    <p className="board-empty-note">
+                      {t(
+                        "No references yet. Upload product photos or import inspirations.",
+                        "还没有参考素材，可上传产品图或从灵感库挑选。",
+                      )}
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <div className="board-agent-tab">
+                  <section className="board-agent-block">
+                    <div className="board-layer-head">
+                      <span>{t("What the agent reads", "Agent 读取内容")}</span>
+                      <div className="board-layer-head-actions">
+                        {digest ? (
                           <button
                             type="button"
-                            className="board-asset-chip-delete"
-                            disabled={isDeleting}
-                            title={t("Remove asset from task", "从任务中删除素材")}
-                            aria-label={t(`Remove ${fileName}`, `删除 ${fileName}`)}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              void handleDeleteTaskAsset(media);
+                            className="board-link-button"
+                            onClick={() => {
+                              void navigator.clipboard.writeText(digest);
+                              setNotice(t("Copied", "已复制"));
                             }}
                           >
-                            {isDeleting ? (
-                              <LoaderCircle size={11} className="spin" />
-                            ) : (
-                              <Trash2 size={11} />
-                            )}
+                            <Copy size={11} />
+                            {t("Copy", "复制")}
                           </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <p className="board-empty-note">
-                    {t(
-                      "No references yet. Upload files or pull from your Inspiration Library.",
-                      "还没有参考素材，可以直接上传文件或从灵感库挑选。",
-                    )}
-                  </p>
-                )}
-                </>
-              ) : null}
-            </section>
-
-            <section className="board-section">
-              <div className="board-section-head">
-                <button
-                  type="button"
-                  className="board-section-toggle"
-                  aria-expanded={openOutline}
-                  onClick={() => setOpenOutline((value) => !value)}
-                >
-                  {openOutline ? (
-                    <ChevronDown size={13} />
-                  ) : (
-                    <ChevronRight size={13} />
-                  )}
-                  <span className="board-section-name">
-                    {t("On the board", "画板内容")}
-                  </span>
-                </button>
-                <span>{briefShapes.length + assetShapes.length + notedShapes.length + stageShapes.length}</span>
-              </div>
-              {openOutline ? (
-                <div className="board-outline">
-                {briefShapes.map((shape) => {
-                  const props = shape.props as {
-                    section: BriefSection;
-                    title: string;
-                  };
-                  return (
-                    <button
-                      key={shape.id}
-                      type="button"
-                      className="board-outline-row"
-                      onClick={() => {
-                        editor?.select(shape.id);
-                        if (editor) fitShape(editor, shape);
-                      }}
-                    >
-                      <span className="board-outline-icon">
-                        <LayoutTemplate size={13} />
-                      </span>
-                      <span className="board-outline-text">
-                        {props.title || props.section}
-                      </span>
-                    </button>
-                  );
-                })}
-                {assetShapes.map((shape) => {
-                  const props = shape.props as {
-                    mark: number;
-                    caption: string;
-                    uri: string;
-                  };
-                  return (
-                    <button
-                      key={shape.id}
-                      type="button"
-                      className="board-outline-row"
-                      onClick={() => {
-                        editor?.select(shape.id);
-                        if (editor) fitShape(editor, shape);
-                      }}
-                    >
-                      <span className="board-outline-mark">{circledMark(props.mark)}</span>
-                      <span className="board-outline-text">
-                        {props.caption || t("Untitled asset", "未命名素材")}
-                      </span>
-                    </button>
-                  );
-                })}
-                {notedShapes.map((shape) => (
-                  <button
-                    key={shape.id}
-                    type="button"
-                    className="board-outline-row"
-                    onClick={() => {
-                      editor?.select(shape.id);
-                      if (editor) fitShape(editor, shape);
-                    }}
-                  >
-                    <span className="board-outline-icon">
-                      {shape.type === "note" ? (
-                        <StickyNote size={13} />
-                      ) : (
-                        <TypeIcon size={13} />
-                      )}
-                    </span>
-                    <span className="board-outline-text">
-                      {shape.type === "note" ? t("Note", "便签") : t("Text", "文字")}
-                    </span>
-                  </button>
-                ))}
-                {stageShapes.map((shape) => (
-                  <button
-                    key={shape.id}
-                    type="button"
-                    className="board-outline-row"
-                    onClick={() => {
-                      editor?.select(shape.id);
-                      if (editor) fitShape(editor, shape);
-                    }}
-                  >
-                    <span className="board-outline-icon">
-                      <SquareDashed size={13} />
-                    </span>
-                    <span className="board-outline-text">
-                      {(shape.props as { stage?: string }).stage}
-                    </span>
-                  </button>
-                ))}
-                {!briefShapes.length && !assetShapes.length && !notedShapes.length && !stageShapes.length ? (
-                  <p className="board-empty-note">
-                    {t(
-                      "Add a brief card or upload assets, then box areas and connect arrows.",
-                      "先添加需求卡或上传素材，再框选局部、连线写说明。",
-                    )}
-                  </p>
-                ) : null}
-              </div>
-              ) : null}
-            </section>
-
-            {selectedAsset ? (
-              <>
-              {selectedAsset.props.mediaKind === "video" && (
-                <section className="board-section">
-                  <Button ref={compositionTrigger} variant="outline" onClick={() => setComposition({
-                    runId: target.runId,
-                    uri: selectedAsset.props.uri,
-                    boardKey: `board-video:${selectedAsset.meta.boardId ?? selectedAsset.id}:${shortHash(selectedAsset.props.uri)}`,
-                  })}>
-                    <Video size={15} />
-                    {t("Edit video on board", "在白板编辑视频")}
-                  </Button>
-                </section>
-              )}
-              <AssetInspector
-                key={selectedAsset.id}
-                editor={editor!}
-                shape={selectedAsset}
-                shapes={shapes}
-                onNotice={setNotice}
-              />
-              </>
-            ) : selectedRegion ? (
-              <RegionInspector
-                key={selectedRegion.id}
-                editor={editor!}
-                shape={selectedRegion}
-                focus={focusedRegion === selectedRegion.id}
-              />
-            ) : selected.length ? (
-              <section className="board-section">
-                <div className="board-section-head">
-                  <p>{t("Selection", "选中")}</p>
-                  <span>{selected.length}</span>
-                </div>
-                <p className="board-empty-note">
-                  {selected.length === 1 &&
-                  (selected[0].type === "note" || selected[0].type === "text")
-                    ? t(
-                        "Double-click on the canvas to edit the text.",
-                        "在画布上双击即可编辑文字。",
-                      )
-                    : t(
-                        "Double-click an arrow to type its label.",
-                        "双击箭头可以直接写说明。",
-                      )}
-                </p>
-                <Button
-                  variant="outline"
-                                    onClick={() => editor?.deleteShapes(selected.map((shape) => shape.id))}
-                >
-                  <Trash2 size={14} />
-                  {t("Delete", "删除")}
-                </Button>
-              </section>
-            ) : null}
-
-            <section className="board-section board-trace">
-              <div className="board-section-head">
-                <button
-                  type="button"
-                  className="board-section-toggle"
-                  aria-expanded={openTrace}
-                  onClick={() => setOpenTrace((value) => !value)}
-                >
-                  {openTrace ? (
-                    <ChevronDown size={13} />
-                  ) : (
-                    <ChevronRight size={13} />
-                  )}
-                  <span className="board-section-name">
-                    {t("Agent trace", "Agent 记录")}
-                  </span>
-                </button>
-                <span>{trace.length}</span>
-              </div>
-              {openTrace ? (
-                traceView.length ? (
-                <ol className="board-trace-list">
-                  {traceView.map(({ event, op, detail, time, actor, image, isTool }) => (
-                    <li
-                      key={event.id}
-                      className={`board-trace-row is-${event.actor_kind}${
-                        isTool ? " is-tool" : ""
-                      }`}
-                    >
-                      <span className="board-trace-icon" aria-hidden="true">
-                        {isTool ? (
-                          <Wrench size={12} />
-                        ) : event.op === "read" ? (
-                          <BookOpen size={12} />
-                        ) : event.op === "create" ? (
-                          <Sparkles size={12} />
-                        ) : (
-                          <Save size={12} />
-                        )}
-                      </span>
-                      <span className="board-trace-body">
-                        <span className="board-trace-line">
-                          <strong>{actor}</strong>
-                          <code className="board-trace-op">{op}</code>
-                          <time
-                            className="board-trace-time"
-                            dateTime={event.created_at ?? undefined}
-                            title={
-                              event.created_at
-                                ? new Date(event.created_at).toLocaleString()
-                                : undefined
-                            }
-                          >
-                            {time}
-                          </time>
-                        </span>
-                        <small>
-                          <span className="board-trace-rev">r{event.revision}</span>
-                          {detail ? ` · ${detail}` : ""}
-                        </small>
-                        {image ? (
-                          <img
-                            className="board-trace-thumb"
-                            src={mediaUrl(image)}
-                            alt={op}
-                            loading="lazy"
-                          />
                         ) : null}
-                      </span>
-                    </li>
-                  ))}
-                </ol>
-              ) : (
-                <p className="board-empty-note">
-                  {traceError ||
-                    t(
-                      "No agent activity yet. Stage agents log a read here each time they use this board.",
-                      "还没有 agent 活动。阶段 agent 每次读取这块白板，这里都会留下记录。",
-                    )}
-                </p>
-              )
-              ) : null}
-            </section>
-
-            <section className="board-section board-digest">
-              <button
-                type="button"
-                className="board-digest-toggle"
-                onClick={() => {
-                  setDigestOpen((open) => !open);
-                  if (!digest) void refreshDigest();
-                }}
-              >
-                {digestOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                {t("What the agent will read", "agent 会读到的内容")}
-              </button>
-              {digestOpen ? (
-                digest ? (
-                  <>
-                    <pre className="board-digest-text">{digest}</pre>
-                    <div className="board-digest-actions">
-                      <button
-                        type="button"
-                        className="board-link-button"
-                        onClick={() => {
-                          void navigator.clipboard.writeText(digest);
-                          setNotice(t("Copied", "已复制"));
-                        }}
-                      >
-                        <Copy size={12} />
-                        {t("Copy", "复制")}
-                      </button>
-                      <button
-                        type="button"
-                        className="board-link-button"
-                        onClick={() => void refreshDigest()}
-                      >
-                        <RefreshCw size={12} />
-                        {t("Refresh preview", "刷新预览")}
-                      </button>
+                        <button
+                          type="button"
+                          className="board-link-button"
+                          onClick={() => void refreshDigest()}
+                        >
+                          <RefreshCw size={11} />
+                          {t("Refresh", "刷新")}
+                        </button>
+                      </div>
                     </div>
-                  </>
-                ) : (
-                  <p className="board-empty-note">
-                    {t(
-                      "Save or refresh to see the compiled instructions.",
-                      "保存或刷新后可以看到编译后的指令。",
+                    {digest ? (
+                      <pre className="board-digest-text">{digest}</pre>
+                    ) : (
+                      <p className="board-empty-note">
+                        {t(
+                          "Save or refresh to compile what the agent will read from this board.",
+                          "保存或刷新后可查看编译后的完整指令。",
+                        )}
+                      </p>
                     )}
-                  </p>
-                )
-              ) : null}
-            </section>
+                  </section>
+
+                  <section className="board-agent-block">
+                    <div className="board-layer-head">
+                      <span>{t("Activity", "操作记录")}</span>
+                      <span className="board-layer-count">{trace.length}</span>
+                    </div>
+                    {traceView.length ? (
+                      <ol className="board-trace-list">
+                        {traceView.map(({ event, op, detail, time, actor, image, isTool }) => (
+                          <li
+                            key={event.id}
+                            className={`board-trace-row is-${event.actor_kind}${
+                              isTool ? " is-tool" : ""
+                            }`}
+                          >
+                            <span className="board-trace-icon" aria-hidden="true">
+                              {isTool ? (
+                                <Wrench size={12} />
+                              ) : event.op === "read" ? (
+                                <BookOpen size={12} />
+                              ) : event.op === "create" ? (
+                                <Sparkles size={12} />
+                              ) : (
+                                <Save size={12} />
+                              )}
+                            </span>
+                            <span className="board-trace-body">
+                              <span className="board-trace-line">
+                                <strong>{actor}</strong>
+                                <code className="board-trace-op">{op}</code>
+                                <time
+                                  className="board-trace-time"
+                                  dateTime={event.created_at ?? undefined}
+                                  title={
+                                    event.created_at
+                                      ? new Date(event.created_at).toLocaleString()
+                                      : undefined
+                                  }
+                                >
+                                  {time}
+                                </time>
+                              </span>
+                              <small>
+                                <span className="board-trace-rev">r{event.revision}</span>
+                                {detail ? ` · ${detail}` : ""}
+                              </small>
+                              {image ? (
+                                <img
+                                  className="board-trace-thumb"
+                                  src={mediaUrl(image)}
+                                  alt={op}
+                                  loading="lazy"
+                                />
+                              ) : null}
+                            </span>
+                          </li>
+                        ))}
+                      </ol>
+                    ) : (
+                      <p className="board-empty-note">
+                        {traceError ||
+                          t(
+                            "No agent activity yet. Agent reads and edits log here live.",
+                            "还没有 Agent 记录，读取与修改会实时显示在这里。",
+                          )}
+                      </p>
+                    )}
+                  </section>
+                </div>
+              )}
+            </div>
+
+            {!showInspector && selected.length ? (
+              <div className="board-selection-bar">
+                <div className="board-selection-info">
+                  <strong>
+                    {selected.length === 1
+                      ? t("1 item selected", "已选中 1 项")
+                      : t(`${selected.length} selected`, `已选中 ${selected.length} 项`)}
+                  </strong>
+                  {selected.length === 1 &&
+                  (selected[0].type === "note" || selected[0].type === "text") ? (
+                    <span>{t("Double-click on canvas to edit", "画布双击可编辑")}</span>
+                  ) : null}
+                </div>
+                <button
+                  type="button"
+                  className="board-selection-delete"
+                  onClick={() => editor?.deleteShapes(selected.map((shape) => shape.id))}
+                >
+                  <Trash2 size={12} />
+                  {t("Delete", "删除")}
+                </button>
+              </div>
+            ) : null}
           </aside>
+          ) : null}
 
           <div className="board-canvas">
             <Tldraw
