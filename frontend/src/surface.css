@@ -1505,13 +1505,17 @@ td:first-child {
   margin-top: 14px;
   align-items: start;
 }
+.media-policy-controls .field {
+  margin-bottom: 0;
+}
 .media-policy-toggles {
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   justify-content: center;
-  gap: 8px;
-  min-height: 38px;
-  padding-top: 2px;
+  gap: 6px;
+  min-height: 40px;
+  padding-top: 0;
   font-size: 12px;
   color: var(--muted-foreground);
 }
@@ -1522,6 +1526,19 @@ td:first-child {
   font-weight: 400;
   color: var(--muted-foreground);
   cursor: pointer;
+}
+.field input[type="checkbox"],
+.media-policy-toggles input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  box-shadow: none;
+  flex-shrink: 0;
+  accent-color: var(--primary);
 }
 .media-tiers-row {
   display: grid;
