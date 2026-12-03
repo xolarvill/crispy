@@ -35,6 +35,14 @@ class RunStatus(StrEnum):
     REJECTED = "rejected"
 
 
+class HarnessTaskStatus(StrEnum):
+    DRAFT = "draft"
+    READY = "ready"
+    IN_PROGRESS = "in_progress"
+    NEEDS_REVIEW = "needs_review"
+    DONE = "done"
+
+
 class ApprovalMode(StrEnum):
     MANUAL = "manual"
     SEMI_AUTO = "semi_auto"
@@ -252,6 +260,11 @@ class PipelineRun(Base):
     business_context: Mapped[dict] = mapped_column(json_type(), default=dict)
     category_tags: Mapped[list[str]] = mapped_column(json_type(), default=list)
     context_json: Mapped[dict] = mapped_column(json_type(), default=dict)
+    task_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    title: Mapped[str] = mapped_column(String(200), default="")
+    task_mode: Mapped[str] = mapped_column(String(24), default="pipeline")
+    workspace_project_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    template_key: Mapped[str] = mapped_column(String(64), default="blank")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 

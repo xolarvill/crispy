@@ -29,6 +29,7 @@ from app.data.models import (
 )
 from app.schemas.boards import (
     BoardAssetNode,
+    BoardBriefNode,
     BoardNoteNode,
     BoardRegionNode,
     BoardScene,
@@ -432,12 +433,15 @@ def delete_board(db: Session, board: InstructionBoard) -> None:
 def _node_label(item) -> str:
     if isinstance(item, BoardAssetNode):
         return circled(item.mark)
+    if isinstance(item, BoardBriefNode):
+        return f"[Brief: {item.title or item.section}]"
     return f"{item.type}#{item.id[:6]}"
 
 
 def _compile_digest(scene: BoardScene, revision: int) -> str:
     assets = [item for item in scene.items if isinstance(item, BoardAssetNode)]
     regions = [item for item in scene.items if isinstance(item, BoardRegionNode)]
+    brief_cards = [item for item in scene.items if isinstance(item, BoardBriefNode)]
     stage_nodes = [item for item in scene.items if isinstance(item, BoardStageNode)]
     free = [item for item in scene.items if isinstance(item, (BoardNoteNode, BoardTextNode))]
 
@@ -446,12 +450,23 @@ def _compile_digest(scene: BoardScene, revision: int) -> str:
     # would let one stage quietly steer the next. They stay available through
     # the board tools and the compiled ``agent_annotations`` instead.
     human_regions = [item for item in regions if _actor_kind(item.created_by) == "human"]
+    human_briefs = [item for item in brief_cards if _actor_kind(item.created_by) == "human"]
     human_free = [item for item in free if _actor_kind(item.created_by) == "human"]
     human_links = [link for link in scene.links if _actor_kind(link.created_by) == "human"]
     goal_is_human = _actor_kind(scene.goal_created_by) == "human"
 
     head = [f"[INSTRUCTION BOARD r{revision}]"]
     goal_line = f"Goal: {scene.goal}" if scene.goal and goal_is_human else ""
+
+    brief_lines = ["Brief cards:"] if human_briefs else []
+    for card in human_briefs:
+        header = f"  [{card.section}] {card.title}".strip()
+        brief_lines.append(header)
+        for field in card.fields:
+            if field.value.strip():
+                brief_lines.append(f"    - {field.label}: {field.value.strip()}")
+        if card.body.strip():
+            brief_lines.append(f"    {card.body.strip()}")
 
     asset_lines = ["Assets:"] if assets else []
     for item in sorted(assets, key=lambda node: node.mark):
@@ -487,7 +502,11 @@ def _compile_digest(scene: BoardScene, revision: int) -> str:
     free_lines = ["Free notes:"] if human_free else []
     free_lines.extend(f"  - {item.text}" for item in human_free)
 
-    blocks = [line for line in [*head, goal_line, *asset_lines, *link_lines, *region_lines, *stage_lines] if line]
+    blocks = [
+        line
+        for line in [*head, goal_line, *brief_lines, *asset_lines, *link_lines, *region_lines, *stage_lines]
+        if line
+    ]
     digest = "\n".join(blocks)
     if free_lines:
         digest = f"{digest}\n" + "\n".join(free_lines)
@@ -554,6 +573,19 @@ def compile_scene(scene: BoardScene, revision: int, snapshot_uri: str = "") -> d
                 "created_by": link.created_by,
             }
         )
+    brief_cards = [
+        {
+            "node_id": item.id,
+            "section": item.section,
+            "title": item.title,
+            "body": item.body,
+            "fields": [{"label": f.label, "value": f.value} for f in item.fields],
+            "box": [item.x, item.y, item.w, item.h],
+            "created_by": item.created_by,
+        }
+        for item in scene.items
+        if isinstance(item, BoardBriefNode)
+    ]
     stage_nodes = [
         {"node_id": item.id, "stage": item.stage, "params": item.params}
         for item in scene.items
@@ -562,6 +594,19 @@ def compile_scene(scene: BoardScene, revision: int, snapshot_uri: str = "") -> d
     agent_annotations: list[dict] = []
     for item in scene.items:
         if _actor_kind(item.created_by) == "human":
+            continue
+        if isinstance(item, BoardBriefNode):
+            agent_annotations.append(
+                {
+                    "node_id": item.id,
+                    "type": "brief",
+                    "section": item.section,
+                    "title": item.title,
+                    "body": item.body,
+                    "fields": [{"label": f.label, "value": f.value} for f in item.fields],
+                    "created_by": item.created_by,
+                }
+            )
             continue
         if isinstance(item, BoardRegionNode):
             agent_annotations.append(
@@ -602,6 +647,7 @@ def compile_scene(scene: BoardScene, revision: int, snapshot_uri: str = "") -> d
     return {
         "revision": revision,
         "digest": _compile_digest(scene, revision),
+        "brief_cards": brief_cards,
         "assets": assets,
         "regions": regions,
         "links": links,

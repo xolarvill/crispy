@@ -35,11 +35,11 @@ def run_media_summaries(
     )
     inputs = select(
         Artifact.run_id.label("run_id"), Artifact.uri.label("uri"),
-        case((or_(video_input, Artifact.artifact_type == "generated_video"), "video"), else_="image").label("kind"),
-        case((Artifact.artifact_type == "input_file", 1), else_=0).label("source_rank"), Artifact.created_at.label("created_at"),
+        case((or_(video_input, Artifact.artifact_type.in_(["generated_video", "reference_video"])), "video"), else_="image").label("kind"),
+        case((Artifact.artifact_type.in_(["input_file", "reference_image", "reference_video"]), 1), else_=0).label("source_rank"), Artifact.created_at.label("created_at"),
     ).where(
         Artifact.run_id.in_(run_ids),
-        Artifact.artifact_type.in_(["input_file", "generated_image", "generated_video", "storyboard_frame"]),
+        Artifact.artifact_type.in_(["input_file", "reference_image", "reference_video", "generated_image", "generated_video", "storyboard_frame"]),
         or_(Artifact.artifact_type != "input_file", image_input, video_input),
         func.trim(Artifact.uri) != "", ~Artifact.uri.contains("_generation_error."),
         ~failed_variant_asset,

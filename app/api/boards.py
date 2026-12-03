@@ -12,6 +12,7 @@ from app.schemas.boards import (
     BoardToolRequest,
 )
 from app.services.board_tools import BoardToolError, BoardToolSession
+from app.services.tasks import resolve_run_or_task
 from app.services.boards import (
     BoardConflict,
     BoardError,
@@ -37,7 +38,7 @@ router = APIRouter()
 
 
 def _run_or_404(db: Session, run_id: str) -> PipelineRun:
-    run = db.get(PipelineRun, run_id)
+    run = resolve_run_or_task(db, run_id)
     if not run:
         raise HTTPException(404, "找不到此任务")
     return run

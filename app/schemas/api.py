@@ -120,6 +120,14 @@ class RunView(BaseModel):
     category_tags: list[str] = Field(default_factory=list)
     budget_used: float
     variant_count: int
+    task_code: str | None = None
+    title: str = ""
+    task_mode: str = "pipeline"
+    workspace_project_id: str | None = None
+    template_key: str = "blank"
+    brief_summary: str = ""
+    brief_card_count: int = 0
+    board_snapshot_uri: str = ""
     created_at: datetime
     updated_at: datetime
     stage_tasks: list[StageTaskView] = Field(default_factory=list)
@@ -154,8 +162,46 @@ class RunSummary(BaseModel):
     product_code: str = ""
     industry_code: str = ""
     updated_at: datetime
+    task_code: str | None = None
+    title: str = ""
+    task_mode: str = "pipeline"
+    workspace_project_id: str | None = None
+    template_key: str = "blank"
+    brief_summary: str = ""
+    brief_card_count: int = 0
+    board_snapshot_uri: str = ""
     media_count: int = 0
     media_previews: list[RunMediaPreview] = Field(default_factory=list)
+
+
+class BriefCardFieldInput(BaseModel):
+    label: str = Field(min_length=1, max_length=80)
+    value: str = Field(default="", max_length=500)
+
+
+class BriefCardInput(BaseModel):
+    section: str = Field(default="custom", max_length=32)
+    title: str = Field(min_length=1, max_length=120)
+    body: str = Field(default="", max_length=2000)
+    fields: list[BriefCardFieldInput] = Field(default_factory=list, max_length=20)
+    w: float = Field(default=340, gt=80, le=960)
+    h: float = Field(default=210, gt=80, le=960)
+
+
+class TaskCreateRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    template_key: str = Field(default="blank", max_length=64)
+    workspace_project_id: str | None = Field(default=None, max_length=64)
+    goal: str = Field(default="", max_length=2000)
+    status: str = Field(default="draft", max_length=24)
+    brief_cards: list[BriefCardInput] | None = None
+    inspiration_ids: list[str] = Field(default_factory=list, max_length=20)
+
+
+class TaskUpdateRequest(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    status: str | None = Field(default=None, max_length=24)
+    workspace_project_id: str | None = Field(default=None, max_length=64)
 
 
 class ReviewActionRequest(BaseModel):

@@ -28,6 +28,7 @@ from app.services.media_generation import (
     update_media_profile,
     update_routing_policy,
 )
+from app.services.tasks import resolve_run_or_task
 
 router = APIRouter()
 
@@ -145,7 +146,7 @@ class GenerationRequestReassign(BaseModel):
 
 
 def _run_or_404(db: Session, run_id: str) -> PipelineRun:
-    run = db.get(PipelineRun, run_id)
+    run = resolve_run_or_task(db, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="Run not found")
     return run
@@ -267,9 +268,9 @@ def ingest_run_image_route(
     payload: IngestRunImageRequest,
     db: Session = Depends(get_db),
 ) -> dict:
-    _run_or_404(db, run_id)
+    run = _run_or_404(db, run_id)
     try:
-        result = ingest_run_image(db, run_id, **payload.model_dump())
+        result = ingest_run_image(db, run.id, **payload.model_dump())
         db.commit()
         return result
     except LookupError as exc:
@@ -286,9 +287,9 @@ def generate_run_image_route(
     payload: GenerateRunImageRequest,
     db: Session = Depends(get_db),
 ) -> dict:
-    _run_or_404(db, run_id)
+    run = _run_or_404(db, run_id)
     try:
-        result = generate_run_image(db, run_id, **payload.model_dump())
+        result = generate_run_image(db, run.id, **payload.model_dump())
         db.commit()
         return result
     except LookupError as exc:
@@ -308,8 +309,8 @@ def list_run_generation_requests_route(
     status: str | None = Query(default=None),
     db: Session = Depends(get_db),
 ) -> list[dict]:
-    _run_or_404(db, run_id)
-    rows = list_generation_requests(db, run_id=run_id, status=status)
+    run = _run_or_404(db, run_id)
+    rows = list_generation_requests(db, run_id=run.id, status=status)
     return [serialize_generation_request(row) for row in rows]
 
 
@@ -319,9 +320,9 @@ def create_run_generation_request_route(
     payload: GenerationRequestCreate,
     db: Session = Depends(get_db),
 ) -> dict:
-    _run_or_404(db, run_id)
+    run = _run_or_404(db, run_id)
     try:
-        result = create_generation_request(db, run_id, **payload.model_dump())
+        result = create_generation_request(db, run.id, **payload.model_dump())
         db.commit()
         return result
     except LookupError as exc:

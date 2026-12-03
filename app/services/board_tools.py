@@ -43,6 +43,8 @@ from app.schemas.boards import (
     MAX_NOTE_CHARS,
     MAX_REGION_NOTE_CHARS,
     BoardAssetNode,
+    BoardBriefField,
+    BoardBriefNode,
     BoardFrameNode,
     BoardIntent,
     BoardLink,
@@ -53,6 +55,7 @@ from app.schemas.boards import (
     BoardSketchNode,
     BoardStageNode,
     BoardTextNode,
+    BriefSection,
 )
 from app.services.board_compose import ComposeError, ComposeItem, compose_sheet, image_size
 from app.services.boards import (
@@ -106,7 +109,7 @@ class GetAnnotationsArgs(_Args):
 
 class SearchNodesArgs(_Args):
     query: str = Field(min_length=1, max_length=200, description="Case-insensitive text to find.")
-    types: list[Literal["asset", "region", "note", "text", "frame", "stage"]] = Field(
+    types: list[Literal["asset", "region", "note", "text", "frame", "stage", "brief"]] = Field(
         default_factory=list, description="Restrict the search to these node types."
     )
 
@@ -222,6 +225,30 @@ class SetGoalArgs(_Args):
     text: str = Field(min_length=1, max_length=MAX_NOTE_CHARS)
 
 
+class BriefCardFieldArg(_Args):
+    label: str = Field(min_length=1, max_length=80)
+    value: str = Field(default="", max_length=500)
+
+
+class CreateBriefCardArgs(_Args):
+    section: BriefSection = "custom"
+    title: str = Field(min_length=1, max_length=120)
+    body: str = Field(default="", max_length=MAX_NOTE_CHARS)
+    fields: list[BriefCardFieldArg] = Field(default_factory=list, max_length=20)
+    x: float | None = None
+    y: float | None = None
+    w: float = Field(default=320, gt=80, le=960)
+    h: float = Field(default=220, gt=80, le=960)
+
+
+class UpdateBriefCardArgs(_Args):
+    node_id: str = Field(min_length=1, max_length=64)
+    section: BriefSection | None = None
+    title: str | None = Field(default=None, min_length=1, max_length=120)
+    body: str | None = Field(default=None, max_length=MAX_NOTE_CHARS)
+    fields: list[BriefCardFieldArg] | None = Field(default=None, max_length=20)
+
+
 class CreateBoardArgs(_Args):
     title: str = Field(default="", max_length=160)
     source_board_id: str | None = Field(
@@ -331,6 +358,14 @@ TOOL_SPECS: dict[str, ToolSpec] = {
     "set_goal": ToolSpec(
         "set_goal", SetGoalArgs, True,
         "Set the board goal only when the operator has not written one. Never replaces human direction.",
+    ),
+    "create_brief_card": ToolSpec(
+        "create_brief_card", CreateBriefCardArgs, True,
+        "Create a structured brief card on the canvas (goal, deliverables, channel, constraints, copy, references, custom).",
+    ),
+    "update_brief_card": ToolSpec(
+        "update_brief_card", UpdateBriefCardArgs, True,
+        "Update an agent-authored brief card on the canvas. Human brief cards are read-only.",
     ),
     "create_board": ToolSpec(
         "create_board", CreateBoardArgs, True,
@@ -678,7 +713,7 @@ class BoardToolSession:
         boxes = [
             (item.x, item.y, item.x + item.w, item.y + item.h)
             for item in self.scene.items
-            if isinstance(item, (BoardAssetNode, BoardNoteNode, BoardFrameNode, BoardStageNode))
+            if isinstance(item, (BoardAssetNode, BoardNoteNode, BoardFrameNode, BoardStageNode, BoardBriefNode))
         ]
         if not boxes:
             return None
@@ -767,6 +802,14 @@ class BoardToolSession:
             data.update(title=item.title, box=[item.x, item.y, item.w, item.h])
         elif isinstance(item, BoardStageNode):
             data.update(stage=item.stage, params=item.params, box=[item.x, item.y])
+        elif isinstance(item, BoardBriefNode):
+            data.update(
+                section=item.section,
+                title=item.title,
+                body=item.body,
+                fields=[{"label": f.label, "value": f.value} for f in item.fields],
+                box=[round(item.x, 1), round(item.y, 1), round(item.w, 1), round(item.h, 1)],
+            )
         elif isinstance(item, BoardSketchNode):
             data.update(points=len(item.points), box=[item.x, item.y])
         return data
@@ -902,6 +945,11 @@ class BoardToolSession:
             nodes.append(self._node_brief(item, include))
         links = [self._link_brief(link) for link in self.scene.links]
         digest = _compile_digest(self.scene, self.revision)
+        brief_cards = [
+            self._node_brief(item, "full")
+            for item in self.scene.items
+            if isinstance(item, BoardBriefNode)
+        ]
         return ToolResult(
             ok=True,
             data={
@@ -910,6 +958,7 @@ class BoardToolSession:
                 "revision": self.revision,
                 "goal": self.scene.goal,
                 "goal_created_by": self.scene.goal_created_by,
+                "brief_cards": brief_cards,
                 "nodes": nodes,
                 "links": links,
                 "digest": digest,
@@ -918,9 +967,12 @@ class BoardToolSession:
         )
 
     def _tool_get_annotations(self, _args: GetAnnotationsArgs) -> ToolResult:
-        regions, notes, questions = [], [], []
+        regions, notes, questions, brief_cards = [], [], [], []
         marks = {item.id: item.mark for item in self._assets()}
         for item in self.scene.items:
+            if isinstance(item, BoardBriefNode):
+                brief_cards.append(self._node_brief(item, "full"))
+                continue
             if isinstance(item, BoardRegionNode):
                 regions.append(
                     {
@@ -948,6 +1000,7 @@ class BoardToolSession:
             ok=True,
             data={
                 "goal": self.scene.goal,
+                "brief_cards": brief_cards,
                 "regions": regions,
                 "notes": notes,
                 "questions": questions,
@@ -977,6 +1030,9 @@ class BoardToolSession:
                 text = item.title
             elif isinstance(item, BoardStageNode):
                 text = item.stage
+            elif isinstance(item, BoardBriefNode):
+                field_text = " ".join(f"{f.label} {f.value}" for f in item.fields)
+                text = " ".join(part for part in (item.section, item.title, item.body, field_text) if part)
             if needle not in text.lower():
                 continue
             brief = self._node_brief(item, "summary")
@@ -1031,7 +1087,14 @@ class BoardToolSession:
             if not uri or uri.startswith("data:"):
                 continue
             artifact_type = row["artifact_type"]
-            if artifact_type not in ("input_file", "generated_image", "generated_video", "storyboard_frame"):
+            if artifact_type not in (
+                "input_file",
+                "reference_image",
+                "reference_video",
+                "generated_image",
+                "generated_video",
+                "storyboard_frame",
+            ):
                 continue
             if artifact_type == "input_file" and not uri.lower().endswith(
                 (".png", ".jpg", ".jpeg", ".webp", ".gif", ".avif", ".mp4", ".mov", ".m4v", ".webm")
@@ -1039,7 +1102,7 @@ class BoardToolSession:
                 continue
             kind = (
                 "video"
-                if artifact_type == "generated_video"
+                if artifact_type in ("generated_video", "reference_video")
                 or uri.lower().endswith((".mp4", ".mov", ".m4v", ".webm"))
                 else "image"
             )
@@ -1048,7 +1111,9 @@ class BoardToolSession:
                     "asset_id": row["id"],
                     "uri": uri,
                     "kind": kind,
-                    "source": "input" if artifact_type == "input_file" else "generated",
+                    "source": "input"
+                    if artifact_type in ("input_file", "reference_image", "reference_video")
+                    else "generated",
                     "stage": row["stage_name"],
                     "variant_id": "",
                     "caption": "",
@@ -1443,6 +1508,59 @@ class BoardToolSession:
         self.scene.goal = args.text.strip()
         self.scene.goal_created_by = self.actor
         return ToolResult(ok=True, data={"goal": self.scene.goal})
+
+    def _tool_create_brief_card(self, args: CreateBriefCardArgs) -> ToolResult:
+        self._require_items()
+        if args.x is not None or args.y is not None:
+            x = float(args.x if args.x is not None else 40)
+            y = float(args.y if args.y is not None else 40)
+        else:
+            existing_briefs = [item for item in self.scene.items if isinstance(item, BoardBriefNode)]
+            if existing_briefs:
+                last = existing_briefs[-1]
+                x = last.x
+                y = last.y + last.h + 24
+            else:
+                bounds = self._content_bounds()
+                x = bounds[0] if bounds else 40
+                y = (bounds[3] + 32) if bounds else 40
+        node = BoardBriefNode(
+            id=self._next_id("br"),
+            type="brief",
+            section=args.section,
+            title=args.title.strip(),
+            body=args.body.strip(),
+            fields=[
+                BoardBriefField(label=f.label.strip(), value=f.value.strip())
+                for f in args.fields
+                if f.label.strip()
+            ],
+            x=round(x, 1),
+            y=round(y, 1),
+            w=round(float(args.w), 1),
+            h=round(float(args.h), 1),
+            created_by=self.actor,
+        )
+        self.scene.items.append(node)
+        return ToolResult(ok=True, data=self._node_brief(node, "full"))
+
+    def _tool_update_brief_card(self, args: UpdateBriefCardArgs) -> ToolResult:
+        node = self._agent_node(args.node_id)
+        if not isinstance(node, BoardBriefNode):
+            raise BoardToolError(f"'{args.node_id}' is a {node.type}, not a brief card")
+        if args.section is not None:
+            node.section = args.section
+        if args.title is not None:
+            node.title = args.title.strip()
+        if args.body is not None:
+            node.body = args.body.strip()
+        if args.fields is not None:
+            node.fields = [
+                BoardBriefField(label=f.label.strip(), value=f.value.strip())
+                for f in args.fields
+                if f.label.strip()
+            ]
+        return ToolResult(ok=True, data=self._node_brief(node, "full"))
 
     def _tool_create_board(self, args: CreateBoardArgs) -> ToolResult:
         if self.ops:

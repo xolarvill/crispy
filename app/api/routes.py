@@ -74,6 +74,8 @@ from app.schemas.api import (
     RunMediaResponse,
     RunView,
     StageTaskView,
+    TaskCreateRequest,
+    TaskUpdateRequest,
     RunStatusExplanation,
     VariantRegenerateRequest,
     VariantReviewRequest,
@@ -476,6 +478,11 @@ def _serialize_run(db: Session, run: PipelineRun) -> RunView:
         memory_selection=(run.context_json or {}).get("memory_selection"),
     )
 
+    from app.services.boards import latest_board
+    from app.services.tasks import summarize_task_brief
+
+    board = latest_board(db, run.id)
+    brief_summary, brief_card_count = summarize_task_brief(board)
     return RunView(
         id=run.id,
         status=run.status,
@@ -501,11 +508,23 @@ def _serialize_run(db: Session, run: PipelineRun) -> RunView:
         category_tags=run.category_tags or [],
         budget_used=run.budget_used,
         variant_count=run.variant_count,
+        task_code=run.task_code,
+        title=run.title or "",
+        task_mode=run.task_mode or "pipeline",
+        workspace_project_id=run.workspace_project_id,
+        template_key=run.template_key or "blank",
+        brief_summary=brief_summary,
+        brief_card_count=brief_card_count,
+        board_snapshot_uri=board.snapshot_uri if board else "",
         created_at=run.created_at,
         updated_at=run.updated_at,
         stage_tasks=task_views,
         trace_events=trace_views,
-        variant_summary=run_variants(db, run.id).get("summary", {}),
+        variant_summary=(
+            run_variants(db, run.id).get("summary", {})
+            if any(t.stage_name == "evaluation_selection" for t in tasks)
+            else {}
+        ),
         status_explanation=_run_status_explanation(run, tasks),
         latest_scorecard=scorecard,
         latest_forecast=forecast,
@@ -3797,35 +3816,51 @@ def preflight_pipeline_run(payload: RunPreflightRequest, db: Session = Depends(g
 
 @router.get("/runs", response_model=list[RunSummary])
 def list_runs(db: Session = Depends(get_db)) -> list[RunSummary]:
+    from app.services.boards import latest_board
     from app.services.run_media import run_media_summaries
+    from app.services.tasks import summarize_task_brief
 
     runs = db.scalars(select(PipelineRun).order_by(desc(PipelineRun.created_at)).limit(50)).all()
     media = run_media_summaries(db, [run.id for run in runs])
-    return [
-        RunSummary(
-            id=run.id,
-            status=run.status,
-            current_stage=run.current_stage,
-            pipeline_mode=run.pipeline_mode,
-            project_id=run.project_id,
-            product_code=run.product_code or "",
-            industry_code=run.industry_code or "",
-            updated_at=run.updated_at,
-            **media.get(run.id, {}),
+    items: list[RunSummary] = []
+    for run in runs:
+        board = latest_board(db, run.id)
+        brief_summary, brief_card_count = summarize_task_brief(board)
+        items.append(
+            RunSummary(
+                id=run.id,
+                status=run.status,
+                current_stage=run.current_stage,
+                pipeline_mode=run.pipeline_mode,
+                project_id=run.project_id,
+                product_code=run.product_code or "",
+                industry_code=run.industry_code or "",
+                updated_at=run.updated_at,
+                task_code=run.task_code,
+                title=run.title or "",
+                task_mode=run.task_mode or "pipeline",
+                workspace_project_id=run.workspace_project_id,
+                template_key=run.template_key or "blank",
+                brief_summary=brief_summary,
+                brief_card_count=brief_card_count,
+                board_snapshot_uri=board.snapshot_uri if board else "",
+                **media.get(run.id, {}),
+            )
         )
-        for run in runs
-    ]
+    return items
 
 
 @router.get("/runs/{run_id}/media", response_model=RunMediaResponse)
 def run_media_gallery(run_id: str, db: Session = Depends(get_db)) -> RunMediaResponse:
     from app.services.run_media import run_media_summaries
+    from app.services.tasks import resolve_run_or_task
 
-    if db.get(PipelineRun, run_id) is None:
+    run = resolve_run_or_task(db, run_id)
+    if run is None:
         raise HTTPException(status_code=404, detail="run not found")
     return RunMediaResponse(
-        run_id=run_id,
-        **run_media_summaries(db, [run_id], limit=None, include_provenance=True).get(run_id, {}),
+        run_id=run.id,
+        **run_media_summaries(db, [run.id], limit=None, include_provenance=True).get(run.id, {}),
     )
 
 
@@ -4339,10 +4374,11 @@ async def stream_runs(
 
 @router.get("/runs/{run_id}", response_model=RunView)
 def get_pipeline_run(run_id: str, db: Session = Depends(get_db)) -> RunView:
-    try:
-        run = get_run(db, run_id)
-    except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    from app.services.tasks import resolve_run_or_task
+
+    run = resolve_run_or_task(db, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail=f"run not found: {run_id}")
     return _serialize_run(db, run)
 
 
@@ -6155,3 +6191,218 @@ def select_workspace_project(payload: WorkspaceProjectSelectRequest) -> dict:
         "project": project,
         "projects": workspace_projects.discover_projects(),
     }
+
+
+@router.get("/tasks/templates")
+def get_task_templates_route() -> list[dict]:
+    from app.services.tasks import list_task_templates
+
+    return list_task_templates()
+
+
+@router.get("/tasks")
+def list_tasks_route(
+    workspace_project_id: str | None = Query(default=None),
+    status: str | None = Query(default=None),
+    query: str | None = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=200),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    from app.services.run_media import run_media_summaries
+    from app.services.tasks import normalize_harness_status, serialize_task_summary
+
+    stmt = select(PipelineRun).order_by(desc(PipelineRun.updated_at), desc(PipelineRun.created_at))
+    if workspace_project_id and workspace_project_id.strip():
+        stmt = stmt.where(PipelineRun.workspace_project_id == workspace_project_id.strip())
+    rows = db.scalars(stmt.limit(limit * 2 if (status or query) else limit)).all()
+    media = run_media_summaries(db, [row.id for row in rows])
+    status_filter = (status or "").strip().lower()
+    needle = (query or "").strip().lower()
+    items: list[dict] = []
+    for row in rows:
+        item = serialize_task_summary(db, row, media_summary=media.get(row.id, {}))
+        if status_filter and status_filter != "all" and normalize_harness_status(item["raw_status"]) != status_filter:
+            continue
+        if needle:
+            haystack = " ".join(
+                [
+                    str(item.get("task_code") or ""),
+                    str(item.get("title") or ""),
+                    str(item.get("product_code") or ""),
+                    str(item.get("brief_summary") or ""),
+                    str(item.get("id") or ""),
+                ]
+            ).lower()
+            if needle not in haystack:
+                continue
+        items.append(item)
+        if len(items) >= limit:
+            break
+    return items
+
+
+@router.post("/tasks", status_code=201)
+def create_task_route(
+    payload: TaskCreateRequest,
+    db: Session = Depends(get_db),
+) -> dict:
+    from app.services.tasks import build_task_handoff_bundle, create_harness_task
+
+    try:
+        brief_cards = (
+            [card.model_dump() for card in payload.brief_cards]
+            if payload.brief_cards is not None
+            else None
+        )
+        run, board = create_harness_task(
+            db,
+            title=payload.title,
+            template_key=payload.template_key,
+            workspace_project_id=payload.workspace_project_id,
+            goal=payload.goal,
+            brief_cards=brief_cards,
+            initial_status=payload.status,
+            actor="human",
+            inspiration_ids=payload.inspiration_ids,
+        )
+        db.commit()
+        db.refresh(run)
+        return build_task_handoff_bundle(db, run, board_id=board.id)
+    except LookupError as exc:
+        db.rollback()
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/tasks/{task_ref}")
+def get_task_route(
+    task_ref: str,
+    board_id: str | None = Query(default=None),
+    db: Session = Depends(get_db),
+) -> dict:
+    from app.services.tasks import build_task_handoff_bundle, resolve_run_or_task
+
+    run = resolve_run_or_task(db, task_ref)
+    if run is None:
+        raise HTTPException(status_code=404, detail=f"task not found: {task_ref}")
+    return build_task_handoff_bundle(db, run, board_id=board_id)
+
+
+@router.patch("/tasks/{task_ref}")
+def update_task_route(
+    task_ref: str,
+    payload: TaskUpdateRequest,
+    db: Session = Depends(get_db),
+) -> dict:
+    from app.services.tasks import build_task_handoff_bundle, resolve_run_or_task, update_harness_task
+
+    run = resolve_run_or_task(db, task_ref)
+    if run is None:
+        raise HTTPException(status_code=404, detail=f"task not found: {task_ref}")
+    try:
+        update_harness_task(
+            db,
+            run,
+            title=payload.title,
+            status=payload.status,
+            workspace_project_id=payload.workspace_project_id,
+        )
+        db.commit()
+        db.refresh(run)
+        return build_task_handoff_bundle(db, run)
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.delete("/tasks/{task_ref}")
+def delete_task_route(
+    task_ref: str,
+    db: Session = Depends(get_db),
+) -> dict:
+    from app.services.tasks import delete_harness_task, resolve_run_or_task
+
+    run = resolve_run_or_task(db, task_ref)
+    if run is None:
+        raise HTTPException(status_code=404, detail=f"task not found: {task_ref}")
+    code = run.task_code or run.id
+    delete_harness_task(db, run)
+    db.commit()
+    return {"ok": True, "deleted": code}
+
+
+@router.post("/tasks/{task_ref}/files")
+async def upload_task_files_route(
+    task_ref: str,
+    pin_to_board: bool = Query(default=True),
+    role: str = Query(default="reference"),
+    files: list[UploadFile] = File(...),
+    db: Session = Depends(get_db),
+) -> dict:
+    from app.services.tasks import attach_task_files, resolve_run_or_task
+
+    run = resolve_run_or_task(db, task_ref)
+    if run is None:
+        raise HTTPException(status_code=404, detail=f"task not found: {task_ref}")
+    if role not in ("source", "reference", "style", "output"):
+        raise HTTPException(status_code=422, detail="invalid board role")
+    uploads = []
+    for file in files:
+        content = await file.read()
+        uploads.append(
+            {
+                "filename": file.filename or "upload.bin",
+                "content_type": file.content_type,
+                "content": content,
+            }
+        )
+    try:
+        result = attach_task_files(
+            db,
+            run,
+            uploads,
+            pin_to_board=pin_to_board,
+            role=role,  # type: ignore[arg-type]
+            actor="human",
+        )
+        db.commit()
+        return {"ok": True, "task_code": run.task_code or run.id, **result}
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/tasks/{task_ref}/inspirations/{inspiration_id}")
+def attach_task_inspiration_route(
+    task_ref: str,
+    inspiration_id: str,
+    pin_to_board: bool = Query(default=True),
+    role: str = Query(default="reference"),
+    db: Session = Depends(get_db),
+) -> dict:
+    from app.services.tasks import attach_inspiration_to_task, resolve_run_or_task
+
+    run = resolve_run_or_task(db, task_ref)
+    if run is None:
+        raise HTTPException(status_code=404, detail=f"task not found: {task_ref}")
+    if role not in ("source", "reference", "style", "output"):
+        raise HTTPException(status_code=422, detail="invalid board role")
+    try:
+        result = attach_inspiration_to_task(
+            db,
+            run,
+            inspiration_id,
+            pin_to_board=pin_to_board,
+            role=role,  # type: ignore[arg-type]
+            actor="human",
+        )
+        db.commit()
+        return {"ok": True, "task_code": run.task_code or run.id, **result}
+    except LookupError as exc:
+        db.rollback()
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(exc)) from exc

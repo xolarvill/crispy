@@ -14,7 +14,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 BoardRole = Literal["source", "reference", "style", "output"]
-BoardNodeType = Literal["frame", "asset", "region", "note", "text", "sketch", "stage"]
+BoardNodeType = Literal["frame", "asset", "region", "note", "text", "sketch", "stage", "brief"]
+BriefSection = Literal["goal", "deliverables", "channel", "constraints", "copy", "references", "custom"]
 BoardLinkKind = Literal["annotation", "data"]
 BoardDataType = Literal["image", "text", "video"]
 # Agent-authored notes and regions say why they exist; the UI styles them by it.
@@ -130,6 +131,25 @@ class BoardStageNode(_Node):
     params: dict = Field(default_factory=dict)
 
 
+class BoardBriefField(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    label: str = Field(min_length=1, max_length=80)
+    value: str = Field(default="", max_length=500)
+
+
+class BoardBriefNode(_Node):
+    """Structured creative brief card placed directly on the canvas."""
+
+    type: Literal["brief"]
+    section: BriefSection = "custom"
+    title: str = Field(default="Brief", max_length=120)
+    body: str = Field(default="", max_length=MAX_NOTE_CHARS)
+    fields: list[BoardBriefField] = Field(default_factory=list, max_length=20)
+    w: float = Field(default=320, gt=0)
+    h: float = Field(default=220, gt=0)
+
+
 BoardNode = Annotated[
     Union[
         BoardFrameNode,
@@ -139,6 +159,7 @@ BoardNode = Annotated[
         BoardTextNode,
         BoardSketchNode,
         BoardStageNode,
+        BoardBriefNode,
     ],
     Field(discriminator="type"),
 ]

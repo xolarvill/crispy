@@ -368,6 +368,8 @@ def create_run(db: Session, payload: RunCreateRequest) -> PipelineRun:
     context_json["memory_selection"] = normalize_memory_selection(payload.memory_selection)
     context_json["creative_specs"] = creative_specs
     context_json["model_snapshot"] = model_snapshot
+    from app.services.tasks import next_task_code
+
     run = PipelineRun(
         workspace_id=workspace.id,
         project_id=project.id,
@@ -391,6 +393,9 @@ def create_run(db: Session, payload: RunCreateRequest) -> PipelineRun:
         business_context=payload.business_context or {},
         category_tags=payload.category_tags or [],
         context_json=context_json,
+        task_code=next_task_code(db),
+        title=(payload.product_name or product.name or product.product_code)[:200],
+        task_mode="pipeline",
     )
     db.add(run)
     db.flush()

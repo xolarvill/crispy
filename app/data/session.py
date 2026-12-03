@@ -173,6 +173,11 @@ def apply_runtime_migrations(target_engine) -> None:
     _add_column_if_missing(target_engine, "pipeline_run", "manual_research_brief", "ALTER TABLE pipeline_run ADD COLUMN manual_research_brief TEXT")
     _add_column_if_missing(target_engine, "pipeline_run", "business_context", "ALTER TABLE pipeline_run ADD COLUMN business_context JSON")
     _add_column_if_missing(target_engine, "pipeline_run", "category_tags", "ALTER TABLE pipeline_run ADD COLUMN category_tags JSON")
+    _add_column_if_missing(target_engine, "pipeline_run", "task_code", "ALTER TABLE pipeline_run ADD COLUMN task_code VARCHAR(32)")
+    _add_column_if_missing(target_engine, "pipeline_run", "title", "ALTER TABLE pipeline_run ADD COLUMN title VARCHAR(200) DEFAULT ''")
+    _add_column_if_missing(target_engine, "pipeline_run", "task_mode", "ALTER TABLE pipeline_run ADD COLUMN task_mode VARCHAR(24) DEFAULT 'pipeline'")
+    _add_column_if_missing(target_engine, "pipeline_run", "workspace_project_id", "ALTER TABLE pipeline_run ADD COLUMN workspace_project_id VARCHAR(64)")
+    _add_column_if_missing(target_engine, "pipeline_run", "template_key", "ALTER TABLE pipeline_run ADD COLUMN template_key VARCHAR(64) DEFAULT 'blank'")
     _add_column_if_missing(target_engine, "stage_task", "failure_category", "ALTER TABLE stage_task ADD COLUMN failure_category VARCHAR(32)")
     _add_column_if_missing(target_engine, "gm_memory", "memory_scope", "ALTER TABLE gm_memory ADD COLUMN memory_scope VARCHAR(32)")
     _add_column_if_missing(target_engine, "gm_memory", "product_code", "ALTER TABLE gm_memory ADD COLUMN product_code VARCHAR(128)")
@@ -378,6 +383,40 @@ def apply_runtime_migrations(target_engine) -> None:
         conn.execute(text("UPDATE pipeline_run SET manual_research_brief = '' WHERE manual_research_brief IS NULL"))
         conn.execute(text("UPDATE pipeline_run SET business_context = '{}' WHERE business_context IS NULL"))
         conn.execute(text("UPDATE pipeline_run SET category_tags = '[]' WHERE category_tags IS NULL"))
+        conn.execute(text("UPDATE pipeline_run SET task_mode = 'pipeline' WHERE task_mode IS NULL OR task_mode = ''"))
+        conn.execute(text("UPDATE pipeline_run SET template_key = 'blank' WHERE template_key IS NULL OR template_key = ''"))
+        conn.execute(text("UPDATE pipeline_run SET title = COALESCE(NULLIF(title, ''), product_code, '') WHERE title IS NULL OR title = ''"))
+        existing_codes = [
+            str(row[0])
+            for row in conn.execute(
+                text("SELECT task_code FROM pipeline_run WHERE task_code IS NOT NULL AND task_code != ''")
+            ).fetchall()
+        ]
+        max_num = 0
+        used_codes: set[str] = set()
+        for raw_code in existing_codes:
+            used_codes.add(raw_code.upper())
+            if raw_code.upper().startswith("TSK-"):
+                suffix = raw_code[4:].strip()
+                if suffix.isdigit():
+                    max_num = max(max_num, int(suffix))
+        missing_rows = conn.execute(
+            text(
+                "SELECT id FROM pipeline_run WHERE task_code IS NULL OR task_code = '' "
+                "ORDER BY created_at ASC, id ASC"
+            )
+        ).fetchall()
+        seq = max_num + 1
+        for (run_id,) in missing_rows:
+            while f"TSK-{seq:03d}" in used_codes:
+                seq += 1
+            code = f"TSK-{seq:03d}"
+            used_codes.add(code)
+            conn.execute(
+                text("UPDATE pipeline_run SET task_code = :code WHERE id = :run_id"),
+                {"code": code, "run_id": run_id},
+            )
+            seq += 1
         conn.execute(text("UPDATE gm_memory SET memory_scope = 'industry' WHERE memory_scope IS NULL OR memory_scope = ''"))
         conn.execute(text("UPDATE gm_memory SET source_type = 'feedback_import' WHERE source_type IS NULL OR source_type = ''"))
         conn.execute(text("UPDATE gm_memory SET status = 'active' WHERE status IS NULL OR status = ''"))
@@ -387,6 +426,8 @@ def apply_runtime_migrations(target_engine) -> None:
         conn.execute(text("UPDATE agent_api_config SET thinking_mode = 'auto' WHERE thinking_mode IS NULL OR thinking_mode = ''"))
         conn.execute(text("UPDATE agent_api_config SET streaming_enabled = 0 WHERE streaming_enabled IS NULL"))
         conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ux_product_product_code ON product(product_code)"))
+        conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ux_pipeline_run_task_code ON pipeline_run(task_code)"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_pipeline_run_workspace_project ON pipeline_run(workspace_project_id)"))
         conn.execute(text("CREATE INDEX IF NOT EXISTS ix_pipeline_run_product_code ON pipeline_run(product_code)"))
         conn.execute(text("CREATE INDEX IF NOT EXISTS ix_pipeline_run_industry_code ON pipeline_run(industry_code)"))
         conn.execute(text("CREATE INDEX IF NOT EXISTS ix_gm_memory_scope_product ON gm_memory(memory_scope, product_code)"))
