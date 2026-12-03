@@ -3816,38 +3816,29 @@ def preflight_pipeline_run(payload: RunPreflightRequest, db: Session = Depends(g
 
 @router.get("/runs", response_model=list[RunSummary])
 def list_runs(db: Session = Depends(get_db)) -> list[RunSummary]:
-    from app.services.boards import latest_board
     from app.services.run_media import run_media_summaries
-    from app.services.tasks import summarize_task_brief
 
     runs = db.scalars(select(PipelineRun).order_by(desc(PipelineRun.created_at)).limit(50)).all()
     media = run_media_summaries(db, [run.id for run in runs])
-    items: list[RunSummary] = []
-    for run in runs:
-        board = latest_board(db, run.id)
-        brief_summary, brief_card_count = summarize_task_brief(board)
-        items.append(
-            RunSummary(
-                id=run.id,
-                status=run.status,
-                current_stage=run.current_stage,
-                pipeline_mode=run.pipeline_mode,
-                project_id=run.project_id,
-                product_code=run.product_code or "",
-                industry_code=run.industry_code or "",
-                updated_at=run.updated_at,
-                task_code=run.task_code,
-                title=run.title or "",
-                task_mode=run.task_mode or "pipeline",
-                workspace_project_id=run.workspace_project_id,
-                template_key=run.template_key or "blank",
-                brief_summary=brief_summary,
-                brief_card_count=brief_card_count,
-                board_snapshot_uri=board.snapshot_uri if board else "",
-                **media.get(run.id, {}),
-            )
+    return [
+        RunSummary(
+            id=run.id,
+            status=run.status,
+            current_stage=run.current_stage,
+            pipeline_mode=run.pipeline_mode,
+            project_id=run.project_id,
+            product_code=run.product_code or "",
+            industry_code=run.industry_code or "",
+            updated_at=run.updated_at,
+            task_code=run.task_code,
+            title=run.title or "",
+            task_mode=run.task_mode or "pipeline",
+            workspace_project_id=run.workspace_project_id,
+            template_key=run.template_key or "blank",
+            **media.get(run.id, {}),
         )
-    return items
+        for run in runs
+    ]
 
 
 @router.get("/runs/{run_id}/media", response_model=RunMediaResponse)
