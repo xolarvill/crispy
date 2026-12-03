@@ -184,8 +184,8 @@ class BriefCardInput(BaseModel):
     title: str = Field(min_length=1, max_length=120)
     body: str = Field(default="", max_length=2000)
     fields: list[BriefCardFieldInput] = Field(default_factory=list, max_length=20)
-    w: float = Field(default=340, gt=80, le=960)
-    h: float = Field(default=210, gt=80, le=960)
+    w: float = Field(default=380, gt=80, le=960)
+    h: float = Field(default=250, gt=80, le=960)
 
 
 class TaskCreateRequest(BaseModel):
@@ -202,6 +202,13 @@ class TaskUpdateRequest(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=200)
     status: str | None = Field(default=None, max_length=24)
     workspace_project_id: str | None = Field(default=None, max_length=64)
+
+
+class TaskAttachInspirationRequest(BaseModel):
+    media_indices: list[int] | None = Field(default=None, max_length=50)
+    include_prompt: bool = False
+    pin_to_board: bool | None = None
+    role: str | None = Field(default=None, max_length=24)
 
 
 class ReviewActionRequest(BaseModel):

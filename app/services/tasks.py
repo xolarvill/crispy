@@ -53,6 +53,7 @@ from app.services.boards import (
     compile_scene,
     get_board,
     latest_board,
+    run_boards,
     save_board,
 )
 from app.services.inspirations import _effective_media_items, ensure_default_inspirations
@@ -84,8 +85,8 @@ TASK_TEMPLATES: tuple[dict[str, Any], ...] = (
                     {"label": "Objective", "value": ""},
                     {"label": "Deliverable", "value": ""},
                 ],
-                "w": 340,
-                "h": 210,
+                "w": 380,
+                "h": 250,
             },
         ],
     },
@@ -104,8 +105,8 @@ TASK_TEMPLATES: tuple[dict[str, Any], ...] = (
                     {"label": "Campaign / Hook", "value": ""},
                     {"label": "Offer / CTA", "value": ""},
                 ],
-                "w": 340,
-                "h": 200,
+                "w": 380,
+                "h": 250,
             },
             {
                 "section": "deliverables",
@@ -116,8 +117,8 @@ TASK_TEMPLATES: tuple[dict[str, Any], ...] = (
                     {"label": "Aspect Ratio", "value": "4:5 / 1:1"},
                     {"label": "Variations", "value": "3"},
                 ],
-                "w": 340,
-                "h": 210,
+                "w": 380,
+                "h": 290,
             },
             {
                 "section": "channel",
@@ -127,8 +128,8 @@ TASK_TEMPLATES: tuple[dict[str, Any], ...] = (
                     {"label": "Channel", "value": "Instagram / Meta"},
                     {"label": "Audience", "value": ""},
                 ],
-                "w": 340,
-                "h": 180,
+                "w": 380,
+                "h": 250,
             },
             {
                 "section": "constraints",
@@ -138,8 +139,8 @@ TASK_TEMPLATES: tuple[dict[str, Any], ...] = (
                     {"label": "Must include", "value": ""},
                     {"label": "Avoid", "value": ""},
                 ],
-                "w": 340,
-                "h": 180,
+                "w": 380,
+                "h": 250,
             },
         ],
     },
@@ -158,8 +159,8 @@ TASK_TEMPLATES: tuple[dict[str, Any], ...] = (
                     {"label": "Scene / Mood", "value": ""},
                     {"label": "Lighting", "value": ""},
                 ],
-                "w": 340,
-                "h": 200,
+                "w": 380,
+                "h": 250,
             },
             {
                 "section": "deliverables",
@@ -170,8 +171,8 @@ TASK_TEMPLATES: tuple[dict[str, Any], ...] = (
                     {"label": "Aspect Ratio", "value": "1:1, 16:9"},
                     {"label": "Count", "value": "4"},
                 ],
-                "w": 340,
-                "h": 210,
+                "w": 380,
+                "h": 290,
             },
             {
                 "section": "constraints",
@@ -181,8 +182,8 @@ TASK_TEMPLATES: tuple[dict[str, Any], ...] = (
                     {"label": "Preserve", "value": "Brand mark & colorway"},
                     {"label": "Avoid", "value": ""},
                 ],
-                "w": 340,
-                "h": 200,
+                "w": 380,
+                "h": 270,
             },
         ],
     },
@@ -202,8 +203,8 @@ TASK_TEMPLATES: tuple[dict[str, Any], ...] = (
                     {"label": "Middle Proof", "value": ""},
                     {"label": "Final CTA", "value": ""},
                 ],
-                "w": 340,
-                "h": 220,
+                "w": 380,
+                "h": 290,
             },
             {
                 "section": "deliverables",
@@ -214,8 +215,8 @@ TASK_TEMPLATES: tuple[dict[str, Any], ...] = (
                     {"label": "Aspect Ratio", "value": "4:5"},
                     {"label": "Safe Margins", "value": "Keep text clear of edges"},
                 ],
-                "w": 340,
-                "h": 210,
+                "w": 380,
+                "h": 290,
             },
             {
                 "section": "copy",
@@ -225,8 +226,8 @@ TASK_TEMPLATES: tuple[dict[str, Any], ...] = (
                     {"label": "Tone", "value": ""},
                     {"label": "Language", "value": "en-US"},
                 ],
-                "w": 340,
-                "h": 190,
+                "w": 380,
+                "h": 250,
             },
         ],
     },
@@ -246,8 +247,8 @@ TASK_TEMPLATES: tuple[dict[str, Any], ...] = (
                     {"label": "Core Proof", "value": ""},
                     {"label": "CTA", "value": ""},
                 ],
-                "w": 340,
-                "h": 220,
+                "w": 380,
+                "h": 290,
             },
             {
                 "section": "deliverables",
@@ -258,8 +259,8 @@ TASK_TEMPLATES: tuple[dict[str, Any], ...] = (
                     {"label": "Aspect Ratio", "value": "9:16"},
                     {"label": "Duration", "value": "15s"},
                 ],
-                "w": 340,
-                "h": 210,
+                "w": 380,
+                "h": 290,
             },
             {
                 "section": "constraints",
@@ -269,8 +270,8 @@ TASK_TEMPLATES: tuple[dict[str, Any], ...] = (
                     {"label": "Captions", "value": "Burned-in concise subtitles"},
                     {"label": "Avoid", "value": ""},
                 ],
-                "w": 340,
-                "h": 190,
+                "w": 380,
+                "h": 250,
             },
         ],
     },
@@ -516,8 +517,8 @@ def _build_initial_brief_nodes(
         ]
         if idx == 0 and title.strip() and template_key == "blank" and not body and not any(f.value for f in fields):
             body = title.strip()
-        w = float(raw.get("w") or 340)
-        h = float(raw.get("h") or 210)
+        w = float(raw.get("w") or 380)
+        h = float(raw.get("h") or 250)
         nodes.append(
             BoardBriefNode(
                 id=f"br_{uuid.uuid4().hex[:8]}",
@@ -706,9 +707,10 @@ def _pin_media_items_to_board(
     items: list[dict[str, Any]],
     *,
     actor: str,
-) -> list[dict[str, Any]]:
-    if not items:
-        return []
+    prompt_card: dict[str, Any] | None = None,
+) -> tuple[list[dict[str, Any]], str | None]:
+    if not items and not prompt_card:
+        return [], None
     board = latest_board(db, run.id)
     if board is not None and board.document:
         scene = BoardScene.model_validate(board.document)
@@ -729,9 +731,9 @@ def _pin_media_items_to_board(
         for item in scene.items
         if hasattr(item, "w") and hasattr(item, "h")
     ]
-    start_x = (max(box[2] for box in boxes) + 64.0) if boxes else 420.0
+    start_x = (max(box[2] for box in boxes) + 64.0) if boxes else 460.0
     start_y = min((box[1] for box in boxes), default=40.0)
-    cursor_x = round(max(start_x, 420.0), 1)
+    cursor_x = round(max(start_x, 460.0), 1)
     cursor_y = round(start_y, 1)
 
     pinned: list[dict[str, Any]] = []
@@ -785,6 +787,39 @@ def _pin_media_items_to_board(
         cursor_y = round(cursor_y + height + 24.0, 1)
         changed = True
 
+    prompt_card_id: str | None = None
+    if prompt_card and str(prompt_card.get("body") or "").strip():
+        body_text = str(prompt_card["body"]).strip()[:2000]
+        card_title = str(prompt_card.get("title") or "Reference Prompt").strip()[:120]
+        raw_fields = prompt_card.get("fields") or []
+        fields = [
+            BoardBriefField(
+                label=str(f.get("label") or "").strip()[:80],
+                value=str(f.get("value") or "").strip()[:500],
+            )
+            for f in raw_fields
+            if isinstance(f, dict) and str(f.get("label") or "").strip() and str(f.get("value") or "").strip()
+        ]
+        # Estimate initial card height from field count and prompt length so it opens readable.
+        est_lines = max(4, (len(body_text) // 44) + body_text.count("\n") + 1)
+        card_h = float(min(560, max(260, 110 + len(fields) * 34 + est_lines * 18)))
+        brief_node = BoardBriefNode(
+            id=f"br_{uuid.uuid4().hex[:8]}",
+            type="brief",
+            section="references",
+            title=card_title,
+            body=body_text,
+            fields=fields,
+            x=cursor_x,
+            y=cursor_y,
+            w=380.0,
+            h=card_h,
+            created_by=actor,
+        )
+        scene.items.append(brief_node)
+        prompt_card_id = brief_node.id
+        changed = True
+
     if changed:
         save_board(
             db,
@@ -796,7 +831,7 @@ def _pin_media_items_to_board(
             expected_revision=expected_rev,
             op="attach_media",
         )
-    return pinned
+    return pinned, prompt_card_id
 
 
 def attach_task_files(
@@ -842,10 +877,10 @@ def attach_task_files(
     db.add(run)
     db.flush()
 
-    pinned = (
+    pinned, _ = (
         _pin_media_items_to_board(db, run, pinned_inputs, actor=actor)
         if pin_to_board and pinned_inputs
-        else []
+        else ([], None)
     )
     return {"artifacts": created_artifacts, "pinned": pinned, "summary": summary}
 
@@ -858,6 +893,8 @@ def attach_inspiration_to_task(
     pin_to_board: bool = True,
     role: BoardRole = "reference",
     actor: str = "human",
+    media_indices: list[int] | None = None,
+    include_prompt: bool = False,
 ) -> dict[str, Any]:
     ensure_default_inspirations(db)
     cleaned_id = (inspiration_id or "").strip()
@@ -868,12 +905,25 @@ def attach_inspiration_to_task(
         raise LookupError(f"inspiration not found: {inspiration_id}")
 
     media_items = _effective_media_items(row)
-    if not media_items:
-        raise ValueError("inspiration item has no media to attach")
+    prompt_text = (row.prompt or "").strip()
+
+    if media_indices is None:
+        selected_pairs = list(enumerate(media_items))
+        if not selected_pairs and not (include_prompt and prompt_text):
+            raise ValueError("inspiration item has no media to attach")
+    else:
+        valid_indices = [
+            idx for idx in dict.fromkeys(media_indices) if isinstance(idx, int) and 0 <= idx < len(media_items)
+        ]
+        if media_indices and not valid_indices and not (include_prompt and prompt_text):
+            raise ValueError("invalid media index selection")
+        selected_pairs = [(idx, media_items[idx]) for idx in valid_indices]
+        if not selected_pairs and not (include_prompt and prompt_text):
+            raise ValueError("select at least one image or prompt to attach")
 
     to_pin: list[dict[str, Any]] = []
     attached: list[dict[str, Any]] = []
-    for idx, entry in enumerate(media_items):
+    for idx, entry in selected_pairs:
         uri = str(entry.get("media_url") or "").strip()
         if not uri:
             continue
@@ -910,16 +960,114 @@ def attach_inspiration_to_task(
             }
         )
 
-    pinned = (
-        _pin_media_items_to_board(db, run, to_pin, actor=actor)
-        if pin_to_board and to_pin
-        else []
+    prompt_card: dict[str, Any] | None = None
+    if include_prompt and prompt_text:
+        fields = []
+        if row.category:
+            fields.append({"label": "Category", "value": row.category})
+        if row.credit_name or row.credit_url:
+            fields.append({"label": "Credit", "value": row.credit_name or row.credit_url})
+        prompt_card = {
+            "title": f"Reference Prompt · {row.title}"[:120],
+            "body": prompt_text[:2000],
+            "fields": fields,
+        }
+
+    pinned, prompt_card_id = (
+        _pin_media_items_to_board(db, run, to_pin, actor=actor, prompt_card=prompt_card)
+        if pin_to_board and (to_pin or prompt_card is not None)
+        else ([], None)
     )
     return {
         "inspiration_id": row.id,
         "title": row.title,
         "attached": attached,
         "pinned": pinned,
+        "prompt_card_id": prompt_card_id,
+    }
+
+
+def remove_task_asset(
+    db: Session,
+    run: PipelineRun,
+    uri: str,
+    *,
+    remove_from_boards: bool = True,
+    actor: str = "human",
+) -> dict[str, Any]:
+    cleaned_uri = (uri or "").strip()
+    if not cleaned_uri:
+        raise ValueError("uri is required")
+
+    removed_board_nodes = 0
+    if remove_from_boards:
+        for board in run_boards(db, run.id):
+            if not board.document:
+                continue
+            scene = BoardScene.model_validate(board.document)
+            removed_asset_ids = {
+                item.id
+                for item in scene.items
+                if isinstance(item, BoardAssetNode) and item.uri == cleaned_uri
+            }
+            if not removed_asset_ids:
+                continue
+            removed_region_ids = {
+                item.id
+                for item in scene.items
+                if isinstance(item, BoardRegionNode) and item.assetId in removed_asset_ids
+            }
+            pruned_ids = removed_asset_ids | removed_region_ids
+            next_items = [item for item in scene.items if item.id not in pruned_ids]
+            next_links = [
+                link
+                for link in scene.links
+                if link.from_ not in pruned_ids and link.to not in pruned_ids
+            ]
+            removed_board_nodes += len(scene.items) - len(next_items)
+            scene.items = next_items
+            scene.links = next_links
+            save_board(
+                db,
+                run,
+                scene,
+                board_id=board.id,
+                title=board.title or "Brief & Canvas",
+                actor=actor,
+                expected_revision=board.revision,
+                op="remove_media",
+            )
+
+    art_result = db.execute(
+        delete(Artifact).where(Artifact.run_id == run.id, Artifact.uri == cleaned_uri)
+    )
+    va_result = db.execute(
+        delete(VariantAsset).where(VariantAsset.run_id == run.id, VariantAsset.uri == cleaned_uri)
+    )
+    deleted_artifacts = int(art_result.rowcount or 0) + int(va_result.rowcount or 0)
+
+    if not deleted_artifacts and not removed_board_nodes:
+        raise LookupError(f"task asset not found: {cleaned_uri}")
+
+    # Clean up task-local uploaded files under assets/<run_id>/ while leaving shared library files untouched.
+    try:
+        run_assets_root = (get_settings().assets_dir / run.id).resolve()
+        candidate = Path(cleaned_uri).expanduser()
+        if not candidate.is_absolute():
+            candidate = (Path.cwd() / candidate).resolve()
+        else:
+            candidate = candidate.resolve()
+        candidate.relative_to(run_assets_root)
+        if candidate.is_file():
+            candidate.unlink()
+    except (ValueError, OSError):
+        pass
+
+    db.flush()
+    return {
+        "uri": cleaned_uri,
+        "deleted_artifacts": deleted_artifacts,
+        "removed_board_nodes": removed_board_nodes,
     }
 
 

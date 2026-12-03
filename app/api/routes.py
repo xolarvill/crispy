@@ -11,7 +11,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from sqlalchemy import String, cast, desc, func, or_, select
 from sqlalchemy.orm import Session
@@ -74,6 +74,7 @@ from app.schemas.api import (
     RunMediaResponse,
     RunView,
     StageTaskView,
+    TaskAttachInspirationRequest,
     TaskCreateRequest,
     TaskUpdateRequest,
     RunStatusExplanation,
@@ -6371,6 +6372,7 @@ def attach_task_inspiration_route(
     inspiration_id: str,
     pin_to_board: bool = Query(default=True),
     role: str = Query(default="reference"),
+    payload: TaskAttachInspirationRequest | None = Body(default=None),
     db: Session = Depends(get_db),
 ) -> dict:
     from app.services.tasks import attach_inspiration_to_task, resolve_run_or_task
@@ -6378,15 +6380,53 @@ def attach_task_inspiration_route(
     run = resolve_run_or_task(db, task_ref)
     if run is None:
         raise HTTPException(status_code=404, detail=f"task not found: {task_ref}")
-    if role not in ("source", "reference", "style", "output"):
+    resolved_role = (payload.role if payload and payload.role is not None else role).strip()
+    if resolved_role not in ("source", "reference", "style", "output"):
         raise HTTPException(status_code=422, detail="invalid board role")
+    resolved_pin = (
+        payload.pin_to_board
+        if payload and payload.pin_to_board is not None
+        else pin_to_board
+    )
     try:
         result = attach_inspiration_to_task(
             db,
             run,
             inspiration_id,
-            pin_to_board=pin_to_board,
-            role=role,  # type: ignore[arg-type]
+            pin_to_board=resolved_pin,
+            role=resolved_role,  # type: ignore[arg-type]
+            actor="human",
+            media_indices=payload.media_indices if payload else None,
+            include_prompt=bool(payload.include_prompt) if payload else False,
+        )
+        db.commit()
+        return {"ok": True, "task_code": run.task_code or run.id, **result}
+    except LookupError as exc:
+        db.rollback()
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.delete("/tasks/{task_ref}/assets")
+def remove_task_asset_route(
+    task_ref: str,
+    uri: str = Query(..., min_length=1),
+    remove_from_boards: bool = Query(default=True),
+    db: Session = Depends(get_db),
+) -> dict:
+    from app.services.tasks import remove_task_asset, resolve_run_or_task
+
+    run = resolve_run_or_task(db, task_ref)
+    if run is None:
+        raise HTTPException(status_code=404, detail=f"task not found: {task_ref}")
+    try:
+        result = remove_task_asset(
+            db,
+            run,
+            uri,
+            remove_from_boards=remove_from_boards,
             actor="human",
         )
         db.commit()

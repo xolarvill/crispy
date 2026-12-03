@@ -255,6 +255,57 @@ def test_harness_task_crud_files_inspirations_and_code_lookup(client) -> None:
     assert len(list_resp.json()) == 1
     assert list_resp.json()[0]["task_code"] == code
 
+    # Selective multi-image inspiration attach + Reference Prompt brief card
+    with SessionLocal() as db:
+        multi_insp = InspirationItem(
+            title="Carousel Reference Set",
+            media_type="image",
+            media_url="https://example.com/set-1.jpg",
+            media_items=[
+                {"media_type": "image", "media_url": "https://example.com/set-1.jpg", "poster_url": ""},
+                {"media_type": "image", "media_url": "https://example.com/set-2.jpg", "poster_url": ""},
+                {"media_type": "image", "media_url": "https://example.com/set-3.jpg", "poster_url": ""},
+            ],
+            prompt="Minimalist white desk, soft north window shadows, crisp typography header.",
+            category="layout",
+        )
+        db.add(multi_insp)
+        db.commit()
+        db.refresh(multi_insp)
+        multi_insp_id = multi_insp.id
+
+    sel_resp = client.post(
+        f"/tasks/{code}/inspirations/{multi_insp_id}",
+        json={"media_indices": [1], "include_prompt": True, "pin_to_board": True, "role": "reference"},
+    )
+    assert sel_resp.status_code == 200
+    sel_data = sel_resp.json()
+    assert len(sel_data["attached"]) == 1
+    assert sel_data["attached"][0]["uri"] == "https://example.com/set-2.jpg"
+    assert len(sel_data["pinned"]) == 1
+    assert sel_data["prompt_card_id"] is not None
+
+    after_sel = client.get(f"/tasks/{code}").json()
+    assert len(after_sel["media"]) == 3
+    assert len(after_sel["board"]["assets"]) == 3
+    prompt_cards = [c for c in after_sel["board"]["brief_cards"] if c["section"] == "references"]
+    assert len(prompt_cards) == 1
+    assert "Minimalist white desk" in prompt_cards[0]["body"]
+
+    # Delete a task asset and verify it is removed from both media sidebar and board
+    rm_resp = client.delete(
+        f"/tasks/{code}/assets",
+        params={"uri": "https://example.com/set-2.jpg", "remove_from_boards": "true"},
+    )
+    assert rm_resp.status_code == 200
+    assert rm_resp.json()["deleted_artifacts"] >= 1
+    assert rm_resp.json()["removed_board_nodes"] == 1
+
+    after_rm = client.get(f"/tasks/{code}").json()
+    uris_remaining = {m["uri"] for m in after_rm["media"]}
+    assert "https://example.com/set-2.jpg" not in uris_remaining
+    assert len(after_rm["board"]["assets"]) == 2
+
     # Delete task cleanly
     del_resp = client.delete(f"/tasks/{code}")
     assert del_resp.status_code == 200
