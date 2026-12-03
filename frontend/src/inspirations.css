@@ -498,17 +498,19 @@
 
 /* Middle: Title + Prompt + Copy/Pick action */
 .inspiration-card-prompt-section {
-  display: grid;
-  gap: 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
   padding: 13px 14px 12px;
-  flex: 1 1 auto;
+  flex: 0 0 auto;
 }
 
 .inspiration-card-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
+  height: 22px;
 }
 
 .inspiration-card-title {
@@ -516,6 +518,10 @@
   font-weight: 600;
   color: var(--foreground);
   line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 
 .inspiration-source-pill {
@@ -530,6 +536,7 @@
 
 .inspiration-prompt-box {
   position: relative;
+  height: 112px;
   background: #faf9f7;
   border: 1px solid var(--border);
   border-radius: 9px;
@@ -580,17 +587,28 @@
 }
 
 .inspiration-prompt-empty {
+  height: 112px;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 10px 12px;
+  justify-content: center;
+  gap: 8px;
+  text-align: center;
+  padding: 12px;
   border: 1px dashed #e3dfd9;
   border-radius: 9px;
   background: #faf9f7;
   color: var(--muted-foreground);
   font-size: 12px;
   line-height: 1.45;
+}
+
+.inspiration-lightbox-info .inspiration-prompt-empty {
+  height: auto;
+  flex-direction: row;
+  justify-content: space-between;
+  text-align: left;
+  padding: 10px 12px;
 }
 
 .inspiration-prompt-add-btn {
@@ -629,15 +647,19 @@
 /* Bottom: Credits, Category, Tags, Notes, Manage actions */
 .inspiration-card-footer {
   display: grid;
+  grid-template-rows: 34px 24px 28px;
   gap: 8px;
-  padding: 11px 14px 13px;
+  padding: 11px 14px 12px;
   border-top: 1px solid var(--border);
   background: #fcfbfa;
+  flex: 1 0 auto;
+  align-content: start;
 }
 
 .inspiration-card-notes {
+  height: 34px;
   font-size: 11.5px;
-  line-height: 1.45;
+  line-height: 17px;
   color: var(--muted-foreground);
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -647,9 +669,17 @@
 
 .inspiration-tag-row {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 5px;
+  height: 24px;
+  overflow: hidden;
+}
+
+.inspiration-lightbox-info .inspiration-tag-row {
+  flex-wrap: wrap;
+  height: auto;
+  overflow: visible;
 }
 
 .inspiration-category-chip {
@@ -659,6 +689,8 @@
   border-radius: 6px;
   background: #eef3ef;
   color: var(--primary);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .inspiration-tag-chip {
@@ -668,10 +700,23 @@
   border: 1px solid transparent;
   background: #f2f1ee;
   color: var(--muted-foreground);
+  white-space: nowrap;
+  flex-shrink: 0;
   transition:
     background-color 0.15s ease,
     border-color 0.15s ease,
     color 0.15s ease;
+}
+
+.inspiration-tag-more {
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: #f2f1ee;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
 }
 
 button.inspiration-tag-chip:hover {
@@ -691,7 +736,7 @@ button.inspiration-tag-chip.active {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  min-height: 28px;
+  height: 28px;
 }
 
 .inspiration-credit {

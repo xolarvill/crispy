@@ -63,127 +63,11 @@ _PIL_FORMAT_TO_EXT = {
     "AVIF": ".avif",
 }
 
-DEFAULT_INSPIRATIONS: tuple[dict[str, Any], ...] = (
-    {
-        "seed_key": "product_hero",
-        "title": "商品主图 · 浅底目录照",
-        "media_type": "image",
-        "media_url": "/dress.jpg",
-        "poster_url": "",
-        "prompt": (
-            "为参考图中的木柄鞋刷拍一张方形商品目录照。刷柄从左下向右上延伸，"
-            "镜头从略高于桌面的角度看过去，同时看清柄尾轮廓和刷毛长度。"
-            "浅灰背景平整连续，一侧柔光勾出木纹，刷毛下方保留细窄接触阴影。"
-            "整件商品入镜，四周留出裁切余量。照参考图保留形状、颜色和已有标记，"
-            "画面只出现这一把鞋刷。"
-        ),
-        "category": "商品主图",
-        "tags": ["目录照", "浅灰底", "柔光", "电商主图"],
-        "credit_name": "crispy 内置库",
-        "credit_url": "",
-        "notes": "浅底目录照 · 完整识别商品结构与轮廓，适合首图与产品卡。",
-        "sort_order": 10,
-    },
-    {
-        "seed_key": "in_use",
-        "title": "功能演示 · 动作近景",
-        "media_type": "image",
-        "media_url": "/silver.jpg",
-        "poster_url": "",
-        "prompt": (
-            "拍一张木柄鞋刷接触皮鞋的竖幅近景。鞋面占画面下半部，手从右侧握住刷柄，"
-            "镜头与接触面近乎齐平。对焦在毛尖顺着皮革曲面轻微弯曲的位置，"
-            "让侧光分开黑色刷毛与深色皮面。保留一段清晰的刷柄和鞋头轮廓，"
-            "让读者能认出动作。依照产品参考图还原刷毛与柄身的连接方式，背景保持安静。"
-        ),
-        "category": "场景演示",
-        "tags": ["动作近景", "人手交互", "侧光", "竖幅"],
-        "credit_name": "crispy 内置库",
-        "credit_url": "",
-        "notes": "动作近景 · 看清产品如何工作与接触面细节。",
-        "sort_order": 20,
-    },
-    {
-        "seed_key": "material_close_up",
-        "title": "材质特写 · 局部摄影",
-        "media_type": "image",
-        "media_url": "/robe.jpg",
-        "poster_url": "",
-        "prompt": (
-            "为一只素色陶杯拍材质细节图。让杯口弧线穿过画面上半部，"
-            "正面留出一片连续釉面，焦点放在杯沿与杯壁交界处。"
-            "从侧后方打一道宽柔光，用高光向暗部的过渡表现曲率。"
-            "杯外背景取釉色的低对比邻近色。按照参考图呈现真实纹理、色泽和边缘厚度，"
-            "只突出能够从原物辨认的工艺细节。"
-        ),
-        "category": "材质细节",
-        "tags": ["微距", "釉面质感", "工艺细节", "低对比"],
-        "credit_name": "crispy 内置库",
-        "credit_url": "",
-        "notes": "局部摄影 · 呈现触感、光线过渡与工艺细节。",
-        "sort_order": 30,
-    },
-    {
-        "seed_key": "in_context",
-        "title": "使用场景 · 生活方式摄影",
-        "media_type": "image",
-        "media_url": "/dress.jpg",
-        "poster_url": "",
-        "prompt": (
-            "拍一张玄关里的帆布托特包。包放在矮凳边沿，一只手正提起其中一侧提带；"
-            "另一侧自然垂下。用与凳面接近的机位拍摄，让包底、提带和手之间的位置关系清晰。"
-            "门外的晨光沿布面擦过，后景只保留虚焦的门框。"
-            "以参考图为准还原织纹、包型与已有印花，让手提供尺度，画面里不加促销文字。"
-        ),
-        "category": "场景演示",
-        "tags": ["生活方式", "自然晨光", "空间尺度", "家居场景"],
-        "credit_name": "crispy 内置库",
-        "credit_url": "",
-        "notes": "生活方式摄影 · 交代真实空间与比例尺度。",
-        "sort_order": 40,
-    },
-    {
-        "seed_key": "social_cover",
-        "title": "社媒封面 · 留白构图",
-        "media_type": "image",
-        "media_url": "/silver.jpg",
-        "poster_url": "",
-        "prompt": (
-            "为咖啡新品制作一张 3:4 竖版封面底图。参考包装立在画面右下方，正面朝向镜头，"
-            "标签保持可读。左上三分之一是受窗光照亮的平静墙面，供后期排两行深色标题。"
-            "桌面与背景的交界线落在标题区下方，柔和阴影朝右延伸。"
-            "保留品牌包装上的原有文字和配色，底图不另行生成标题或角标。"
-        ),
-        "category": "社媒封面",
-        "tags": ["3:4 竖版", "标题留白", "小红书/社媒", "窗光"],
-        "credit_name": "crispy 内置库",
-        "credit_url": "",
-        "notes": "竖版图文 · 为后期排版标题与角标预留干净空间。",
-        "sort_order": 50,
-    },
-    {
-        "seed_key": "narrative_illustration",
-        "title": "叙事插画 · 木刻版画风",
-        "media_type": "image",
-        "media_url": "/robe.jpg",
-        "poster_url": "",
-        "prompt": (
-            "画一幅雨后街角面馆的竖幅木刻版画。从街对面的屋檐下望去，"
-            "门内的人俯身把一碗面端上桌。以大片墨黑压住近处屋檐，"
-            "用短促的白色刻线勾出蒸汽、湿石板和水面倒影。"
-            "只给店内灯光留一小块暖橙色，让视线沿倒影回到门口。"
-            "画面边缘保留木板纹路，招牌只画轮廓。"
-        ),
-        "category": "插画风格",
-        "tags": ["木刻版画", "明暗对比", "局部暖色", "故事感"],
-        "credit_name": "crispy 内置库",
-        "credit_url": "",
-        "notes": "木刻版画 · 通过强明暗与单一暖色焦点建立叙事感。",
-        "sort_order": 60,
-    },
-)
+DEFAULT_INSPIRATIONS: tuple[dict[str, Any], ...] = ()
 
-_SEED_BY_KEY: dict[str, dict[str, Any]] = {item["seed_key"]: item for item in DEFAULT_INSPIRATIONS}
+
+def _seed_by_key() -> dict[str, dict[str, Any]]:
+    return {item["seed_key"]: item for item in DEFAULT_INSPIRATIONS}
 
 
 class InspirationValidationError(ValueError):
@@ -624,7 +508,7 @@ def reset_default_inspirations(db: Session) -> dict[str, Any]:
         for row in db.scalars(select(InspirationItem).where(InspirationItem.seed_key.isnot(None))).all()
         if row.seed_key
     }
-    for seed_key, seed in _SEED_BY_KEY.items():
+    for seed_key, seed in _seed_by_key().items():
         row = existing.get(seed_key)
         if row is None:
             row = InspirationItem(seed_key=seed_key)

@@ -372,9 +372,9 @@ def test_workbench_mcp_inspiration_library_workflow(
     }.issubset(tool_names)
 
     assert initial["ok"] is True
-    assert initial["total"] == 6
-    assert len(initial["categories"]) >= 4
-    assert len(initial["tags"]) > 0
+    assert initial["total"] == 0
+    assert initial["categories"] == []
+    assert initial["tags"] == []
 
     assert not saved_img_call.isError
     assert any(getattr(b, "type", None) == "image" for b in saved_img_call.content)

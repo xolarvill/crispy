@@ -3,43 +3,84 @@ from __future__ import annotations
 from pathlib import Path
 
 from app.core.config import get_settings
+from app.services import inspirations as inspirations_service
+
+_SAMPLE_SEEDS = (
+    {
+        "seed_key": "sample_detail",
+        "title": "材质特写 · 局部摄影",
+        "media_type": "image",
+        "media_url": "/robe.jpg",
+        "poster_url": "",
+        "prompt": "素色陶杯材质细节图，低对比邻近色背景",
+        "category": "材质细节",
+        "tags": ["微距", "釉面质感"],
+        "credit_name": "crispy 内置库",
+        "credit_url": "",
+        "notes": "局部摄影 · 呈现触感与工艺细节。",
+        "sort_order": 10,
+    },
+    {
+        "seed_key": "sample_illustration",
+        "title": "叙事插画 · 木刻版画风",
+        "media_type": "image",
+        "media_url": "/dress.jpg",
+        "poster_url": "",
+        "prompt": "雨后街角面馆竖幅木刻版画，比例尺度明确",
+        "category": "插画风格",
+        "tags": ["木刻版画", "故事感"],
+        "credit_name": "crispy 内置库",
+        "credit_url": "",
+        "notes": "生活方式 · 交代空间与比例尺度。",
+        "sort_order": 20,
+    },
+)
 
 
-def test_list_seeds_defaults_once_and_filters(client):
+def test_empty_default_catalog_and_seeded_filtering(client, monkeypatch):
+    # Fresh DB starts empty now that legacy placeholders were cleared
+    empty = client.get("/inspirations")
+    assert empty.status_code == 200
+    assert empty.json()["total"] == 0
+    assert empty.json()["items"] == []
+
+    # When developer seeds are configured, seeding runs once and supports filtering
+    monkeypatch.setattr(inspirations_service, "DEFAULT_INSPIRATIONS", _SAMPLE_SEEDS)
+
     first = client.get("/inspirations")
     assert first.status_code == 200
     body = first.json()
-    assert body["total"] == 6
-    assert len(body["items"]) == 6
+    assert body["total"] == 2
+    assert len(body["items"]) == 2
     assert body["has_customized_defaults"] is False
-    assert "商品主图" in body["categories"]
+    assert "材质细节" in body["categories"]
     assert all(item["is_default"] is True for item in body["items"])
 
     # Second call should be idempotent
     second = client.get("/inspirations")
     assert second.status_code == 200
-    assert second.json()["total"] == 6
+    assert second.json()["total"] == 2
 
     # Filter by category
     by_cat = client.get("/inspirations", params={"category": "材质细节"})
     assert by_cat.status_code == 200
     assert len(by_cat.json()["items"]) == 1
-    assert by_cat.json()["items"][0]["seed_key"] == "material_close_up"
+    assert by_cat.json()["items"][0]["seed_key"] == "sample_detail"
 
     # Filter by query across prompt, tags, credit_name, notes
     by_prompt = client.get("/inspirations", params={"q": "木刻版画"})
     assert by_prompt.status_code == 200
     assert len(by_prompt.json()["items"]) == 1
-    assert by_prompt.json()["items"][0]["seed_key"] == "narrative_illustration"
+    assert by_prompt.json()["items"][0]["seed_key"] == "sample_illustration"
 
     by_note = client.get("/inspirations", params={"q": "比例尺度"})
     assert by_note.status_code == 200
     assert len(by_note.json()["items"]) == 1
-    assert by_note.json()["items"][0]["seed_key"] == "in_context"
+    assert by_note.json()["items"][0]["seed_key"] == "sample_illustration"
 
     by_credit = client.get("/inspirations", params={"q": "crispy 内置库"})
     assert by_credit.status_code == 200
-    assert len(by_credit.json()["items"]) == 6
+    assert len(by_credit.json()["items"]) == 2
 
     # Filter by media_type
     videos = client.get("/inspirations", params={"media_type": "video"})
@@ -146,7 +187,8 @@ def test_crud_custom_items_and_upload_cleanup(client, monkeypatch, tmp_path):
     assert not Path(img_payload["media_url"]).exists()
 
 
-def test_default_items_edit_soft_hide_and_reset(client):
+def test_default_items_edit_soft_hide_and_reset(client, monkeypatch):
+    monkeypatch.setattr(inspirations_service, "DEFAULT_INSPIRATIONS", _SAMPLE_SEEDS)
     initial = client.get("/inspirations").json()
     first_default = initial["items"][0]
     second_default = initial["items"][1]
@@ -183,14 +225,14 @@ def test_default_items_edit_soft_hide_and_reset(client):
     ids = {row["id"] for row in after["items"]}
     assert second_default["id"] not in ids
     assert custom["id"] in ids
-    assert after["total"] == 6  # 5 visible defaults + 1 custom
+    assert after["total"] == 2  # 1 visible default + 1 custom
 
     # Reset defaults restores edited & hidden defaults while keeping custom item
     reset = client.post("/inspirations/reset-defaults")
     assert reset.status_code == 200
     reset_body = reset.json()
     assert reset_body["has_customized_defaults"] is False
-    assert reset_body["total"] == 7  # 6 defaults + 1 custom
+    assert reset_body["total"] == 3  # 2 defaults + 1 custom
     restored_first = next(row for row in reset_body["items"] if row["id"] == first_default["id"])
     restored_second = next(row for row in reset_body["items"] if row["id"] == second_default["id"])
     assert restored_first["title"] == first_default["title"]

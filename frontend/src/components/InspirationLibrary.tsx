@@ -946,7 +946,9 @@ export function InspirationLibrary({
                     {/* Middle: Title + Prompt + bottom-right compact Copy icon (or prompt-free visual state) */}
                     <div className="inspiration-card-prompt-section">
                       <div className="inspiration-card-head">
-                        <span className="inspiration-card-title">{item.title}</span>
+                        <span className="inspiration-card-title" title={item.title}>
+                          {item.title}
+                        </span>
                         {item.is_default && (
                           <span className="inspiration-source-pill">
                             {item.is_customized
@@ -1012,14 +1014,14 @@ export function InspirationLibrary({
                       )}
                     </div>
 
-                    {/* Bottom: Metadata — Notes, Category, Clickable Tags, Credits, Manage actions */}
+                    {/* Bottom: Metadata — Notes, Category, Single-line Tags (+N), Credits, Manage actions */}
                     <footer className="inspiration-card-footer">
-                      {item.notes && (
-                        <p className="inspiration-card-notes">{item.notes}</p>
-                      )}
+                      <p className="inspiration-card-notes" title={item.notes || undefined}>
+                        {item.notes}
+                      </p>
                       <div className="inspiration-tag-row">
                         <span className="inspiration-category-chip">{item.category}</span>
-                        {item.tags.map((tag) => {
+                        {item.tags.slice(0, 2).map((tag) => {
                           const isTagSelected = selectedTags.some(
                             (selected) => selected.toLowerCase() === tag.toLowerCase(),
                           );
@@ -1035,6 +1037,14 @@ export function InspirationLibrary({
                             </button>
                           );
                         })}
+                        {item.tags.length > 2 && (
+                          <span
+                            className="inspiration-tag-more"
+                            title={item.tags.slice(2).map((tag) => `#${tag}`).join(" ")}
+                          >
+                            +{item.tags.length - 2}
+                          </span>
+                        )}
                       </div>
                       <div className="inspiration-meta-row">
                         <div className="inspiration-credit">
