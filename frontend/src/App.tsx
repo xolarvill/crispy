@@ -2,7 +2,6 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import {
   Activity,
   ArrowDown,
-  ArrowLeft,
   ArrowRight,
   ArrowUpRight,
   BookOpen,
@@ -30,28 +29,36 @@ import {
 import * as Tooltip from "@radix-ui/react-tooltip";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Button } from "./components/ui/button";
-import { api, demoRuns, modeLabel, modes, plan, stageItems, stageLabel, type Run } from "./data";
+import { api, type Run } from "./data";
 import { LocaleSwitch, formatDateTime, useI18n } from "./i18n";
-import CreatePage from "./CreatePage";
 import { BrandCreativeStudio, type StudioTarget } from "./BrandCreativeStudio";
-import { BoardPanel } from "./BoardPanel";
+import { NewTaskModal } from "./NewTaskModal";
+import { TaskWorkspace } from "./TaskWorkspace";
+import {
+  demoTasks,
+  fetchTask,
+  fetchTasks,
+  HARNESS_STATUS_ORDER,
+  harnessStatusLabel,
+  harnessStatusTone,
+  normalizeTaskStatus,
+  taskToRunCompat,
+  type TaskSummary,
+} from "./tasks";
 import InspirationsPage from "./InspirationsPage";
 import OperationsPage from "./OperationsPage";
 import ShopsPage from "./ShopsPage";
 import MediaModelsPage from "./MediaModelsPage";
 import { AnimatedSelection, PolishedAsset, TabPanel } from "./components/polish";
-import { Breadcrumb, IconButton, Status } from "./components/console-controls";
+import { Breadcrumb, IconButton } from "./components/console-controls";
 import { go } from "./navigation";
 import {
   mediaFor,
   mediaUrl,
-  PendingRedrawPanel,
   RunMediaGallery,
   RunMediaStrip,
-  TaskAssetWidget,
   type MediaPreviewOptions,
 } from "./components/run-media";
-import { RunStatusPill } from "./components/run-status";
 import type { RunMedia } from "./data";
 import type { VideoTarget } from "./video-data";
 const VideoStudio = lazy(() => import("./VideoEditor"));
@@ -89,19 +96,16 @@ export default function App() {
     [demo, setDemo] = useState(
       () => new URLSearchParams(location.search).get("mode") !== "live",
     );
-  const [runs, setRuns] = useState<Run[]>(() => (demo ? demoRuns(locale) : [])),
-    [detail, setDetail] = useState<Run | null>(null),
+  const [tasks, setTasks] = useState<TaskSummary[]>(() => (demo ? demoTasks(locale) : [])),
+    [detail, setDetail] = useState<TaskSummary | null>(null),
     [loading, setLoading] = useState(!demo),
     [detailLoading, setDetailLoading] = useState(false),
     [error, setError] = useState("");
   const [revision, setRevision] = useState(0),
     [filter, setFilter] = useState("all"),
     [query, setQuery] = useState(""),
-    [modeFilter, setModeFilter] = useState("all"),
     [toast, setToast] = useState(""),
-    [busy, setBusy] = useState(false),
     [mobileNav, setMobileNav] = useState(false),
-    [detailTab, setDetailTab] = useState("board"),
     [settingsOpen, setSettingsOpen] = useState(false),
     [workspaceProjects, setWorkspaceProjects] = useState<WorkspaceProject[]>(() => [
       { id: "example", name: "Example Shop", is_example: true, active: true, valid_state: true },
@@ -127,10 +131,16 @@ export default function App() {
     selectedId = path.startsWith("/tasks/")
       ? decodeURIComponent(path.slice(7))
       : null,
+    selectedLower = selectedId?.toLowerCase() ?? null,
     current =
-      detail?.id === selectedId
+      detail &&
+      (detail.id === selectedId || detail.task_code.toLowerCase() === selectedLower)
         ? detail
-        : runs.find((r) => r.id === selectedId);
+        : tasks.find(
+            (tItem) =>
+              tItem.id === selectedId ||
+              tItem.task_code.toLowerCase() === selectedLower,
+          );
   const viewKey = operation
     ? `operation:${operation}:${demo}`
     : isShops
@@ -178,11 +188,12 @@ export default function App() {
       window.removeEventListener("keydown", onKeyDown);
     };
   }, [settingsOpen]);
-  const filters = [
+  const filters: [string, string][] = [
     ["all", t("All", "全部")],
-    ["running", t("Active", "进行中")],
-    ["waiting_review", t("Needs review", "待审核")],
-    ["completed", t("Completed", "已完成")],
+    ...HARNESS_STATUS_ORDER.map((s): [string, string] => [
+      s,
+      harnessStatusLabel(s, locale),
+    ]),
   ];
   useEffect(() => {
     const labels: Record<string, string> = {
@@ -250,18 +261,22 @@ export default function App() {
       setLoading(false);
       return;
     }
-    const controller = new AbortController();
+    let cancelled = false;
     setLoading(true);
     setError("");
-    api<Run[]>("/runs", { signal: controller.signal })
-      .then(setRuns)
+    fetchTasks()
+      .then((rows) => {
+        if (!cancelled) setTasks(rows);
+      })
       .catch((e) => {
-        if (e.name !== "AbortError") setError(e.message);
+        if (!cancelled) setError((e as Error).message);
       })
       .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
+        if (!cancelled) setLoading(false);
       });
-    return () => controller.abort();
+    return () => {
+      cancelled = true;
+    };
   }, [demo, revision, isShops, isModels, isInspirations, operation]);
   useEffect(() => {
     if (demo || isShops || isModels || isInspirations || operation) return;
@@ -299,26 +314,27 @@ export default function App() {
   }, [demo, isShops, isModels, isInspirations, operation]);
   useEffect(() => {
     setDetail(null);
-    setDetailTab("board");
   }, [selectedId, demo]);
   useEffect(() => {
     if (demo || !selectedId) {
       setDetailLoading(false);
       return;
     }
-    const controller = new AbortController();
+    let cancelled = false;
     setDetailLoading(true);
-    api<Run>(`/runs/${encodeURIComponent(selectedId)}`, {
-      signal: controller.signal,
-    })
-      .then(setDetail)
+    fetchTask(selectedId)
+      .then((row) => {
+        if (!cancelled) setDetail(row);
+      })
       .catch((e) => {
-        if (e.name !== "AbortError") setError(e.message);
+        if (!cancelled) setError((e as Error).message);
       })
       .finally(() => {
-        if (!controller.signal.aborted) setDetailLoading(false);
+        if (!cancelled) setDetailLoading(false);
       });
-    return () => controller.abort();
+    return () => {
+      cancelled = true;
+    };
   }, [selectedId, demo, revision]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -342,7 +358,7 @@ export default function App() {
     setSettingsOpen(false);
     const next = value === "demo";
     setDemo(next);
-    setRuns(next ? demoRuns(locale) : []);
+    setTasks(next ? demoTasks(locale) : []);
     setDetail(null);
     setError("");
     history.replaceState(
@@ -357,7 +373,6 @@ export default function App() {
   function navigate(next: string) {
     setFilter("all");
     setQuery("");
-    setModeFilter("all");
     go(next);
     setMobileNav(false);
   }
@@ -444,68 +459,16 @@ export default function App() {
     }
   }
   useEffect(() => {
-    if (demo) setRuns(demoRuns(locale));
+    if (demo) setTasks(demoTasks(locale));
   }, [locale, demo]);
-  const visible = runs.filter(
-    (r) =>
+  const visible = tasks.filter(
+    (item) =>
       (filter === "all" ||
-        r.status === filter ||
-        (filter === "running" && r.status === "queued")) &&
-      (modeFilter === "all" || r.pipeline_mode === modeFilter) &&
-      `${r.name || ""} ${r.product_code} ${r.id}`
+        normalizeTaskStatus(item.raw_status || item.status) === filter) &&
+      `${item.task_code || ""} ${item.title || ""} ${item.brief_summary || ""} ${item.product_code || ""} ${item.id}`
         .toLowerCase()
         .includes(query.toLowerCase()),
   );
-  async function review(action: "advance" | "reject") {
-    if (!current) return;
-    setBusy(true);
-    try {
-      if (demo) {
-        const stages = plan(current),
-          next = stages[stages.indexOf(current.current_stage || "") + 1];
-        setRuns((rows) =>
-          rows.map((r) =>
-            r.id === current.id
-              ? {
-                  ...r,
-                  status:
-                    action === "reject"
-                      ? "queued"
-                      : next
-                        ? "running"
-                        : "completed",
-                  current_stage:
-                    action === "reject"
-                      ? r.current_stage
-                      : next || r.current_stage,
-                  updated_at: new Date().toISOString(),
-                }
-              : r,
-          ),
-        );
-        setToast(
-          action === "advance"
-            ? t("Demo: approved", "演示：已通过")
-            : t("Demo: requeued", "演示：已重新排队"),
-        );
-      } else {
-        await api(`/runs/${encodeURIComponent(current.id)}/${action}`, {
-          method: "POST",
-          body: JSON.stringify({ notes: "" }),
-        });
-        setRevision((r) => r + 1);
-        setToast(
-          action === "advance"
-            ? t("Approved", "已通过")
-            : t("Rejected", "已驳回"),
-        );
-      }
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
   return (
     <Tooltip.Provider delayDuration={300}>
       <div className="console">
@@ -769,7 +732,7 @@ export default function App() {
           />
         )}
         <main className="console-main">
-          <div className={`page ${isNew ? "creation-page" : ""}`}>
+          <div className={`page ${isNew ? "creation-page" : ""} ${selectedId ? "workspace-page" : ""}`}>
             <motion.div
               key={viewKey}
               className="view-panel"
@@ -780,10 +743,10 @@ export default function App() {
                 ease: [0.22, 1, 0.36, 1],
               }}
             >
-            {!isShops && !isModels && !operation && (
+            {!isShops && !isModels && !operation && !selectedId && (
               <Breadcrumb
                 items={
-                  selectedId || isNew
+                  isNew
                     ? [
                         {
                           label: t("Marketing work", "营销工作"),
@@ -791,11 +754,7 @@ export default function App() {
                           onClick: () => navigate("/tasks"),
                         },
                         { label: t("Tasks", "任务"), href: "#/tasks" },
-                        {
-                          label: isNew
-                            ? t("New", "新建")
-                            : current?.product_code || selectedId || "",
-                        },
+                        { label: t("New", "新建") },
                       ]
                     : [
                         {
@@ -854,225 +813,65 @@ export default function App() {
                 notify={setToast}
               />
             ) : isNew ? (
-              <CreatePage
+              <NewTaskModal
                 demo={demo}
-                onCreated={(run) => {
-                  setRuns((rows) => [run, ...rows]);
+                activeProjectId={activeProjectId}
+                activeProjectName={
+                  workspaceProjects.find((p) => p.id === activeProjectId)?.name
+                }
+                existingCount={tasks.length}
+                onCreated={(created) => {
+                  setTasks((rows) => [created, ...rows]);
+                  setDetail(created);
                   setFilter("all");
                   setQuery("");
                   setToast(
                     demo
-                      ? t("Demo task created", "演示任务已创建")
-                      : t("Task created", "任务已创建"),
+                      ? t(`Demo task ${created.task_code} created`, `已创建演示任务 ${created.task_code}`)
+                      : t(`Task ${created.task_code} ready`, `已创建任务 ${created.task_code}`),
                   );
-                  go(`/tasks/${run.id}`);
+                  go(`/tasks/${created.task_code || created.id}`);
                 }}
-                onUseTemplate={(templateId, workspace) =>
-                  setStudio({ kind: "template", templateId, workspace })
-                }
               />
             ) : selectedId ? (
-              <>
-                <div className="resource-header task-resource-header">
-                  <div className="resource-name">
-                    <IconButton
-                      icon={ArrowLeft}
-                      label={t("Back to tasks", "返回任务列表")}
-                      onClick={() => go("/tasks")}
-                    />
-                    <p className="page-title" tabIndex={-1}>
-                      {current?.name ||
-                        current?.product_code ||
-                        t("Task detail", "任务详情")}
-                    </p>
-                    {current && (
-                      <RunStatusPill
-                        run={current}
-                        demo={demo}
-                        onOpenStages={() => setDetailTab("stages")}
-                      />
-                    )}
-                  </div>
-                  {current && (
-                    <div className="resource-summary">
-                      <span>
-                        <small>{t("Updated", "更新")}</small>
-                        {formatDateTime(locale, current.updated_at)}
-                      </span>
-                    </div>
+              current ? (
+                <TaskWorkspace
+                  task={current}
+                  demo={demo}
+                  refreshKey={revision}
+                  notify={setToast}
+                  onTaskUpdated={(updated) => {
+                    setDetail(updated);
+                    setTasks((rows) =>
+                      rows.map((row) => (row.id === updated.id ? updated : row)),
+                    );
+                  }}
+                  onRefresh={() =>
+                    demo
+                      ? setToast(t("Demo data is active", "当前为演示数据"))
+                      : setRevision((r) => r + 1)
+                  }
+                  onOpenPreview={(run, media, trigger, options) =>
+                    setPreview({ run, media, trigger, options })
+                  }
+                />
+              ) : (
+                <div className="empty-state">
+                  {detailLoading ? (
+                    <LoaderCircle className="spin" size={24} />
+                  ) : (
+                    <FolderClosed size={24} />
                   )}
-                  <div className="resource-actions">
-                    <IconButton
-                      icon={Copy}
-                      label={t("Copy task ID", "复制任务编号")}
-                      onClick={() =>
-                        void navigator.clipboard.writeText(selectedId).then(
-                          () => setToast(t("Task ID copied", "已复制任务编号")),
-                          () => setToast(t("Copy failed", "复制失败")),
-                        )
-                      }
-                    />
-                    <IconButton
-                      icon={RefreshCw}
-                      label={t("Refresh task", "刷新任务")}
-                      onClick={() =>
-                        demo
-                          ? setToast(t("Demo data is active", "当前为演示数据"))
-                          : setRevision((r) => r + 1)
-                      }
-                    />
-                  </div>
+                  <p>
+                    {detailLoading
+                      ? t("Loading", "正在加载")
+                      : t("Task not found", "找不到该任务")}
+                  </p>
+                  <Button variant="outline" onClick={() => go("/tasks")}>
+                    {t("Back to list", "返回列表")}
+                  </Button>
                 </div>
-                {current && (
-                  <>
-                    <TaskAssetWidget
-                      key={`assets-${current.id}`}
-                      run={current}
-                      demo={demo}
-                      refreshKey={revision}
-                      open={(run, media, trigger, options) =>
-                        setPreview({ run, media, trigger, options })
-                      }
-                    />
-                    <PendingRedrawPanel
-                      runId={current.id}
-                      demo={demo}
-                      refreshKey={revision}
-                      notify={setToast}
-                      onUpdated={() => setRevision((r) => r + 1)}
-                    />
-                  </>
-                )}
-                <div
-                  className="resource-tabs"
-                  role="group"
-                  aria-label={t("Task view", "任务视图")}
-                >
-                  <AnimatedSelection active={detailTab}>
-                    {[
-                      ["board", t("Board", "白板")],
-                      ["stages", t("Stages", "执行阶段")],
-                      ["info", t("Task info", "任务信息")],
-                    ].map(([id, label]) => (
-                      <button
-                        key={id}
-                        data-selection-id={id}
-                        aria-pressed={detailTab === id}
-                        className={detailTab === id ? "active" : ""}
-                        onClick={() => setDetailTab(id)}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </AnimatedSelection>
-                </div>
-                {current ? (
-                  <TabPanel active={detailTab}>
-                    {detailTab === "board" ? (
-                      <BoardPanel
-                        key={current.id}
-                        run={current}
-                        demo={demo}
-                        notify={setToast}
-                      />
-                    ) : detailTab === "stages" ? (
-                      <section
-                        className="surface stage-page"
-                        aria-label={t("Execution log", "执行记录")}
-                      >
-                        <div className="section-toolbar">
-                          <p>{t("Stages", "执行阶段")}</p>
-                          <span className="muted">
-                            {t(
-                              `${plan(current).length} stages`,
-                              `${plan(current).length} 阶段`,
-                            )}
-                          </span>
-                        </div>
-                        <StageList run={current} demo={demo} />
-                        <div className="review-action">
-                          <div>
-                            <Status value={current.status} />
-                            <span className="muted">
-                              {stageLabel(current.current_stage, locale)}
-                            </span>
-                          </div>
-                          {current.status === "waiting_review" && !demo ? (
-                            <a
-                              className="button button-primary button-default"
-                              href="http://127.0.0.1:8000/dashboard"
-                            >
-                              {t("Open full review", "打开完整审核")}
-                              <ArrowUpRight size={14} />
-                            </a>
-                          ) : current.status === "waiting_review" ? (
-                            <div className="action-buttons">
-                              <Button
-                                variant="outline"
-                                disabled={busy}
-                                onClick={() => void review("reject")}
-                              >
-                                <X size={15} />
-                                {t("Reject", "驳回")}
-                              </Button>
-                              <Button
-                                disabled={busy}
-                                onClick={() => void review("advance")}
-                              >
-                                {busy ? (
-                                  <LoaderCircle size={15} className="spin" />
-                                ) : (
-                                  <Check size={15} />
-                                )}
-                                {t("Approve stage", "通过阶段")}
-                              </Button>
-                            </div>
-                          ) : null}
-                        </div>
-                      </section>
-                    ) : (
-                      <section className="surface info-page">
-                        <dl>
-                          {[
-                            [t("Task ID", "任务编号"), current.id],
-                            [t("Product code", "产品编号"), current.product_code],
-                            [t("Project", "项目"), current.project_id],
-                            [
-                              t("Creative mode", "创作模式"),
-                              modeLabel(current.pipeline_mode, locale),
-                            ],
-                            [
-                              t("Data source", "数据来源"),
-                              demo ? t("Demo", "演示") : t("Local API", "本地 API"),
-                            ],
-                          ].map(([label, value]) => (
-                            <div key={label}>
-                              <dt>{label}</dt>
-                              <dd>{value}</dd>
-                            </div>
-                          ))}
-                        </dl>
-                      </section>
-                    )}
-                  </TabPanel>
-                ) : (
-                  <div className="empty-state">
-                    {detailLoading ? (
-                      <LoaderCircle className="spin" size={24} />
-                    ) : (
-                      <FolderClosed size={24} />
-                    )}
-                    <p>
-                      {detailLoading
-                        ? t("Loading", "正在加载")
-                        : t("Task not found", "找不到该任务")}
-                    </p>
-                    <Button variant="outline" onClick={() => go("/tasks")}>
-                      {t("Back to list", "返回列表")}
-                    </Button>
-                  </div>
-                )}
-              </>
+              )
             ) : (
               <>
                 <div className="resource-header">
@@ -1101,11 +900,10 @@ export default function App() {
                         {label}
                         <span>
                           {
-                            runs.filter(
-                              (r) =>
+                            tasks.filter(
+                              (item) =>
                                 id === "all" ||
-                                r.status === id ||
-                                (id === "running" && r.status === "queued"),
+                                normalizeTaskStatus(item.raw_status || item.status) === id,
                             ).length
                           }
                         </span>
@@ -1127,28 +925,16 @@ export default function App() {
                       <input
                         id="task-search"
                         aria-label={t("Search tasks", "搜索任务")}
-                        placeholder={t("Search by name or product code", "搜索名称或产品编号")}
+                        placeholder={t(
+                          "Search by TSK code, title, or brief",
+                          "搜索任务编号（如 TSK-001）、标题或需求",
+                        )}
                         value={query}
                         onChange={(e) => setQuery(e.target.value)}
                       />
                       <kbd>⌘ K</kbd>
                     </label>
                     <div className="toolbar-right">
-                      <label className="mode-filter">
-                        <ListFilter size={14} />
-                        <span className="sr-only">{t("Creative mode", "创作模式")}</span>
-                        <select
-                          value={modeFilter}
-                          onChange={(e) => setModeFilter(e.target.value)}
-                        >
-                          <option value="all">{t("All modes", "全部模式")}</option>
-                          {Object.entries(modes).map(([id]) => (
-                            <option key={id} value={id}>
-                              {modeLabel(id, locale)}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
                       <IconButton
                         icon={RefreshCw}
                         label={t("Refresh list", "刷新列表")}
@@ -1163,13 +949,15 @@ export default function App() {
                   </div>
                   {isAssets ? (
                     <div className="asset-grid">
-                      {visible.map((r) => {
-                        const previews = mediaFor(r);
+                      {visible.map((item) => {
+                        const compat = taskToRunCompat(item);
+                        const previews = mediaFor(compat);
                         const cover =
                           previews.find((m) => m.kind === "image") ?? previews[0];
-                        const count = r.media_count ?? previews.length;
+                        const count = item.media_count ?? previews.length;
+                        const code = item.task_code || item.id;
                         return (
-                          <PolishedAsset href={`#/tasks/${r.id}`} key={r.id}>
+                          <PolishedAsset href={`#/tasks/${code}`} key={item.id}>
                             {cover ? (
                               cover.kind === "video" ? (
                                 <video
@@ -1180,7 +968,7 @@ export default function App() {
                               ) : (
                                 <img
                                   src={mediaUrl(cover.uri, demo)}
-                                  alt={r.name || r.product_code}
+                                  alt={item.title || code}
                                   loading="lazy"
                                 />
                               )
@@ -1191,11 +979,11 @@ export default function App() {
                               </div>
                             )}
                             <div>
-                              <strong>{r.name || r.product_code}</strong>
+                              <strong>{item.title || code}</strong>
                               <ArrowUpRight size={14} />
                             </div>
                             <small>
-                              {r.product_code} ·{" "}
+                              {code} ·{" "}
                               {count > 0
                                 ? t(`${count} assets`, `${count} 个素材`)
                                 : t("No media yet", "暂无素材")}
@@ -1209,10 +997,10 @@ export default function App() {
                       <table>
                         <thead>
                           <tr>
-                            <th>{t("Task / product", "任务 / 产品")}</th>
-                            <th className="task-media-column">{t("Media", "媒体")}</th>
-                            <th className="mode-column">{t("Creative mode", "创作模式")}</th>
-                            <th className="stage-column">{t("Current stage", "当前阶段")}</th>
+                            <th>{t("Code", "编号")}</th>
+                            <th>{t("Task & Brief", "任务与需求")}</th>
+                            <th className="task-media-column">{t("Visuals", "画布 / 媒体")}</th>
+                            <th className="stage-column">{t("Status", "状态")}</th>
                             <th className="date-column">
                               {t("Updated", "更新")} <ArrowDown size={12} />
                             </th>
@@ -1222,68 +1010,88 @@ export default function App() {
                           </tr>
                         </thead>
                         <tbody>
-                          {visible.map((r) => (
-                            <tr
-                              key={r.id}
-                              onClick={(event) => {
-                                const target = event.target as HTMLElement;
-                                // Links, the media strip and the arrow button
-                                // keep their own behaviour.
-                                if (target.closest("a, button")) return;
-                                // Do not navigate while selecting text.
-                                if (window.getSelection()?.toString()) return;
-                                go(`/tasks/${r.id}`);
-                              }}
-                            >
-                              <td>
-                                <a
-                                  className="task-link"
-                                  href={`#/tasks/${r.id}`}
-                                >
-                                  <strong>
-                                    {r.name ||
-                                      r.product_code ||
-                                      r.id.slice(0, 8)}
-                                  </strong>
-                                  <small>
-                                    {r.product_code || r.id.slice(0, 8)}
-                                  </small>
-                                </a>
-                              </td>
-                              <td className="task-media-column">
-                                <RunMediaStrip
-                                  run={r}
-                                  demo={demo}
-                                  open={(run, media, trigger) =>
-                                    setPreview({ run, media, trigger })
-                                  }
-                                />
-                              </td>
-                              <td className="mode-column">
-                                {modeLabel(r.pipeline_mode, locale) ||
-                                  r.pipeline_mode}
-                              </td>
-                              <td className="stage-column">
-                                {stageLabel(r.current_stage, locale) ||
-                                  t("Not started", "待执行")}
-                              </td>
-                              <td className="date-column">
-                                <time dateTime={r.updated_at}>
-                                  {formatDateTime(locale, r.updated_at)}
-                                </time>
-                              </td>
-                              <td>
-                                <IconButton
-                                  icon={ArrowRight}
-                                  label={t(
-                                    `View ${r.name || r.product_code}`,
-                                    `查看 ${r.name || r.product_code}`,
-                                  )}
-                                  onClick={() => go(`/tasks/${r.id}`)}
-                                />
-                              </td>
-                            </tr>
-                          ))}
+                          {visible.map((item) => {
+                            const code = item.task_code || item.id;
+                            const compat = taskToRunCompat(item);
+                            const normalized = normalizeTaskStatus(item.raw_status || item.status);
+                            const tone = harnessStatusTone(normalized);
+                            return (
+                              <tr
+                                key={item.id}
+                                onClick={(event) => {
+                                  const target = event.target as HTMLElement;
+                                  if (target.closest("a, button")) return;
+                                  if (window.getSelection()?.toString()) return;
+                                  go(`/tasks/${code}`);
+                                }}
+                              >
+                                <td className="task-code-cell">
+                                  <button
+                                    type="button"
+                                    className="task-code-copy"
+                                    title={t(`Copy ${code}`, `复制 ${code}`)}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      void navigator.clipboard.writeText(code).then(
+                                        () => setToast(t(`Copied ${code}`, `已复制 ${code}`)),
+                                        () => setToast(t("Copy failed", "复制失败")),
+                                      );
+                                    }}
+                                  >
+                                    <span>{code}</span>
+                                    <Copy size={11} />
+                                  </button>
+                                </td>
+                                <td>
+                                  <a
+                                    className="task-link"
+                                    href={`#/tasks/${code}`}
+                                  >
+                                    <strong>{item.title || code}</strong>
+                                    <small>
+                                      {item.brief_summary
+                                        ? item.brief_summary
+                                        : item.brief_card_count > 0
+                                          ? t(
+                                              `${item.brief_card_count} brief cards on canvas`,
+                                              `画布含 ${item.brief_card_count} 张需求卡`,
+                                            )
+                                          : t("Open canvas to write brief", "打开画布补充需求")}
+                                    </small>
+                                  </a>
+                                </td>
+                                <td className="task-media-column">
+                                  <RunMediaStrip
+                                    run={compat}
+                                    demo={demo}
+                                    open={(run, media, trigger) =>
+                                      setPreview({ run, media, trigger })
+                                    }
+                                  />
+                                </td>
+                                <td className="stage-column">
+                                  <span className={`harness-status-pill tone-${tone}`}>
+                                    {harnessStatusLabel(normalized, locale)}
+                                  </span>
+                                </td>
+                                <td className="date-column">
+                                  <time dateTime={item.updated_at}>
+                                    {formatDateTime(locale, item.updated_at)}
+                                  </time>
+                                </td>
+                                <td>
+                                  <IconButton
+                                    icon={ArrowRight}
+                                    label={t(
+                                      `Open ${item.title || code}`,
+                                      `打开 ${item.title || code}`,
+                                    )}
+                                    onClick={() => go(`/tasks/${code}`)}
+                                  />
+                                </td>
+                              </tr>
+                            );
+                          })}
                         </tbody>
                       </table>
                     </div>
@@ -1300,7 +1108,7 @@ export default function App() {
                           ? t("Loading", "正在加载")
                           : error
                             ? t("Connection failed", "连接失败")
-                            : query || modeFilter !== "all" || filter !== "all"
+                            : query || filter !== "all"
                               ? t("No matching tasks", "没有匹配的任务")
                               : t("No tasks yet", "暂无任务")}
                       </p>
@@ -1308,12 +1116,17 @@ export default function App() {
                         <Button
                           variant="outline"
                           onClick={() => {
-                            setQuery("");
-                            setModeFilter("all");
-                            setFilter("all");
+                            if (query || filter !== "all") {
+                              setQuery("");
+                              setFilter("all");
+                            } else {
+                              go("/new");
+                            }
                           }}
                         >
-                          {t("Clear filters", "清除筛选")}
+                          {query || filter !== "all"
+                            ? t("Clear filters", "清除筛选")
+                            : t("Create first task", "创建第一个任务")}
                         </Button>
                       )}
                     </div>
@@ -1373,39 +1186,5 @@ export default function App() {
         )}
       </div>
     </Tooltip.Provider>
-  );
-}
-function StageList({ run, demo }: { run: Run; demo: boolean }) {
-  const { locale, t } = useI18n();
-  const items = stageItems(run, demo);
-  return (
-    <ol className="stage-list">
-      {items.map((stage, i) => (
-        <li
-          key={stage.id}
-          className={stage.stage_name === run.current_stage ? "current" : ""}
-        >
-          <span
-            className={`stage-symbol ${stage.status === "completed" ? "done" : ""}`}
-          >
-            {stage.status === "completed" ? (
-              <Check size={13} />
-            ) : (
-              <span>{i + 1}</span>
-            )}
-          </span>
-          <span className="stage-content">
-            <span>{stageLabel(stage.stage_name, locale) || stage.stage_name}</span>
-            {stage.error_message && (
-              <small className="error-text">{stage.error_message}</small>
-            )}
-          </span>
-          <Status value={stage.status} />
-        </li>
-      ))}
-      {!items.length && (
-        <li className="muted">{t("No execution log yet", "暂无执行记录")}</li>
-      )}
-    </ol>
   );
 }
