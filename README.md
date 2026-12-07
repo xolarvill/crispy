@@ -55,16 +55,15 @@ uv sync
 ```
 
 ```bash
-# Terminal 1 — API server (port 8000)
-uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+cd frontend && npm ci && npm run build && cd ..   # once, or after frontend changes
+./crispy                                          # API + web workbench on http://127.0.0.1:8849
 ```
 
-```bash
-# Terminal 2 — Web workbench (port 5174)
-cd frontend && npm ci && npm run dev -- --port 5174
-```
+`./crispy` runs the API and the built workbench together in the background and opens the browser; `./crispy stop` shuts it down. Logs go to `.crispy-runtime/server.log`. If `frontend/dist` is missing and Node is installed, the launcher builds it first.
 
-Explore immediately with demo data at [Demo Mode](http://127.0.0.1:5174/?mode=demo#/tasks) (no API keys required), or switch to [Live Mode](http://127.0.0.1:5174/?mode=live#/tasks) to use your local SQLite database and configured providers. Crispy is currently a single-user local app with no authentication — keep local instances private.
+For frontend development with hot reload, use the two-terminal flow instead: `uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8000` and `cd frontend && npm run dev -- --port 5174`.
+
+Explore immediately with demo data at [Demo Mode](http://127.0.0.1:8849/?mode=demo#/tasks) (no API keys required), or switch to [Live Mode](http://127.0.0.1:8849/?mode=live#/tasks) to use your local SQLite database and configured providers. Crispy is currently a single-user local app with no authentication — keep local instances private.
 
 | Integration | Environment variables (set before starting the API) |
 | :--- | :--- |

@@ -1,13 +1,7 @@
 #!/bin/sh
-(
-    attempts=0
-    while [ "$attempts" -lt 30 ]; do
-        if curl -fsS http://127.0.0.1:8849 >/dev/null 2>&1; then
-            uv run python -m webbrowser -t http://localhost:8849
-            exit
-        fi
-        attempts=$((attempts + 1))
-        sleep 1
-    done
-) &
-exec uv run uvicorn app.main:app --port 8849 "$@"
+# Crispy workbench: ./crispy [--detach] [--no-open] [--port N] | ./crispy stop
+# The API and the built SPA (frontend/dist) are served together on one port.
+cd "$(dirname "$0")" || exit 1
+if [ -x .venv/bin/python ]; then PY=.venv/bin/python; else PY=python3; fi
+if [ "$1" = "stop" ]; then shift; exec "$PY" scripts/launch_crispy.py stop "$@"; fi
+exec "$PY" scripts/launch_crispy.py --detach "$@"

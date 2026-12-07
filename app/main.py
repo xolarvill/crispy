@@ -110,12 +110,50 @@ def create_app() -> FastAPI:
             headers={"Cache-Control": "no-cache"},
         )
 
+    # Production SPA: `frontend/dist` is served from the same origin as the API, so the
+    # built bundle's `/api/...` calls need the same prefix strip the dev proxy performs.
+    # Datasets, docs, and pairing pages above still win because they register first.
+    frontend_dist = Path(__file__).resolve().parent.parent / "frontend" / "dist"
+    if (frontend_dist / "index.html").is_file():
+        from fastapi import Request
+
+        @app.middleware("http")
+        async def strip_api_prefix(request: Request, call_next):
+            path = request.scope.get("path", "")
+            if path == "/api" or path.startswith("/api/"):
+                request.scope["path"] = path[len("/api"):] or "/"
+                raw = request.scope.get("raw_path", b"")
+                if raw.startswith(b"/api"):
+                    request.scope["raw_path"] = raw[len(b"/api"):] or b"/"
+            return await call_next(request)
+
+        from fastapi.responses import FileResponse, JSONResponse
+
+        if (frontend_dist / "assets").is_dir():
+            app.mount("/assets", StaticFiles(directory=frontend_dist / "assets"), name="spa-assets")
+
+        def _spa_page(spa_path: str):
+            if spa_path:
+                candidate = (frontend_dist / spa_path).resolve()
+                if candidate.is_relative_to(frontend_dist) and candidate.is_file():
+                    return FileResponse(candidate)
+                if "." in spa_path.rsplit("/", 1)[-1]:
+                    return JSONResponse({"detail": "Not Found"}, status_code=404)
+            # Client-side route (e.g. /#/tasks): hand back the app shell.
+            return FileResponse(frontend_dist / "index.html", media_type="text/html")
+
+        # "/" must precede the router's legacy Jinja root (routes match by insertion order).
+        @app.get("/", include_in_schema=False)
+        def spa_root():
+            return _spa_page("")
+
     app.include_router(router)
     app.include_router(brand_creatives_router)
     app.include_router(boards_router)
     app.include_router(inspirations_router)
     app.include_router(media_models_router)
     app.include_router(video_router)
+
     return app
 
 

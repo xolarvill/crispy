@@ -55,16 +55,15 @@ uv sync
 ```
 
 ```bash
-# 终端 1 — 启动 API 服务（8000 端口）
-uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+cd frontend && npm ci && npm run build && cd ..   # 只需一次，前端改动后再执行
+./crispy                                          # API 与 Web 工作台同端口运行：http://127.0.0.1:8849
 ```
 
-```bash
-# 终端 2 — 启动 Web 工作台（5174 端口）
-cd frontend && npm ci && npm run dev -- --port 5174
-```
+`./crispy` 在后台同时启动 API 与构建好的工作台并打开浏览器，`./crispy stop` 关闭服务，日志位于 `.crispy-runtime/server.log`。若 `frontend/dist` 缺失且已安装 Node，启动器会先自动构建。
 
-无需配置密钥即可在[演示模式](http://127.0.0.1:5174/?mode=demo#/tasks)体验完整界面；切换至[本地 API 模式](http://127.0.0.1:5174/?mode=live#/tasks)即可连接本地 SQLite 与模型供应商。Crispy 当前为无鉴权的单用户本地应用，请保持本地实例私有。
+需要前端热更新开发时，仍可使用双终端方式：`uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8000` 与 `cd frontend && npm run dev -- --port 5174`。
+
+无需配置密钥即可在[演示模式](http://127.0.0.1:8849/?mode=demo#/tasks)体验完整界面；切换至[本地 API 模式](http://127.0.0.1:8849/?mode=live#/tasks)即可连接本地 SQLite 与模型供应商。Crispy 当前为无鉴权的单用户本地应用，请保持本地实例私有。
 
 | 集成 | 环境变量（启动 API 前配置） |
 | :--- | :--- |

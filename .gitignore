@@ -39,3 +39,6 @@ projects/*/
 !projects/example/**/.gitkeep
 projects/example/.DS_Store
 projects/**/.runtime/
+
+# Launcher runtime (session, logs)
+.crispy-runtime/
