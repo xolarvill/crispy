@@ -79,5 +79,5 @@ mcp: stdio servers (workbench, boardwright, videowright) sharing SQLite & local 
 
 ```bash
 uv run pytest tests/ -x -q
-cd frontend && npm run build
+cd frontend && pnpm run build
 ```

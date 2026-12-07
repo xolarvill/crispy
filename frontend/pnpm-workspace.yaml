@@ -1,0 +1,16 @@
+# pnpm settings for the frontend workspace.
+# Explicit build approvals: pnpm refuses to run any package script that is not
+# listed here (`ERR_PNPM_IGNORED_BUILDS` otherwise). Each is required to build or
+# run the workbench locally:
+#   esbuild / canvas            - Vite bundling and Konva image tooling
+#   puppeteer / core-js         - headless browser and polyfill deps
+#   @twick/telemetry            - video editor telemetry postinstall
+#   @ffmpeg-installer/@ffprobe-installer - local MP4 export binaries
+allowBuilds:
+  '@ffmpeg-installer/darwin-arm64': true
+  '@ffprobe-installer/darwin-arm64': true
+  '@twick/telemetry': true
+  canvas: true
+  core-js: true
+  esbuild: true
+  puppeteer: true

@@ -46,7 +46,7 @@
 
 ## 快速启动
 
-需要 **Python 3.11+**、**uv** 和 **Node.js/npm**（如需本地导出 MP4，另需 `PATH` 中有 **FFmpeg**）。
+需要 **Python 3.11+**、**uv** 和 **Node.js（含 pnpm）**（如需本地导出 MP4，另需 `PATH` 中有 **FFmpeg**）。
 
 ```bash
 git clone --branch workbench/main https://github.com/xolarvill/crispy.git
@@ -55,13 +55,13 @@ uv sync
 ```
 
 ```bash
-cd frontend && npm ci && npm run build && cd ..   # 只需一次，前端改动后再执行
+cd frontend && pnpm install --frozen-lockfile && pnpm run build && cd ..   # 只需一次，前端改动后再执行
 ./crispy                                          # API 与 Web 工作台同端口运行：http://127.0.0.1:8849
 ```
 
 `./crispy` 在后台同时启动 API 与构建好的工作台并打开浏览器，`./crispy stop` 关闭服务，日志位于 `.crispy-runtime/server.log`。若 `frontend/dist` 缺失且已安装 Node，启动器会先自动构建。
 
-需要前端热更新开发时，仍可使用双终端方式：`uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8000` 与 `cd frontend && npm run dev -- --port 5174`。
+需要前端热更新开发时，仍可使用双终端方式：`uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8000` 与 `cd frontend && pnpm run dev -- --port 5174`。
 
 无需配置密钥即可在[演示模式](http://127.0.0.1:8849/?mode=demo#/tasks)体验完整界面；切换至[本地 API 模式](http://127.0.0.1:8849/?mode=live#/tasks)即可连接本地 SQLite 与模型供应商。Crispy 当前为无鉴权的单用户本地应用，请保持本地实例私有。
 

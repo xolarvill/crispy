@@ -19,7 +19,7 @@ The browser preview uses native media elements driven by Twick's timeline clock.
 
 ## Requirements and limits
 
-- Use the repository's normal Python environment and frontend installation. Twick packages are pinned to `0.15.31` in the npm lockfile. `npm run dev` / `npm run build` generate the scoped CSS automatically. No separate OpenMotion runtime is required.
+- Use the repository's normal Python environment and frontend installation. Twick packages are pinned to `0.15.31` in `frontend/pnpm-lock.yaml`. `pnpm run dev` / `pnpm run build` generate the scoped CSS automatically. No separate OpenMotion runtime is required.
 - Install FFmpeg and FFprobe on PATH. The render adapter requires the `-/filter_complex` file option; local validation used FFmpeg **9.0.2**. Set `CRISPY_FFMPEG_PATH` and `CRISPY_FFPROBE_PATH` to explicit binaries when needed.
 - Media: MP4, MOV, M4V, WebM, PNG, JPEG, WebP and common audio formats. Maximum 500 MB per file; video/audio must have a finite duration of at most one hour. Remote URLs are not downloaded by the editor: import local media first.
 - Timeline: up to 16 tracks and 120 clips, no overlap within a track; place overlays on separate tracks. Maximum one-hour timeline, even output dimensions up to 4096 px, 1–120 fps including rational frame rates. These are contract limits, not claims of tested long-form/4K performance.
@@ -87,8 +87,8 @@ HTTP clients can use `POST /video-editing/tools` with `{name, arguments}` to cal
 ```bash
 uv run pytest tests/test_video_editing.py tests/test_video_rendering.py tests/test_instruction_boards.py tests/test_board_tools.py -q
 cd frontend
-npm run test:video
-npm run build
+pnpm run test:video
+pnpm run build
 ```
 
 Real-browser validation covered gallery entry, playback, split, text edits, undo/redo, image insertion, duration/reordering, persistence, clean remote sync, unsaved-draft conflict handling and local MP4 export back into run assets. The stdio MCP was separately checked for discovery, project reads, agent edits and image responses. Targeted tests include real audio/video rendering at rational frame rates, immutable snapshots and byte-range playback. This does not establish full backend regression coverage, professional-editor parity, or long-video/4K performance.

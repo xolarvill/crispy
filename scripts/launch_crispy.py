@@ -79,8 +79,9 @@ def build_frontend() -> bool:
     vite = ROOT / "frontend" / "node_modules" / "vite" / "bin" / "vite.js"
     if node is None or not vite.is_file():
         print(
-            "frontend/dist is missing. Install Node.js and run `cd frontend && npm ci && npm run build`, "
-            "or use the Vite dev server (`cd frontend && npm run dev`) against the API.",
+            "frontend/dist is missing. Install Node.js and pnpm, then run "
+            "`cd frontend && pnpm install --frozen-lockfile && pnpm run build`, "
+            "or use the Vite dev server (`cd frontend && pnpm run dev`) against the API.",
             file=sys.stderr,
         )
         return False
