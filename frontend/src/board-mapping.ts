@@ -20,6 +20,7 @@ import {
 } from "tldraw";
 import {
   ASSET_SHAPE,
+  BRIEF_CARD_WIDTH,
   BRIEF_SHAPE,
   REGION_SHAPE,
   STAGE_SHAPE,
@@ -324,7 +325,7 @@ export function loadScene(editor: Editor, scene: BoardScene) {
             y: item.y,
             meta: withMeta(item.id, "brief", item.created_by),
             props: {
-              w: item.w,
+              w: BRIEF_CARD_WIDTH,
               h: item.h,
               section: item.section,
               title: item.title,
@@ -748,7 +749,10 @@ export function readScene(
     }
     const from = nodeIdByShape.get(fromShape.id);
     const to = nodeIdByShape.get(toShape.id);
-    if (!from || !to) continue;
+    if (!from || !to) {
+      warnings.push("an arrow points to an empty note or unsaved item and was not saved");
+      continue;
+    }
     const meta = metaOf(shape);
     const label = renderPlaintextFromRichText(
       editor,

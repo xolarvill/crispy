@@ -466,3 +466,62 @@ def test_invalid_tool_calls_return_errors_not_exceptions(client):
     assert not session.execute("create_note", {"text": "x", "intent": "bogus"}).ok
     assert not session.execute("place_assets", {"items": [{"uri": "C:/secrets.png"}]}).ok
     db.close()
+
+
+def test_read_tools_commit_read_events_without_bumping_revision(client):
+    run_id = create_run(client, "TOOL-READS")
+    hero_path = write_png(run_id, "hero.png")
+    seed_media(run_id, [hero_path])
+    img_buf = io.BytesIO()
+    Image.new("RGB", (64, 64), (100, 140, 180)).save(img_buf, "PNG")
+    snap = "data:image/png;base64," + base64.b64encode(img_buf.getvalue()).decode()
+    board_data = save_human(
+        client,
+        run_id,
+        scene=base_scene(
+            items=[
+                {
+                    "type": "asset",
+                    "id": "a1",
+                    "mark": 1,
+                    "assetId": "va_1",
+                    "uri": hero_path,
+                    "role": "source",
+                    "caption": "实拍主图",
+                    "x": 0,
+                    "y": 0,
+                    "w": 320,
+                    "h": 420,
+                }
+            ],
+            links=[],
+        ),
+        snapshot=snap,
+    )
+    board_id = board_data["id"]
+
+    db, session = session_for(run_id, actor="visual_qa_agent", stage_task_id="task-read")
+    assert session.execute("get_board", {"include": "summary"}).ok
+    assert session.execute("get_annotations", {}).ok
+    assert session.execute("search_nodes", {"query": "实拍"}).ok
+    assert session.execute("get_screenshot", {}).ok
+    committed = session.commit(summary="read pass")
+    db.commit()
+    assert committed is not None
+    assert committed.revision == 1
+
+    events = (
+        db.query(InstructionBoardEvent)
+        .filter_by(board_id=board_id, op="read")
+        .order_by(InstructionBoardEvent.created_at.asc())
+        .all()
+    )
+    assert len(events) == 4
+    tools_seen = [event.payload["tool"] for event in events]
+    assert tools_seen == ["get_board", "get_annotations", "search_nodes", "get_screenshot"]
+    assert all(event.actor == "agent:visual_qa_agent" for event in events)
+    assert all(event.revision == 1 for event in events)
+    assert events[0].payload["summary"] == "Read board (summary)"
+    assert events[0].payload["assets"] == 1
+    assert events[3].payload["images"] == [board_data["snapshot_uri"]]
+    db.close()

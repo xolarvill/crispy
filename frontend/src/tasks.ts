@@ -70,6 +70,20 @@ export type TaskDetail = TaskSummary & {
       body: string;
       fields: { label: string; value: string }[];
     }[];
+    output_specs?: {
+      node_id: string;
+      title: string;
+      parent?: string | null;
+      media_type?: "image" | "video";
+      preset: string;
+      aspect_ratio: string;
+      width: number | null;
+      height: number | null;
+      dimensions: string;
+      resolution: string;
+      linked_targets: string[];
+      linked_sources: string[];
+    }[];
   };
   media: RunMedia[];
   pending_redraw_requests: unknown[];
@@ -219,8 +233,8 @@ export const DEFAULT_TASK_TEMPLATES: TaskTemplate[] = [
     key: "blank",
     name_en: "Blank Canvas",
     name_zh: "空白画布",
-    description_en: "One Goal card + open canvas for free visual direction.",
-    description_zh: "一张目标卡 + 自由画布，随时贴图、画框、补充卡片。",
+    description_en: "Goal + Output Specs cards + open canvas for free visual direction.",
+    description_zh: "目标卡 + 输出尺寸卡 + 自由画布，随时贴图、画框、补充卡片。",
     cards: [
       {
         section: "goal",
@@ -230,8 +244,22 @@ export const DEFAULT_TASK_TEMPLATES: TaskTemplate[] = [
           { label: "Objective", value: "" },
           { label: "Deliverable", value: "" },
         ],
-        w: 380,
+        w: 400,
         h: 250,
+      },
+      {
+        section: "deliverables",
+        title: "Output Specs",
+        body: "",
+        fields: [
+          { label: "Media", value: "Image" },
+          { label: "Preset", value: "Shopify / Web Hero" },
+          { label: "Aspect Ratio", value: "16:9" },
+          { label: "Dimensions", value: "2048×1152 px" },
+          { label: "Resolution", value: "2K" },
+        ],
+        w: 400,
+        h: 420,
       },
     ],
   },
@@ -250,7 +278,7 @@ export const DEFAULT_TASK_TEMPLATES: TaskTemplate[] = [
           { label: "Campaign / Hook", value: "" },
           { label: "Offer / CTA", value: "" },
         ],
-        w: 380,
+        w: 400,
         h: 250,
       },
       {
@@ -258,12 +286,16 @@ export const DEFAULT_TASK_TEMPLATES: TaskTemplate[] = [
         title: "Deliverables & Format",
         body: "",
         fields: [
+          { label: "Media", value: "Image" },
+          { label: "Preset", value: "IG / Meta Post" },
+          { label: "Aspect Ratio", value: "4:5" },
+          { label: "Dimensions", value: "1080×1350 px" },
+          { label: "Resolution", value: "1K" },
           { label: "Format", value: "Static post image + caption" },
-          { label: "Aspect Ratio", value: "4:5 / 1:1" },
           { label: "Variations", value: "3" },
         ],
-        w: 380,
-        h: 290,
+        w: 400,
+        h: 460,
       },
       {
         section: "channel",
@@ -273,7 +305,7 @@ export const DEFAULT_TASK_TEMPLATES: TaskTemplate[] = [
           { label: "Channel", value: "Instagram / Meta" },
           { label: "Audience", value: "" },
         ],
-        w: 380,
+        w: 400,
         h: 250,
       },
       {
@@ -284,7 +316,7 @@ export const DEFAULT_TASK_TEMPLATES: TaskTemplate[] = [
           { label: "Must include", value: "" },
           { label: "Avoid", value: "" },
         ],
-        w: 380,
+        w: 400,
         h: 250,
       },
     ],
@@ -304,7 +336,7 @@ export const DEFAULT_TASK_TEMPLATES: TaskTemplate[] = [
           { label: "Scene / Mood", value: "" },
           { label: "Lighting", value: "" },
         ],
-        w: 380,
+        w: 400,
         h: 250,
       },
       {
@@ -312,12 +344,16 @@ export const DEFAULT_TASK_TEMPLATES: TaskTemplate[] = [
         title: "Output Specs",
         body: "",
         fields: [
+          { label: "Media", value: "Image" },
+          { label: "Preset", value: "Product Square" },
+          { label: "Aspect Ratio", value: "1:1" },
+          { label: "Dimensions", value: "2048×2048 px" },
+          { label: "Resolution", value: "2K" },
           { label: "Placement", value: "Storefront hero / PDP" },
-          { label: "Aspect Ratio", value: "1:1, 16:9" },
           { label: "Count", value: "4" },
         ],
-        w: 380,
-        h: 290,
+        w: 400,
+        h: 460,
       },
       {
         section: "constraints",
@@ -327,7 +363,7 @@ export const DEFAULT_TASK_TEMPLATES: TaskTemplate[] = [
           { label: "Preserve", value: "Brand mark & colorway" },
           { label: "Avoid", value: "" },
         ],
-        w: 380,
+        w: 400,
         h: 270,
       },
     ],
@@ -348,7 +384,7 @@ export const DEFAULT_TASK_TEMPLATES: TaskTemplate[] = [
           { label: "Middle Proof", value: "" },
           { label: "Final CTA", value: "" },
         ],
-        w: 380,
+        w: 400,
         h: 290,
       },
       {
@@ -356,10 +392,26 @@ export const DEFAULT_TASK_TEMPLATES: TaskTemplate[] = [
         title: "Slide Specs",
         body: "",
         fields: [
-          { label: "Slides", value: "5 slides" },
+          { label: "Media", value: "Image" },
+          { label: "Preset", value: "IG / Meta Post" },
           { label: "Aspect Ratio", value: "4:5" },
+          { label: "Dimensions", value: "1080×1350 px" },
+          { label: "Resolution", value: "1K" },
+          { label: "Slides", value: "5 slides" },
+          { label: "Safe Margins", value: "Keep text clear of edges" },
         ],
-        w: 380,
+        w: 400,
+        h: 460,
+      },
+      {
+        section: "copy",
+        title: "On-Image Copy Points",
+        body: "",
+        fields: [
+          { label: "Tone", value: "" },
+          { label: "Language", value: "en-US" },
+        ],
+        w: 400,
         h: 250,
       },
     ],
@@ -377,20 +429,37 @@ export const DEFAULT_TASK_TEMPLATES: TaskTemplate[] = [
         body: "",
         fields: [
           { label: "First 3s Hook", value: "" },
+          { label: "Core Proof", value: "" },
           { label: "CTA", value: "" },
         ],
-        w: 380,
-        h: 250,
+        w: 400,
+        h: 290,
       },
       {
         section: "deliverables",
         title: "Format & Pacing",
         body: "",
         fields: [
+          { label: "Media", value: "Video" },
+          { label: "Preset", value: "TikTok / Reel / Story" },
           { label: "Aspect Ratio", value: "9:16" },
+          { label: "Dimensions", value: "1080×1920 px" },
+          { label: "Resolution", value: "1080p" },
+          { label: "Channel", value: "TikTok / Reels / Shorts" },
           { label: "Duration", value: "15s" },
         ],
-        w: 380,
+        w: 400,
+        h: 460,
+      },
+      {
+        section: "constraints",
+        title: "Visual & Audio Rules",
+        body: "",
+        fields: [
+          { label: "Captions", value: "Burned-in concise subtitles" },
+          { label: "Avoid", value: "" },
+        ],
+        w: 400,
         h: 250,
       },
     ],

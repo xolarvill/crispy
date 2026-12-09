@@ -38,6 +38,7 @@ from app.data.models import (
     VariantAsset,
 )
 from app.schemas.boards import (
+    BRIEF_CARD_WIDTH,
     MAX_ITEMS,
     MAX_LINKS,
     MAX_NOTE_CHARS,
@@ -237,7 +238,7 @@ class CreateBriefCardArgs(_Args):
     fields: list[BriefCardFieldArg] = Field(default_factory=list, max_length=20)
     x: float | None = None
     y: float | None = None
-    w: float = Field(default=320, gt=80, le=960)
+    w: float = Field(default=BRIEF_CARD_WIDTH, gt=80, le=960)
     h: float = Field(default=220, gt=80, le=960)
 
 
@@ -475,6 +476,7 @@ class BoardToolSession:
         self.scene = base.model_copy(deep=True)
         self.expected_revision = row.revision if row else None
         self.ops: list[ToolOp] = []
+        self._reads: list[ToolOp] = []
         self._seq = 0
         self._pins = 0
         self._composes = 0
@@ -513,6 +515,7 @@ class BoardToolSession:
         self._base = scene.model_copy(deep=True)
         self.scene = scene.model_copy(deep=True)
         self.ops = []
+        self._reads = []
         self._seq = 0
         self._pins = 0
         self._composes = 0
@@ -587,6 +590,20 @@ class BoardToolSession:
             self._scene_dirty = False
             return board
 
+    @staticmethod
+    def _read_op_summary(op: ToolOp) -> str:
+        if op.name == "get_board":
+            return f"Read board ({op.args.get('include', 'summary')})"
+        if op.name == "get_annotations":
+            return "Read board annotations"
+        if op.name == "search_nodes":
+            return f"Searched board for '{str(op.args.get('query', ''))[:60]}'"
+        if op.name == "get_screenshot":
+            return "Inspected board screenshot"
+        if op.name == "list_assets":
+            return "Listed task assets"
+        return f"Read board ({op.name})"
+
     def _record_tool_events(self) -> None:
         if self._events_recorded or self.board_row is None:
             return
@@ -606,6 +623,30 @@ class BoardToolSession:
                     "images": list(op.images[:4]),
                 },
             )
+        if self._reads:
+            counts = {
+                "frames": sum(1 for item in self.scene.items if isinstance(item, BoardFrameNode)),
+                "brief_cards": sum(1 for item in self.scene.items if isinstance(item, BoardBriefNode)),
+                "assets": sum(1 for item in self.scene.items if isinstance(item, BoardAssetNode)),
+                "regions": sum(1 for item in self.scene.items if isinstance(item, BoardRegionNode)),
+                "links": len(self.scene.links),
+            }
+            for read_op in self._reads:
+                _record_event(
+                    self.db,
+                    self.board_row.id,
+                    self.board_row.revision,
+                    self.actor,
+                    "read",
+                    {
+                        "source": f"tool:{read_op.name}",
+                        "tool": read_op.name,
+                        "summary": self._read_op_summary(read_op),
+                        "stage_task_id": self.stage_task_id,
+                        **counts,
+                        "images": list(read_op.images[:4]),
+                    },
+                )
         self._events_recorded = True
         self.db.flush()
 
@@ -660,6 +701,14 @@ class BoardToolSession:
             # revision. Only a real scene change is saved.
             if name != "create_board" and before is not None and self.scene != before:
                 self._scene_dirty = True
+        elif name in {"get_board", "get_annotations", "search_nodes", "get_screenshot", "list_assets"}:
+            self._reads.append(
+                ToolOp(
+                    name,
+                    parsed.model_dump(by_alias=True, mode="json"),
+                    tuple(result.images),
+                )
+            )
         return result
 
     # -- shared helpers -----------------------------------------------------
@@ -775,6 +824,8 @@ class BoardToolSession:
             "type": item.type,
             "created_by": item.created_by,
         }
+        if getattr(item, "parent", None):
+            data["parent"] = item.parent
         if isinstance(item, BoardAssetNode):
             data.update(
                 mark=item.mark,
@@ -1537,7 +1588,7 @@ class BoardToolSession:
             ],
             x=round(x, 1),
             y=round(y, 1),
-            w=round(float(args.w), 1),
+            w=BRIEF_CARD_WIDTH,
             h=round(float(args.h), 1),
             created_by=self.actor,
         )

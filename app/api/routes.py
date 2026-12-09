@@ -6272,14 +6272,33 @@ def create_task_route(
 def get_task_route(
     task_ref: str,
     board_id: str | None = Query(default=None),
+    actor: str | None = Query(default=None),
     db: Session = Depends(get_db),
 ) -> dict:
+    from app.services.boards import _actor_kind, board_read_payload_from_bundle, record_board_read
     from app.services.tasks import build_task_handoff_bundle, resolve_run_or_task
 
     run = resolve_run_or_task(db, task_ref)
     if run is None:
         raise HTTPException(status_code=404, detail=f"task not found: {task_ref}")
-    return build_task_handoff_bundle(db, run, board_id=board_id)
+    bundle = build_task_handoff_bundle(db, run, board_id=board_id)
+    cleaned_actor = (actor or "").strip()
+    resolved_board_id = bundle["board"].get("id")
+    if cleaned_actor and _actor_kind(cleaned_actor) == "agent" and resolved_board_id:
+        record_board_read(
+            db,
+            run,
+            board_id=resolved_board_id,
+            actor=cleaned_actor,
+            revision=int(bundle["board"].get("revision") or 0),
+            payload=board_read_payload_from_bundle(
+                bundle["board"],
+                source="api.get_task",
+                summary=f"Read {run.task_code or run.id} via API",
+            ),
+        )
+        db.commit()
+    return bundle
 
 
 @router.patch("/tasks/{task_ref}")

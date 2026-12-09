@@ -434,3 +434,182 @@ def test_board_tool_endpoint_writes_one_revision(client):
     )
     assert unknown.status_code == 422
     assert client.get(f"/runs/{run_id}/board-docs/{board_id}").json()["revision"] == 2
+
+
+def test_frame_to_frame_links_and_containment_compile(client):
+    run_id = create_run(client, "studio-shop", "BOARD-FRAMES")
+    seed_assets(run_id, ["artifacts/ref1.png", "artifacts/ref2.png"])
+
+    frame_scene = {
+        "version": 1,
+        "goal": "Use Frame 1 references for Frame 2 output",
+        "items": [
+            {
+                "type": "frame",
+                "id": "f_src123",
+                "title": "",
+                "x": 0,
+                "y": 0,
+                "w": 760,
+                "h": 480,
+            },
+            {
+                "type": "frame",
+                "id": "f_dst456",
+                "title": "",
+                "x": 0,
+                "y": 560,
+                "w": 760,
+                "h": 480,
+            },
+            {
+                "type": "frame",
+                "id": "f_dup111",
+                "title": "Draft",
+                "x": 900,
+                "y": 0,
+                "w": 400,
+                "h": 300,
+            },
+            {
+                "type": "frame",
+                "id": "f_dup222",
+                "title": "Draft",
+                "x": 900,
+                "y": 360,
+                "w": 400,
+                "h": 300,
+            },
+            {
+                "type": "asset",
+                "id": "a1",
+                "parent": "f_src123",
+                "mark": 1,
+                "assetId": "va_1",
+                "uri": "artifacts/ref1.png",
+                "role": "reference",
+                "caption": "Ref 1",
+                "x": 20,
+                "y": 20,
+                "w": 240,
+                "h": 320,
+            },
+            {
+                "type": "asset",
+                "id": "a2",
+                "parent": "f_src123",
+                "mark": 2,
+                "assetId": "va_2",
+                "uri": "artifacts/ref2.png",
+                "role": "reference",
+                "caption": "Ref 2",
+                "x": 280,
+                "y": 20,
+                "w": 240,
+                "h": 320,
+            },
+        ],
+        "links": [
+            {
+                "id": "l1",
+                "kind": "annotation",
+                "from": "f_src123",
+                "to": "f_dst456",
+                "label": "use as inspiration/reference",
+            },
+            {
+                "id": "l2",
+                "kind": "annotation",
+                "from": "f_dup111",
+                "to": "f_dup222",
+                "label": "iterate",
+            },
+        ],
+        "viewport": {"x": 0, "y": 0, "zoom": 1},
+    }
+
+    response = save(client, run_id, scene=frame_scene)
+    assert response.status_code == 200, response.text
+    compiled = response.json()["compiled"]
+
+    frames_by_id = {frame["node_id"]: frame for frame in compiled["frames"]}
+    assert frames_by_id["f_src123"]["child_ids"] == ["a1", "a2"]
+    assert frames_by_id["f_src123"]["child_marks"] == [1, 2]
+    assert frames_by_id["f_dst456"]["child_ids"] == []
+    assert frames_by_id["f_dst456"]["child_marks"] == []
+
+    assert all(asset["parent"] == "f_src123" for asset in compiled["assets"])
+    assert compiled["links"][0]["from"] == "f_src123"
+    assert compiled["links"][0]["to"] == "f_dst456"
+
+    digest = compiled["digest"]
+    assert "[Frame: f_src1] (①, ②)" in digest
+    assert "[Frame: f_dst4] (empty)" in digest
+    assert "[Frame: f_src1] -[annotation]-> [Frame: f_dst4] : use as inspiration/reference" in digest
+    assert "[Frame: Draft #f_dup1] -[annotation]-> [Frame: Draft #f_dup2] : iterate" in digest
+
+
+def test_task_api_actor_read_and_record_board_read_targets_tab(client):
+    from app.services.boards import board_read_payload_from_bundle, record_board_read
+
+    create_resp = client.post(
+        "/tasks",
+        json={"title": "Read Trace Task", "template_key": "blank"},
+    )
+    assert create_resp.status_code == 201, create_resp.text
+    task = create_resp.json()
+    task_code = task["task_code"]
+    run_id = task["id"]
+    first_board_id = task["board"]["id"]
+
+    # Create a second board tab so we verify explicit board_id targeting.
+    second_tab = client.post(
+        f"/runs/{run_id}/board-docs",
+        json={"source_board_id": first_board_id, "title": "Tab B"},
+    )
+    assert second_tab.status_code == 200, second_tab.text
+    second_board_id = second_tab.json()["id"]
+
+    # Plain browser GET without actor does not log an agent read.
+    plain = client.get(f"/tasks/{task_code}")
+    assert plain.status_code == 200
+    assert client.get(f"/runs/{run_id}/board-docs/{second_board_id}/events").json() == [
+        {**e} for e in client.get(f"/runs/{run_id}/board-docs/{second_board_id}/events").json() if e["op"] != "read"
+    ]
+
+    # GET with agent actor logs a detailed read event on the resolved board.
+    agent_get = client.get(f"/tasks/{task_code}", params={"actor": "agent:reviewer"})
+    assert agent_get.status_code == 200
+    events_b = client.get(f"/runs/{run_id}/board-docs/{second_board_id}/events").json()
+    api_reads = [e for e in events_b if e["op"] == "read"]
+    assert len(api_reads) == 1
+    assert api_reads[0]["actor"] == "agent:reviewer"
+    assert api_reads[0]["actor_kind"] == "agent"
+    assert api_reads[0]["payload"]["source"] == "api.get_task"
+    assert api_reads[0]["payload"]["brief_cards"] == 2
+    assert api_reads[0]["payload"]["has_snapshot"] is False
+
+    # record_board_read with explicit board_id writes to first_board_id, not latest tab.
+    with SessionLocal() as db:
+        run = db.get(PipelineRun, run_id)
+        record_board_read(
+            db,
+            run,
+            board_id=first_board_id,
+            actor="agent:antigravity",
+            revision=1,
+            payload=board_read_payload_from_bundle(
+                task["board"],
+                source="workbench.get_task",
+                summary=f"Read {task_code}",
+            ),
+        )
+        db.commit()
+
+    events_a = client.get(f"/runs/{run_id}/board-docs/{first_board_id}/events").json()
+    tab_a_reads = [e for e in events_a if e["op"] == "read"]
+    assert len(tab_a_reads) == 1
+    assert tab_a_reads[0]["actor"] == "agent:antigravity"
+    assert tab_a_reads[0]["payload"]["summary"] == f"Read {task_code}"
+
+

@@ -131,6 +131,7 @@ def test_brief_card_compile_and_board_tools(client) -> None:
             },
         )
         assert added.ok is True
+        assert added.data["box"][2] == 400.0
         agent_card_id = added.data["id"]
 
         updated = session.execute(
@@ -304,6 +305,7 @@ def test_harness_task_crud_files_inspirations_and_code_lookup(client) -> None:
     prompt_cards = [c for c in after_sel["board"]["brief_cards"] if c["section"] == "references"]
     assert len(prompt_cards) == 1
     assert "Minimalist white desk" in prompt_cards[0]["body"]
+    assert prompt_cards[0]["box"][2] == 400.0
 
     # Delete a task asset and verify it is removed from both media sidebar and board
     rm_resp = client.delete(
@@ -323,3 +325,48 @@ def test_harness_task_crud_files_inspirations_and_code_lookup(client) -> None:
     del_resp = client.delete(f"/tasks/{code}")
     assert del_resp.status_code == 200
     assert client.get(f"/tasks/{code}").status_code == 404
+
+
+def test_all_templates_include_output_specs_and_compile_structured(client) -> None:
+    tpl_resp = client.get("/tasks/templates")
+    assert tpl_resp.status_code == 200
+    templates = tpl_resp.json()
+    assert len(templates) == 5
+
+    for tpl in templates:
+        card_widths = {float(c["w"]) for c in tpl["cards"]}
+        assert card_widths == {400.0}, f"{tpl['key']} has mismatched card widths: {card_widths}"
+        deliverables = [c for c in tpl["cards"] if c["section"] == "deliverables"]
+        assert len(deliverables) == 1, f"{tpl['key']} missing deliverables card"
+        labels = {f["label"] for f in deliverables[0]["fields"]}
+        assert {"Media", "Aspect Ratio", "Dimensions", "Resolution"}.issubset(labels), tpl["key"]
+
+    blank_resp = client.post(
+        "/tasks",
+        json={"title": "Banner Blank", "template_key": "blank"},
+    )
+    assert blank_resp.status_code == 201
+    blank_card_widths = {float(c["box"][2]) for c in blank_resp.json()["board"]["brief_cards"]}
+    assert blank_card_widths == {400.0}
+    blank_specs = blank_resp.json()["board"]["output_specs"]
+    assert len(blank_specs) == 1
+    assert blank_specs[0]["media_type"] == "image"
+    assert blank_specs[0]["preset"] == "Shopify / Web Hero"
+    assert blank_specs[0]["aspect_ratio"] == "16:9"
+    assert blank_specs[0]["width"] == 2048
+    assert blank_specs[0]["height"] == 1152
+    assert blank_specs[0]["resolution"] == "2K"
+
+    video_resp = client.post(
+        "/tasks",
+        json={"title": "Reel Launch", "template_key": "short_video"},
+    )
+    assert video_resp.status_code == 201
+    video_specs = video_resp.json()["board"]["output_specs"]
+    assert len(video_specs) == 1
+    assert video_specs[0]["media_type"] == "video"
+    assert video_specs[0]["preset"] == "TikTok / Reel / Story"
+    assert video_specs[0]["aspect_ratio"] == "9:16"
+    assert video_specs[0]["width"] == 1080
+    assert video_specs[0]["height"] == 1920
+    assert video_specs[0]["resolution"] == "1080p"
