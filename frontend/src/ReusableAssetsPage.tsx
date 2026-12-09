@@ -28,6 +28,7 @@ import {
   generateAssetBlueprint,
   normalizeAssetCategory,
   saveDimensionCard,
+  seedStarterReusableAssets,
   updateReusableAsset,
   uploadDimensionCard,
   type AssetCategory,
@@ -154,6 +155,23 @@ export default function ReusableAssetsPage({
       setNewName("");
       notify(t(`Created "${created.name}".`, `已创建「${created.name}」。`));
     } catch (err) {
+      notify((err as Error).message);
+    } finally {
+      setBusyAction(false);
+    }
+  }
+
+  async function handleSeedExamples() {
+    setBusyAction(true);
+    setError("");
+    try {
+      const res = await seedStarterReusableAssets(activeProjectId || "example");
+      await loadAssets();
+      const firstId = res.assets?.[0]?.id;
+      if (firstId) setSelectedId(firstId);
+      notify(t("Loaded 4 starter Dimension Assets.", "已载入 4 套预设维度资产。"));
+    } catch (err) {
+      setError((err as Error).message);
       notify((err as Error).message);
     } finally {
       setBusyAction(false);
@@ -365,30 +383,98 @@ export default function ReusableAssetsPage({
         </div>
       ) : null}
 
-      {error ? (
-        <div className="alert" role="alert">
-          <span>{error}</span>
-        </div>
-      ) : null}
-
-      <div className="kb-assets-split">
-        <section className="surface kb-assets-list-pane" aria-label={t("Reusable assets", "复用资产列表")}>
-          <div className="kb-search-box">
-            <Search size={15} />
-            <input
-              type="text"
-              value={query}
-              placeholder={t("Search assets or tags…", "搜索资产名称或标签…")}
-              onChange={(e) => setQuery(e.target.value)}
-            />
+      {loading && !assets.length ? (
+        <section className="surface kb-state-card" aria-live="polite">
+          <div className="kb-state-icon">
+            <LoaderCircle size={20} className="spin" />
           </div>
-
-          {loading ? (
-            <div className="kb-empty-pane">
-              <LoaderCircle size={18} className="spin" />
-              <span>{t("Loading asset cards…", "正在加载维度资产库…")}</span>
+          <strong>{t("Loading Asset Cards KB…", "正在加载维度资产库…")}</strong>
+          <p>{t("Fetching locked subjects, dimension sheets, and category locks from the local server.", "正在从本地服务读取已建档主体、维度标准卡与品类锁规则。")}</p>
+        </section>
+      ) : error && !assets.length ? (
+        <section className="surface kb-state-card is-error" role="alert">
+          <div className="kb-state-icon">
+            <AlertTriangle size={20} />
+          </div>
+          <strong>{t("Asset Cards API unavailable", "资产维度库接口暂不可用")}</strong>
+          <p>
+            {error === "Not Found"
+              ? t(
+                  "The running Crispy server has not loaded the Asset Cards endpoints yet. Restart via ./crispy and click Retry.",
+                  "当前运行中的 Crispy 服务尚未加载维度资产接口，请通过 ./crispy 重启后点击重试。",
+                )
+              : error}
+          </p>
+          <div className="kb-state-actions">
+            <Button variant="outline" onClick={() => void loadAssets()}>
+              <RefreshCw size={14} />
+              {t("Retry", "重新连接")}
+            </Button>
+          </div>
+        </section>
+      ) : !assets.length ? (
+        <section className="surface kb-state-card">
+          <div className="kb-state-icon">
+            <Sparkles size={20} />
+          </div>
+          <strong>{t("No Dimension Assets yet", "暂无可复用维度资产")}</strong>
+          <p>
+            {t(
+              "Start with a new commercial subject or load starter examples (ceramic mug, Corgi mascot, folding bike, and 164cm studio model).",
+              "立即新建商品或角色资产，或一键载入 4 套多品类预设资产（陶瓷杯、柯基 Milo、折叠单车与 164cm 模特）。",
+            )}
+          </p>
+          <div className="kb-state-actions">
+            <Button
+              disabled={busyAction}
+              onClick={() => void handleSeedExamples()}
+            >
+              {busyAction ? <LoaderCircle size={14} className="spin" /> : <Sparkles size={14} />}
+              {t("Load starter examples", "载入多品类预设资产")}
+            </Button>
+            <Button variant="outline" onClick={() => setCreating(true)}>
+              <Plus size={14} />
+              {t("New Asset", "新建资产")}
+            </Button>
+          </div>
+        </section>
+      ) : !filtered.length ? (
+        <section className="surface kb-state-card">
+          <div className="kb-state-icon">
+            <Search size={20} />
+          </div>
+          <strong>{t("No matching assets", "没有匹配的资产")}</strong>
+          <p>
+            {t(
+              "No assets match the current category tab or search keyword.",
+              "当前分类标签或搜索关键词下暂无匹配资产。",
+            )}
+          </p>
+          <div className="kb-state-actions">
+            <Button
+              variant="outline"
+              onClick={() => {
+                setCategoryFilter("all");
+                setQuery("");
+              }}
+            >
+              {t("Clear filters", "清除筛选条件")}
+            </Button>
+          </div>
+        </section>
+      ) : (
+        <div className="kb-assets-split">
+          <section className="surface kb-assets-list-pane" aria-label={t("Reusable assets", "复用资产列表")}>
+            <div className="kb-search-box">
+              <Search size={15} />
+              <input
+                type="text"
+                value={query}
+                placeholder={t("Search assets or tags…", "搜索资产名称或标签…")}
+                onChange={(e) => setQuery(e.target.value)}
+              />
             </div>
-          ) : filtered.length ? (
+
             <div className="kb-asset-items">
               {filtered.map((item) => {
                 const profile = ASSET_CATEGORY_PROFILES[normalizeAssetCategory(item.category)];
@@ -424,21 +510,10 @@ export default function ReusableAssetsPage({
                 );
               })}
             </div>
-          ) : (
-            <div className="kb-empty-pane">
-              <Sparkles size={20} />
-              <span>
-                {t(
-                  "No reusable assets yet. Create one or save from a task board.",
-                  "暂无维度资产，新建或从任务白板「存库」后在此展示。",
-                )}
-              </span>
-            </div>
-          )}
-        </section>
+          </section>
 
-        <section className="surface kb-assets-detail-pane" aria-label={t("Asset dimension cards", "资产维度卡详情")}>
-          {selected && selectedProfile ? (
+          <section className="surface kb-assets-detail-pane" aria-label={t("Asset dimension cards", "资产维度卡详情")}>
+            {selected && selectedProfile ? (
             <div className="kb-detail-body">
               <div className="kb-detail-head">
                 <div className="kb-detail-title-group">
@@ -763,8 +838,9 @@ export default function ReusableAssetsPage({
               <span>{t("Select a reusable asset to inspect its Dimension Cards.", "选择左侧资产以查看维度卡。")}</span>
             </div>
           )}
-        </section>
-      </div>
+          </section>
+        </div>
+      )}
 
       {lightboxCard ? (
         <div

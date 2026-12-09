@@ -108,3 +108,24 @@ def test_reusable_assets_rest_api_flow(client) -> None:
     del_asset = client.delete(f"/reusable-assets/{asset_id}")
     assert del_asset.status_code == 200
     assert client.get(f"/reusable-assets/{asset_id}").status_code == 404
+
+
+def test_seed_examples_endpoint_is_idempotent(client) -> None:
+    first = client.post("/reusable-assets/seed-examples", json={"workspace_project_id": "example"})
+    assert first.status_code == 200, first.text
+    first_assets = first.json()["assets"]
+    assert len(first_assets) == 4
+    categories = {item["category"] for item in first_assets}
+    assert categories == {"product_object", "pet_character", "vehicle_gear", "human_apparel"}
+    for item in first_assets:
+        assert any(card["axis"] == "geometry" and card["uri"] for card in item["cards"])
+
+    # Second call must return the same 4 assets without creating duplicates
+    second = client.post("/reusable-assets/seed-examples", json={"workspace_project_id": "example"})
+    assert second.status_code == 200, second.text
+    second_ids = [item["id"] for item in second.json()["assets"]]
+    assert second_ids == [item["id"] for item in first_assets]
+
+    listed = client.get("/reusable-assets", params={"workspace_project_id": "example", "include_shared": True})
+    assert listed.status_code == 200
+    assert len(listed.json()["assets"]) == 4

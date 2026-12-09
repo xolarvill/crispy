@@ -21,6 +21,7 @@ from app.services.dimension_cards import (
     get_reusable_asset,
     list_category_profiles,
     list_reusable_assets,
+    seed_starter_reusable_assets,
     serialize_dimension_card,
     serialize_reusable_asset,
     update_reusable_asset,
@@ -103,9 +104,26 @@ def _compact_special_mod_text(mods: dict[str, Any]) -> str:
     return " | ".join(parts)[:480]
 
 
+class SeedExamplesRequest(BaseModel):
+    workspace_project_id: str | None = "example"
+
+
 @router.get("/categories")
 def get_categories() -> dict[str, Any]:
     return {"categories": list_category_profiles()}
+
+
+@router.post("/seed-examples")
+def post_seed_examples(
+    payload: SeedExamplesRequest | None = None,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    rows = seed_starter_reusable_assets(
+        db,
+        workspace_project_id=payload.workspace_project_id if payload else "example",
+    )
+    db.commit()
+    return {"assets": [serialize_reusable_asset(row) for row in rows]}
 
 
 @router.get("")

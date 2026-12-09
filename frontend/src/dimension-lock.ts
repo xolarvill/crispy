@@ -670,3 +670,12 @@ export async function attachAssetToTask(
     },
   );
 }
+
+export async function seedStarterReusableAssets(
+  workspaceProjectId?: string,
+): Promise<{ assets: ReusableAssetRecord[] }> {
+  return api<{ assets: ReusableAssetRecord[] }>("/reusable-assets/seed-examples", {
+    method: "POST",
+    body: JSON.stringify({ workspace_project_id: workspaceProjectId || "example" }),
+  });
+}

@@ -70,6 +70,18 @@ def _node() -> Path | None:
     return None
 
 
+def _backend_is_stale(started_at: float, *, root: Path = ROOT) -> bool:
+    """Return True if session timestamp is missing or app/ Python files changed since launch."""
+    if started_at <= 0:
+        return True
+    app_dir = root / "app"
+    if app_dir.is_dir():
+        for path in app_dir.rglob("*.py"):
+            if path.is_file() and path.stat().st_mtime > started_at:
+                return True
+    return False
+
+
 def _dist_is_stale(dist: Path, *, root: Path = ROOT) -> bool:
     """Return True if frontend/dist is missing or older than frontend source files."""
     if not dist.is_file():
@@ -163,7 +175,8 @@ def main() -> int:
 
     existing = _running()
     if existing:
-        if had_dist:
+        started_at = float(_session().get("started_at") or 0)
+        if had_dist and not _backend_is_stale(started_at):
             print(existing)
             if not args.no_open:
                 _open(existing)

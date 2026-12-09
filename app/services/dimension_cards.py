@@ -1333,3 +1333,119 @@ def generate_blueprint_card(
         },
     )
     return card, rendered
+
+
+_STARTER_ASSET_DEFINITIONS: tuple[dict[str, Any], ...] = (
+    {
+        "slug": "nordic-ceramic-mug-12oz",
+        "name": "Nordic Ceramic Mug 12oz",
+        "category": "product_object",
+        "shared": False,
+        "description": "Matte speckled stoneware mug (9.6cm tall × 8.2cm rim) for lifestyle and tabletop hand-scale consistency.",
+        "tags": ["ceramic", "mug", "drinkware", "12oz"],
+        "metric_spec": {
+            "height_cm": 9.6,
+            "diameter_cm": 8.2,
+            "width_cm": 11.4,
+            "depth_cm": 8.2,
+            "handle_side": "right",
+            "scale_anchor": "hand",
+        },
+        "special_modifications": {
+            "wash_notes": "Wash into 1:1 #FFFFFF front + handle side + glaze macro close-up; preserve embossed bottom stamp.",
+            "preserve_details": "Speckled glaze grain, 8.2cm tapered rim, single D-ring handle thickness",
+        },
+    },
+    {
+        "slug": "corgi-mascot-milo",
+        "name": "Corgi Mascot · Milo",
+        "category": "pet_character",
+        "shared": False,
+        "description": "Short-legged Pembroke Corgi brand companion (30cm shoulder) with locked white blaze and sable saddle patches.",
+        "tags": ["pet", "corgi", "mascot", "campaign"],
+        "metric_spec": {
+            "shoulder_cm": 30.0,
+            "body_length_cm": 56.0,
+            "head_cm": 16.0,
+            "leg_ratio": 0.42,
+            "ear_style": "upright",
+        },
+        "special_modifications": {
+            "fusion_rule": "Always fuse Breed Body Proxy (0.42 leg ratio) with Action Posture 2->1 before adding bandana or leash.",
+            "preserve_details": "Asymmetric white muzzle blaze, upright tipped ears, fluffy tricolor ruff",
+        },
+    },
+    {
+        "slug": "folding-bike-x2-16in",
+        "name": "16\" Folding Bike X2",
+        "category": "vehicle_gear",
+        "shared": False,
+        "description": "Compact 16-inch urban commuter bicycle locking exact wheel circularity, wheelbase, and folding hinge frame geometry.",
+        "tags": ["bike", "folding", "commuter", "gear"],
+        "metric_spec": {
+            "wheel_diameter_cm": 40.6,
+            "wheelbase_cm": 92.0,
+            "frame_height_cm": 46.0,
+            "bar_height_cm": 96.0,
+            "saddle_height_cm": 90.0,
+        },
+        "special_modifications": {
+            "wash_notes": "Keep both 16-inch spoked wheels strictly circular and drivetrain side crisp on #FFFFFF.",
+            "preserve_details": "Anodized latch hinge, top-tube stencil logo, tan-wall tire rims",
+        },
+    },
+    {
+        "slug": "studio-model-164cm",
+        "name": "Studio Model · 164cm",
+        "category": "human_apparel",
+        "shared": True,
+        "description": "Shared 164cm editorial studio model preset with 1cm=6.15px floor-anchored body 3-view blueprint for apparel consistency.",
+        "tags": ["model", "164cm", "apparel", "shared"],
+        "metric_spec": deepcopy(HUMAN_BODY_PRESETS["curvy_164"]),
+        "special_modifications": {
+            "fusion_rule": "Mandatory 2->1 fuse of Body Scale 3-View + Pose Mannequin before synthesizing Outfit Ghost-Mannequin + Face Card.",
+            "anti_bleed_clause": "Natural skin warmth only; drape skirt/trouser pleats by fabric weight without grey clay bleed.",
+        },
+    },
+)
+
+
+def seed_starter_reusable_assets(
+    db: Session,
+    *,
+    workspace_project_id: str | None = "example",
+) -> list[ReusableAsset]:
+    """Idempotently create starter Reusable Assets across categories with metric blueprints."""
+    project_scope = (workspace_project_id or "example").strip() or "example"
+    seeded: list[ReusableAsset] = []
+
+    for item in _STARTER_ASSET_DEFINITIONS:
+        scope = None if item["shared"] else project_scope
+        stmt = select(ReusableAsset).where(ReusableAsset.slug == item["slug"])
+        if scope is None:
+            stmt = stmt.where(ReusableAsset.workspace_project_id.is_(None))
+        else:
+            stmt = stmt.where(ReusableAsset.workspace_project_id == scope)
+        asset = db.scalar(stmt)
+        if asset is None:
+            asset = create_reusable_asset(
+                db,
+                {
+                    "workspace_project_id": scope,
+                    "name": item["name"],
+                    "slug": item["slug"],
+                    "category": item["category"],
+                    "description": item["description"],
+                    "metric_spec": deepcopy(item["metric_spec"]),
+                    "special_modifications": deepcopy(item["special_modifications"]),
+                    "tags": list(item["tags"]),
+                },
+            )
+        has_geometry = any(c.axis == "geometry" and c.uri for c in (asset.cards or []))
+        if not has_geometry:
+            generate_blueprint_card(db, asset.id)
+            db.refresh(asset)
+        seeded.append(asset)
+
+    db.flush()
+    return seeded
