@@ -37,157 +37,20 @@ import {
 } from "./dimension-lock";
 import { useI18n } from "./i18n";
 
-function demoAssets(zh: boolean): ReusableAssetRecord[] {
-  return [
-    {
-      id: "demo-mug-1",
-      workspace_project_id: "example",
-      scope: "project",
-      name: zh ? "北欧粗陶马克杯 12oz" : "Nordic Stoneware Mug 12oz",
-      slug: "nordic-stoneware-mug",
-      category: "product_object",
-      description: zh
-        ? "手工釉面陶瓷杯，需在多机位手持与桌面场景中锁定杯身高度与釉面 Logo。"
-        : "Speckled ceramic mug requiring locked proportions and crisp rim logo across scenes.",
-      metric_spec: {
-        shape: "mug",
-        height_cm: 9.5,
-        width_cm: 8.2,
-        depth_cm: 8.2,
-        handle_side: "right",
-        scale_anchor: "hand",
-      },
-      special_modifications: ASSET_CATEGORY_PROFILES.product_object.special_modifications,
-      special_modifications_overrides: {},
-      tags: ["drinkware", "ceramic"],
-      cards: [
-        {
-          id: "demo-card-1",
-          asset_id: "demo-mug-1",
-          axis: "identity",
-          label: zh ? "外观与细节标准卡" : "Surface & Detail Sheet",
-          status: "washed",
-          uri: "/dress.jpg",
-          source_uri: "",
-          prompt_used: "",
-          metric_spec: {},
-          category_overrides: {},
-          sort_order: 0,
-          created_at: null,
-          updated_at: null,
-        },
-        {
-          id: "demo-card-2",
-          asset_id: "demo-mug-1",
-          axis: "geometry",
-          label: zh ? "尺寸比例白模卡" : "Metric Scale Proxy",
-          status: "blueprint",
-          uri: "/silver.jpg",
-          source_uri: "",
-          prompt_used: "",
-          metric_spec: { height_cm: 9.5, width_cm: 8.2 },
-          category_overrides: {},
-          sort_order: 1,
-          created_at: null,
-          updated_at: null,
-        },
-      ],
-      assembly: {
-        category: "product_object",
-        requires_structural_fusion: false,
-        ready: true,
-        ordered_reference_uris: ["/silver.jpg", "/dress.jpg"],
-        ordered_reference_cards: [
-          { id: "demo-card-2", axis: "geometry", label: "Metric Scale Proxy", status: "blueprint", uri: "/silver.jpg" },
-          { id: "demo-card-1", axis: "identity", label: "Surface & Detail Sheet", status: "washed", uri: "/dress.jpg" },
-        ],
-        special_modifications: ASSET_CATEGORY_PROFILES.product_object.special_modifications,
-        warnings: [],
-        fusion_prompt: "",
-        assembly_prompt_scaffold: "",
-      },
-      created_at: null,
-      updated_at: null,
-    },
-    {
-      id: "demo-dog-1",
-      workspace_project_id: null,
-      scope: "shared",
-      name: zh ? "品牌吉祥物 · 短腿柯基 Milo" : "Brand Mascot · Corgi Milo",
-      slug: "corgi-milo",
-      category: "pet_character",
-      description: zh
-        ? "三色彭布罗克柯基，锁定短腿躯干比与胸前白毛斑纹。"
-        : "Tricolor Pembroke Corgi locking short leg-to-torso ratio and white chest blaze.",
-      metric_spec: { shoulder_cm: 28, body_length_cm: 56, leg_ratio: 0.34, ear_style: "upright" },
-      special_modifications: ASSET_CATEGORY_PROFILES.pet_character.special_modifications,
-      special_modifications_overrides: {},
-      tags: ["pet", "mascot"],
-      cards: [],
-      assembly: {
-        category: "pet_character",
-        requires_structural_fusion: false,
-        ready: false,
-        ordered_reference_uris: [],
-        ordered_reference_cards: [],
-        special_modifications: ASSET_CATEGORY_PROFILES.pet_character.special_modifications,
-        warnings: [],
-        fusion_prompt: "",
-        assembly_prompt_scaffold: "",
-      },
-      created_at: null,
-      updated_at: null,
-    },
-    {
-      id: "demo-bike-1",
-      workspace_project_id: "example",
-      scope: "project",
-      name: zh ? "16 寸城市折叠单车 X2" : "16\" Folding City Bike X2",
-      slug: "folding-bike-x2",
-      category: "vehicle_gear",
-      description: zh
-        ? "英伦墨绿涂装，锁死 16 寸小轮径比例、三角车架与头管标贴。"
-        : "British racing green commuter folding bike locking 16-inch wheel ratio and decals.",
-      metric_spec: { wheel_diameter_cm: 40.6, wheelbase_cm: 102, frame_height_cm: 50 },
-      special_modifications: ASSET_CATEGORY_PROFILES.vehicle_gear.special_modifications,
-      special_modifications_overrides: {},
-      tags: ["bike", "mobility"],
-      cards: [],
-      assembly: {
-        category: "vehicle_gear",
-        requires_structural_fusion: false,
-        ready: false,
-        ordered_reference_uris: [],
-        ordered_reference_cards: [],
-        special_modifications: ASSET_CATEGORY_PROFILES.vehicle_gear.special_modifications,
-        warnings: [],
-        fusion_prompt: "",
-        assembly_prompt_scaffold: "",
-      },
-      created_at: null,
-      updated_at: null,
-    },
-  ];
-}
-
 const STATUS_ORDER: DimensionCardStatus[] = ["raw", "blueprint", "washed", "locked"];
 
 export default function ReusableAssetsPage({
   activeProjectId,
-  demo,
   notify,
 }: {
   activeProjectId: string;
-  demo: boolean;
   notify: (text: string) => void;
 }) {
   const { t, locale } = useI18n();
   const zh = locale === "zh";
 
-  const [assets, setAssets] = useState<ReusableAssetRecord[]>(() =>
-    demo ? demoAssets(zh) : [],
-  );
-  const [loading, setLoading] = useState(!demo);
+  const [assets, setAssets] = useState<ReusableAssetRecord[]>([]);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
   const [query, setQuery] = useState("");
@@ -213,12 +76,6 @@ export default function ReusableAssetsPage({
   } | null>(null);
 
   const loadAssets = useCallback(async () => {
-    if (demo) {
-      setAssets(demoAssets(zh));
-      setLoading(false);
-      setError("");
-      return;
-    }
     setLoading(true);
     setError("");
     try {
@@ -232,7 +89,7 @@ export default function ReusableAssetsPage({
     } finally {
       setLoading(false);
     }
-  }, [activeProjectId, demo, zh]);
+  }, [activeProjectId]);
 
   useEffect(() => {
     void loadAssets();
@@ -284,10 +141,6 @@ export default function ReusableAssetsPage({
   async function handleCreateAsset() {
     const clean = newName.trim();
     if (!clean) return;
-    if (demo) {
-      notify(t("Switch to Local API mode to create assets.", "请切换到本地 API 模式后新建资产。"));
-      return;
-    }
     setBusyAction(true);
     try {
       const created = await createReusableAsset({
@@ -308,7 +161,7 @@ export default function ReusableAssetsPage({
   }
 
   async function handleSaveMeta() {
-    if (!selected || demo) return;
+    if (!selected) return;
     setBusyAction(true);
     try {
       const updated = await updateReusableAsset(selected.id, {
@@ -327,10 +180,6 @@ export default function ReusableAssetsPage({
 
   async function handleRenderBlueprint() {
     if (!selected) return;
-    if (demo) {
-      notify(t("Switch to Local API mode to render blueprints.", "请切换到本地 API 模式后再渲染比例底稿。"));
-      return;
-    }
     setBusyAction(true);
     try {
       const res = await generateAssetBlueprint(selected.id, {});
@@ -347,10 +196,6 @@ export default function ReusableAssetsPage({
 
   async function handleCardFileSelected(file: File | undefined) {
     if (!file || !selected || !pendingUploadAxis) return;
-    if (demo) {
-      notify(t("Switch to Local API mode to upload cards.", "请切换到本地 API 模式后上传维度卡。"));
-      return;
-    }
     setBusyAction(true);
     try {
       const fd = new FormData();
@@ -372,7 +217,7 @@ export default function ReusableAssetsPage({
   }
 
   async function handleCycleCardStatus(card: AssetDimensionCardRecord) {
-    if (!selected || demo) return;
+    if (!selected) return;
     const nextStatus = STATUS_ORDER[(STATUS_ORDER.indexOf(card.status) + 1) % STATUS_ORDER.length];
     try {
       const res = await saveDimensionCard(selected.id, {
@@ -389,7 +234,7 @@ export default function ReusableAssetsPage({
   }
 
   async function handleDeleteCard(cardId: string) {
-    if (!selected || demo) return;
+    if (!selected) return;
     try {
       const res = await deleteDimensionCard(selected.id, cardId);
       if (res.asset) {
@@ -401,7 +246,7 @@ export default function ReusableAssetsPage({
   }
 
   async function handleDeleteAsset() {
-    if (!selected || demo) return;
+    if (!selected) return;
     if (
       !window.confirm(
         t(`Delete reusable asset "${selected.name}"?`, `确认删除复用资产「${selected.name}」？`),
@@ -558,7 +403,7 @@ export default function ReusableAssetsPage({
                   >
                     <div className="kb-asset-thumb">
                       {cover ? (
-                        <img src={demo ? cover : boardMediaUrl(cover)} alt={item.name} />
+                        <img src={boardMediaUrl(cover)} alt={item.name} />
                       ) : (
                         <Layers size={16} />
                       )}
@@ -647,7 +492,6 @@ export default function ReusableAssetsPage({
                             #{tag}
                           </span>
                         ))}
-                        {demo ? <span className="kb-pill">{t("Demo data", "演示数据")}</span> : null}
                       </div>
                       {selected.description ? (
                         <p className="kb-detail-summary">{selected.description}</p>
@@ -657,21 +501,19 @@ export default function ReusableAssetsPage({
                 </div>
                 {!editingMeta ? (
                   <div className="kb-detail-actions">
-                    {!demo ? (
-                      <IconButton
-                        icon={Pencil}
-                        label={t("Edit asset info", "编辑资产信息")}
-                        onClick={() => {
-                          setEditName(selected.name);
-                          setEditDesc(selected.description || "");
-                          setEditingMeta(true);
-                        }}
-                      />
-                    ) : null}
+                    <IconButton
+                      icon={Pencil}
+                      label={t("Edit asset info", "编辑资产信息")}
+                      onClick={() => {
+                        setEditName(selected.name);
+                        setEditDesc(selected.description || "");
+                        setEditingMeta(true);
+                      }}
+                    />
                     <IconButton
                       icon={Trash2}
                       label={t("Delete asset", "删除资产")}
-                      disabled={demo || busyAction}
+                      disabled={busyAction}
                       onClick={() => void handleDeleteAsset()}
                     />
                   </div>
@@ -686,7 +528,7 @@ export default function ReusableAssetsPage({
                   </strong>
                   <Button
                     variant="outline"
-                    disabled={demo || busyAction}
+                    disabled={busyAction}
                     onClick={() => void handleRenderBlueprint()}
                   >
                     {busyAction ? <LoaderCircle size={13} className="spin" /> : <Ruler size={13} />}
@@ -723,7 +565,7 @@ export default function ReusableAssetsPage({
                             title={t("Inspect card", "查看大图")}
                           >
                             <img
-                              src={demo ? card.uri : boardMediaUrl(card.uri)}
+                              src={boardMediaUrl(card.uri)}
                               alt={card.label || slot.axis}
                             />
                           </button>
@@ -742,7 +584,6 @@ export default function ReusableAssetsPage({
                                 type="button"
                                 className={`board-asset-status-chip is-${card.status}`}
                                 title={t("Click to cycle status", "点击切换状态")}
-                                disabled={demo}
                                 onClick={() => void handleCycleCardStatus(card)}
                               >
                                 {statusLabel(card.status)}
@@ -751,7 +592,6 @@ export default function ReusableAssetsPage({
                                 type="button"
                                 className="kb-dim-icon-btn"
                                 title={t("Replace image", "替换图片")}
-                                disabled={demo}
                                 onClick={() => {
                                   setPendingUploadAxis({
                                     axis: slot.axis,
@@ -767,7 +607,6 @@ export default function ReusableAssetsPage({
                                 type="button"
                                 className="kb-dim-icon-btn"
                                 title={t("Delete card", "删除卡")}
-                                disabled={demo}
                                 onClick={() => void handleDeleteCard(card.id)}
                               >
                                 <Trash2 size={12} />
@@ -776,7 +615,6 @@ export default function ReusableAssetsPage({
                           ) : (
                             <Button
                               variant="outline"
-                              disabled={demo}
                               onClick={() => {
                                 setPendingUploadAxis({
                                   axis: slot.axis,
@@ -814,7 +652,7 @@ export default function ReusableAssetsPage({
                             title={t("Inspect card", "查看大图")}
                           >
                             <img
-                              src={demo ? card.uri : boardMediaUrl(card.uri)}
+                              src={boardMediaUrl(card.uri)}
                               alt={card.label || card.axis}
                             />
                           </button>
@@ -830,7 +668,6 @@ export default function ReusableAssetsPage({
                             type="button"
                             className={`board-asset-status-chip is-${card.status}`}
                             title={t("Click to cycle status", "点击切换状态")}
-                            disabled={demo}
                             onClick={() => void handleCycleCardStatus(card)}
                           >
                             {statusLabel(card.status)}
@@ -839,7 +676,6 @@ export default function ReusableAssetsPage({
                             type="button"
                             className="kb-dim-icon-btn"
                             title={t("Delete card", "删除卡")}
-                            disabled={demo}
                             onClick={() => void handleDeleteCard(card.id)}
                           >
                             <Trash2 size={12} />
@@ -957,7 +793,7 @@ export default function ReusableAssetsPage({
             </div>
             <div className="kb-lightbox-media">
               <img
-                src={demo ? lightboxCard.uri : boardMediaUrl(lightboxCard.uri)}
+                src={boardMediaUrl(lightboxCard.uri)}
                 alt={lightboxCard.label || lightboxCard.axis}
               />
             </div>

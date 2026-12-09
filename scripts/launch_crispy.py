@@ -70,14 +70,37 @@ def _node() -> Path | None:
     return None
 
 
-def build_frontend() -> bool:
-    """Build frontend/dist when it is missing; returns True when a bundle exists afterwards."""
-    dist = ROOT / "frontend" / "dist" / "index.html"
-    if dist.is_file():
+def _dist_is_stale(dist: Path, *, root: Path = ROOT) -> bool:
+    """Return True if frontend/dist is missing or older than frontend source files."""
+    if not dist.is_file():
+        return True
+    dist_mtime = dist.stat().st_mtime
+    frontend_dir = root / "frontend"
+    watched_files = [
+        frontend_dir / "index.html",
+        frontend_dir / "package.json",
+    ]
+    for path in watched_files:
+        if path.is_file() and path.stat().st_mtime > dist_mtime:
+            return True
+    src_dir = frontend_dir / "src"
+    if src_dir.is_dir():
+        for path in src_dir.rglob("*"):
+            if path.is_file() and path.stat().st_mtime > dist_mtime:
+                return True
+    return False
+
+
+def build_frontend(*, root: Path = ROOT) -> bool:
+    """Build frontend/dist when missing or stale; returns True when a bundle exists afterwards."""
+    dist = root / "frontend" / "dist" / "index.html"
+    if not _dist_is_stale(dist, root=root):
         return True
     node = _node()
-    vite = ROOT / "frontend" / "node_modules" / "vite" / "bin" / "vite.js"
+    vite = root / "frontend" / "node_modules" / "vite" / "bin" / "vite.js"
     if node is None or not vite.is_file():
+        if dist.is_file():
+            return True
         print(
             "frontend/dist is missing. Install Node.js and pnpm, then run "
             "`cd frontend && pnpm install --frozen-lockfile && pnpm run build`, "
@@ -86,7 +109,12 @@ def build_frontend() -> bool:
         )
         return False
     print("Building frontend/dist")
-    result = subprocess.run([str(node), str(vite), "build"], cwd=ROOT / "frontend")
+    prepare_script = root / "frontend" / "scripts" / "prepare-video-editor.mjs"
+    if prepare_script.is_file():
+        prep = subprocess.run([str(node), str(prepare_script)], cwd=root / "frontend")
+        if prep.returncode != 0:
+            return False
+    result = subprocess.run([str(node), str(vite), "build"], cwd=root / "frontend")
     return result.returncode == 0 and dist.is_file()
 
 
@@ -124,20 +152,23 @@ def main() -> int:
     args = parser.parse_args()
 
     port = args.port
+    had_dist = (ROOT / "frontend" / "dist" / "index.html").is_file()
     if args.foreground:
         if not args.no_build:
             build_frontend()
         os.execv(_server_command(port)[0], _server_command(port))
 
-    existing = _running()
-    if existing:
-        print(existing)
-        if not args.no_open:
-            _open(existing)
-        return 0
-
     if not args.no_build and not build_frontend():
         return 1
+
+    existing = _running()
+    if existing:
+        if had_dist:
+            print(existing)
+            if not args.no_open:
+                _open(existing)
+            return 0
+        stop()
 
     port = _free_port(port)
     RUNTIME.mkdir(parents=True, exist_ok=True)

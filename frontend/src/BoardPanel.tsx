@@ -21,11 +21,11 @@ import type { Run } from "./data";
 
 export function BoardPanel({
   run,
-  demo,
+  demo = false,
   notify,
 }: {
   run: Run;
-  demo: boolean;
+  demo?: boolean;
   notify?: (message: string) => void;
 }) {
   const { t } = useI18n();
@@ -102,12 +102,6 @@ export function BoardPanel({
               "指令白板需要连接真实任务数据。",
             )}
           </p>
-          <span>
-            {t(
-              "Switch this page to live mode (?mode=live) to annotate a run.",
-              "把页面切换到实时模式（?mode=live）即可标注任务。",
-            )}
-          </span>
         </div>
       ) : loading ? (
         <div className="board-panel-empty">

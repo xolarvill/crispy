@@ -36,7 +36,6 @@ import { BrandCreativeStudio, type StudioTarget } from "./BrandCreativeStudio";
 import { NewTaskModal } from "./NewTaskModal";
 import { TaskWorkspace } from "./TaskWorkspace";
 import {
-  demoTasks,
   fetchTask,
   fetchTasks,
   HARNESS_STATUS_ORDER,
@@ -95,13 +94,10 @@ export default function App() {
     const query = new URLSearchParams(location.hash.split("?")[1]);
     return query.get("video") && query.get("run") ? { projectId: query.get("video")!, runId: query.get("run")! } : null;
   });
-  const [path, setPath] = useState(route),
-    [demo, setDemo] = useState(
-      () => new URLSearchParams(location.search).get("mode") !== "live",
-    );
-  const [tasks, setTasks] = useState<TaskSummary[]>(() => (demo ? demoTasks(locale) : [])),
+  const [path, setPath] = useState(route);
+  const [tasks, setTasks] = useState<TaskSummary[]>([]),
     [detail, setDetail] = useState<TaskSummary | null>(null),
-    [loading, setLoading] = useState(!demo),
+    [loading, setLoading] = useState(true),
     [detailLoading, setDetailLoading] = useState(false),
     [error, setError] = useState("");
   const [revision, setRevision] = useState(0),
@@ -147,20 +143,20 @@ export default function App() {
               tItem.task_code.toLowerCase() === selectedLower,
           );
   const viewKey = operation
-    ? `operation:${operation}:${demo}`
+    ? `operation:${operation}`
     : isShops
-      ? `shops:${demo}`
+      ? "shops"
       : isModels
-        ? `models:${demo}`
+        ? "models"
         : isInspirations
-          ? `inspirations:${demo}`
+          ? "inspirations"
           : isNew
-            ? `new:${demo}`
+            ? "new"
             : selectedId
-              ? `task:${selectedId}:${demo}`
+              ? `task:${selectedId}`
               : isAssets
-                ? `assets:${demo}`
-                : `tasks:${demo}`;
+                ? "assets"
+                : "tasks";
   useEffect(() => {
     const update = () => {
       setPath(route());
@@ -254,20 +250,6 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [toast]);
   useEffect(() => {
-    if (demo) {
-      setWorkspaceProjects([
-        {
-          id: "example",
-          name: t("Example Shop", "示例店铺"),
-          is_example: true,
-          active: true,
-          valid_state: true,
-        },
-      ]);
-      setActiveProjectId("example");
-      setProjectCreateOpen(false);
-      return;
-    }
     const controller = new AbortController();
     api<{ active_project_id: string | null; projects: WorkspaceProject[] }>(
       "/workspace-projects",
@@ -282,9 +264,9 @@ export default function App() {
         // Keep existing state if the project endpoint is unavailable.
       });
     return () => controller.abort();
-  }, [demo, locale]);
+  }, [locale]);
   useEffect(() => {
-    if (demo || isShops || isModels || isInspirations || operation) {
+    if (isShops || isModels || isInspirations || operation) {
       setLoading(false);
       return;
     }
@@ -304,9 +286,9 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [demo, revision, isShops, isModels, isInspirations, operation]);
+  }, [revision, isShops, isModels, isInspirations, operation]);
   useEffect(() => {
-    if (demo || isShops || isModels || isInspirations || operation) return;
+    if (isShops || isModels || isInspirations || operation) return;
     let queued: number | undefined;
     const bump = () => {
       if (!document.hidden) setRevision((r) => r + 1);
@@ -338,12 +320,12 @@ export default function App() {
       document.removeEventListener("visibilitychange", onVisible);
       window.clearInterval(fallback);
     };
-  }, [demo, isShops, isModels, isInspirations, operation]);
+  }, [isShops, isModels, isInspirations, operation]);
   useEffect(() => {
     setDetail(null);
-  }, [selectedId, demo]);
+  }, [selectedId]);
   useEffect(() => {
-    if (demo || !selectedId) {
+    if (!selectedId) {
       setDetailLoading(false);
       return;
     }
@@ -362,7 +344,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [selectedId, demo, revision]);
+  }, [selectedId, revision]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "k") {
@@ -380,23 +362,6 @@ export default function App() {
     );
     return () => cancelAnimationFrame(frame);
   }, [path]);
-  function switchMode(value: string) {
-    setPreview(null);
-    setSettingsOpen(false);
-    const next = value === "demo";
-    setDemo(next);
-    setTasks(next ? demoTasks(locale) : []);
-    setDetail(null);
-    setError("");
-    history.replaceState(
-      null,
-      "",
-      `${location.pathname}?mode=${value}${location.hash}`,
-    );
-    if (isShops)
-      go(path.startsWith("/shops/shared") ? "/shops/shared" : "/shops");
-    else if (selectedId || isNew) go("/tasks");
-  }
   function navigate(next: string) {
     setFilter("all");
     setQuery("");
@@ -405,14 +370,6 @@ export default function App() {
   }
   async function switchProject(nextId: string) {
     if (!nextId || nextId === activeProjectId) return;
-    if (demo) {
-      setActiveProjectId(nextId);
-      setWorkspaceProjects((prev) =>
-        prev.map((p) => ({ ...p, active: p.id === nextId })),
-      );
-      setToast(t(`Switched project to ${nextId}`, `已切换项目：${nextId}`));
-      return;
-    }
     setProjectBusy(true);
     try {
       const data = await api<{
@@ -437,27 +394,6 @@ export default function App() {
     const id = newProjectId.trim().toLowerCase();
     if (!id) return;
     const displayName = newProjectName.trim() || id;
-    if (demo) {
-      const item: WorkspaceProject = {
-        id,
-        name: displayName,
-        shop_name: newProjectShop.trim(),
-        active: true,
-        valid_state: true,
-      };
-      setWorkspaceProjects((prev) => [
-        ...prev.filter((p) => p.id !== id).map((p) => ({ ...p, active: false })),
-        item,
-      ]);
-      setActiveProjectId(id);
-      setNewProjectId("");
-      setNewProjectName("");
-      setNewProjectShop("");
-      setProjectCreateOpen(false);
-      setProjectMenuOpen(false);
-      setToast(t(`Created demo project ${id}`, `已创建演示项目：${id}`));
-      return;
-    }
     setProjectBusy(true);
     try {
       const data = await api<{
@@ -487,9 +423,6 @@ export default function App() {
       setProjectBusy(false);
     }
   }
-  useEffect(() => {
-    if (demo) setTasks(demoTasks(locale));
-  }, [locale, demo]);
   const visible = tasks.filter(
     (item) =>
       (filter === "all" ||
@@ -755,9 +688,6 @@ export default function App() {
                   <SlidersHorizontal size={16} />
                   {t("Settings", "设置")}
                 </span>
-                <span className="sidebar-settings-value">
-                  {demo ? t("Demo", "演示") : t("Live", "本地")}
-                </span>
                 <motion.span
                   className="sidebar-settings-chevron"
                   animate={{ rotate: settingsOpen ? 90 : 0 }}
@@ -796,20 +726,6 @@ export default function App() {
                         <span>{t("Language", "语言")}</span>
                         <LocaleSwitch />
                       </div>
-                      <label className="sidebar-setting">
-                        <span>{t("Data mode", "数据模式")}</span>
-                        <select
-                          value={demo ? "demo" : "live"}
-                          onChange={(e) => switchMode(e.target.value)}
-                        >
-                          <option value="demo">
-                            {t("Demo data", "演示数据")}
-                          </option>
-                          <option value="live">
-                            {t("Local API", "本地 API")}
-                          </option>
-                        </select>
-                      </label>
                     </div>
                   </motion.div>
                 )}
@@ -882,32 +798,28 @@ export default function App() {
             )}
             {operation ? (
               <OperationsPage
-                key={`${operation}-${demo}`}
+                key={operation}
                 section={operation}
-                demo={demo}
+                demo={false}
               />
             ) : isShops ? (
               <ShopsPage
-                key={demo ? "demo" : "live"}
                 path={path}
-                demo={demo}
+                demo={false}
                 notify={setToast}
               />
             ) : isModels ? (
               <MediaModelsPage
-                key={demo ? "demo" : "live"}
-                demo={demo}
+                demo={false}
                 notify={setToast}
               />
             ) : isInspirations ? (
               <InspirationsPage
-                key={demo ? "demo" : "live"}
-                demo={demo}
                 notify={setToast}
               />
             ) : isNew ? (
               <NewTaskModal
-                demo={demo}
+                demo={false}
                 activeProjectId={activeProjectId}
                 activeProjectName={
                   workspaceProjects.find((p) => p.id === activeProjectId)?.name
@@ -919,9 +831,7 @@ export default function App() {
                   setFilter("all");
                   setQuery("");
                   setToast(
-                    demo
-                      ? t(`Demo task ${created.task_code} created`, `已创建演示任务 ${created.task_code}`)
-                      : t(`Task ${created.task_code} ready`, `已创建任务 ${created.task_code}`),
+                    t(`Task ${created.task_code} ready`, `已创建任务 ${created.task_code}`),
                   );
                   go(`/tasks/${created.task_code || created.id}`);
                 }}
@@ -930,7 +840,7 @@ export default function App() {
               current ? (
                 <TaskWorkspace
                   task={current}
-                  demo={demo}
+                  demo={false}
                   refreshKey={revision}
                   notify={setToast}
                   onTaskUpdated={(updated) => {
@@ -939,11 +849,7 @@ export default function App() {
                       rows.map((row) => (row.id === updated.id ? updated : row)),
                     );
                   }}
-                  onRefresh={() =>
-                    demo
-                      ? setToast(t("Demo data is active", "当前为演示数据"))
-                      : setRevision((r) => r + 1)
-                  }
+                  onRefresh={() => setRevision((r) => r + 1)}
                   onOpenPreview={(run, media, trigger, options) =>
                     setPreview({ run, media, trigger, options })
                   }
@@ -1005,7 +911,6 @@ export default function App() {
                 {isAssets && assetsSubTab === "kb" ? (
                   <ReusableAssetsPage
                     activeProjectId={activeProjectId}
-                    demo={demo}
                     notify={setToast}
                   />
                 ) : (
@@ -1066,11 +971,7 @@ export default function App() {
                         icon={RefreshCw}
                         label={t("Refresh list", "刷新列表")}
                         disabled={loading}
-                        onClick={() =>
-                          demo
-                            ? setToast(t("Demo data is active", "当前为演示数据"))
-                            : setRevision((r) => r + 1)
-                        }
+                        onClick={() => setRevision((r) => r + 1)}
                       />
                     </div>
                   </div>
@@ -1088,13 +989,13 @@ export default function App() {
                             {cover ? (
                               cover.kind === "video" ? (
                                 <video
-                                  src={mediaUrl(cover.uri, demo)}
+                                  src={mediaUrl(cover.uri, false)}
                                   muted
                                   preload="metadata"
                                 />
                               ) : (
                                 <img
-                                  src={mediaUrl(cover.uri, demo)}
+                                  src={mediaUrl(cover.uri, false)}
                                   alt={item.title || code}
                                   loading="lazy"
                                 />
@@ -1190,7 +1091,7 @@ export default function App() {
                                 <td className="task-media-column">
                                   <RunMediaStrip
                                     run={compat}
-                                    demo={demo}
+                                    demo={false}
                                     open={(run, media, trigger) =>
                                       setPreview({ run, media, trigger })
                                     }
@@ -1281,7 +1182,7 @@ export default function App() {
             run={preview.run}
             initial={preview.media}
             trigger={preview.trigger}
-            demo={demo}
+            demo={false}
             complete={preview.options?.complete}
             onSelect={preview.options?.onSelect}
             notify={setToast}

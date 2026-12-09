@@ -447,7 +447,7 @@ export default function VideoStudio({
                 onClick={() =>
                   perform(async () => {
                     await navigator.clipboard.writeText(
-                      `Crispy video project ${project!.id}\nRun: ${project!.run_id}\nRead get_video_project before editing. Times are microseconds; preserve human edits.\n${window.location.origin}/?mode=live#/assets?video=${project!.id}&run=${project!.run_id}`,
+                      `Crispy video project ${project!.id}\nRun: ${project!.run_id}\nRead get_video_project before editing. Times are microseconds; preserve human edits.\n${window.location.origin}/#/assets?video=${project!.id}&run=${project!.run_id}`,
                     );
                     notify?.(
                       t("Agent handoff copied", "已复制给 agent 的工程信息"),
