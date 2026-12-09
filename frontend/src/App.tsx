@@ -50,6 +50,7 @@ import InspirationsPage from "./InspirationsPage";
 import OperationsPage from "./OperationsPage";
 import ShopsPage from "./ShopsPage";
 import MediaModelsPage from "./MediaModelsPage";
+import ReusableAssetsPage from "./ReusableAssetsPage";
 import { AnimatedSelection, PolishedAsset, TabPanel } from "./components/polish";
 import { Breadcrumb, IconButton } from "./components/console-controls";
 import { go } from "./navigation";
@@ -105,6 +106,7 @@ export default function App() {
     [error, setError] = useState("");
   const [revision, setRevision] = useState(0),
     [filter, setFilter] = useState("all"),
+    [assetsSubTab, setAssetsSubTab] = useState<"kb" | "media">("kb"),
     [query, setQuery] = useState(""),
     [toast, setToast] = useState(""),
     [mobileNav, setMobileNav] = useState(false),
@@ -969,11 +971,45 @@ export default function App() {
                   <p className="page-title" tabIndex={-1}>
                     {isAssets ? t("Product assets", "产品素材") : t("Tasks", "任务")}
                   </p>
-                  <Button onClick={() => go("/new")}>
-                    <Plus size={15} />
-                    {t("New task", "新建任务")}
-                  </Button>
+                  <div className="resource-header-actions">
+                    {isAssets ? (
+                      <div className="assets-mode-switch" role="group" aria-label={t("Assets view", "素材视图")}>
+                        <AnimatedSelection active={assetsSubTab}>
+                          <button
+                            type="button"
+                            data-selection-id="kb"
+                            aria-pressed={assetsSubTab === "kb"}
+                            className={assetsSubTab === "kb" ? "active" : ""}
+                            onClick={() => setAssetsSubTab("kb")}
+                          >
+                            {t("Asset Cards KB", "资产维度库")}
+                          </button>
+                          <button
+                            type="button"
+                            data-selection-id="media"
+                            aria-pressed={assetsSubTab === "media"}
+                            className={assetsSubTab === "media" ? "active" : ""}
+                            onClick={() => setAssetsSubTab("media")}
+                          >
+                            {t("Task Media", "任务素材")}
+                          </button>
+                        </AnimatedSelection>
+                      </div>
+                    ) : null}
+                    <Button onClick={() => go("/new")}>
+                      <Plus size={15} />
+                      {t("New task", "新建任务")}
+                    </Button>
+                  </div>
                 </div>
+                {isAssets && assetsSubTab === "kb" ? (
+                  <ReusableAssetsPage
+                    activeProjectId={activeProjectId}
+                    demo={demo}
+                    notify={setToast}
+                  />
+                ) : (
+                <>
                 <div
                   className="resource-tabs"
                   role="group"
@@ -1232,6 +1268,8 @@ export default function App() {
                   </div>
                   </section>
                 </TabPanel>
+                </>
+                )}
               </>
             )}
             </motion.div>
