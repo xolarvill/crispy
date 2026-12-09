@@ -7,13 +7,16 @@
  * freehand drawings use tldraw's own shapes and are mapped back to plain
  * document nodes when the board is saved.
  */
-import { useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ArrowLeftRight, ChevronDown, FolderSearch, Layers, Plus, Save, AlertTriangle, X } from "lucide-react";
 import {
   BaseBoxShapeTool,
   BaseBoxShapeUtil,
   HTMLContainer,
   T,
+  resizeBox,
   type Editor,
+  type TLResizeInfo,
   type TLShape,
 } from "tldraw";
 import {
@@ -24,12 +27,43 @@ import {
   type BoardRole,
   type BriefSection,
 } from "./boards";
+import {
+  OUTPUT_ASPECT_RATIOS,
+  OUTPUT_CHANNEL_PRESETS,
+  clampPixel,
+  coerceResolutionForMedia,
+  detectAspectRatio,
+  dimensionsForRatioAndTier,
+  findPresetMatch,
+  formatOutputSpecSummary,
+  mergeOutputSpecIntoFields,
+  parseOutputSpecFromFields,
+  resolutionTiersForMedia,
+  scaleDimensionsToTier,
+  type AspectRatioKey,
+  type OutputMediaType,
+  type OutputSpecState,
+} from "./output-spec";
+import {
+  ASSET_CATEGORY_PROFILES,
+  computeAssemblyStatus,
+  defaultSlotsForCategory,
+  formatAssetLockSummary,
+  mergeAssetLockIntoFields,
+  normalizeAssetCategory,
+  normalizeCardStatus,
+  parseAssetLockFromFields,
+  type AssetCategory,
+  type AssetLockState,
+  type DimensionCardStatus,
+} from "./dimension-lock";
 import { currentLocale } from "./i18n";
 
 export const ASSET_SHAPE = "board-asset" as const;
 export const REGION_SHAPE = "board-region" as const;
 export const STAGE_SHAPE = "board-stage" as const;
 export const BRIEF_SHAPE = "board-brief" as const;
+export const BRIEF_CARD_WIDTH = 400;
 export const REGION_TOOL = "board-region-tool" as const;
 
 export type BoardMeta = {
@@ -286,6 +320,7 @@ const BRIEF_SECTION_LABELS: Record<BriefSection, { en: string; zh: string }> = {
   constraints: { en: "Constraints", zh: "约束" },
   copy: { en: "Copy", zh: "文案" },
   references: { en: "References", zh: "参考" },
+  asset_lock: { en: "Asset Lock", zh: "资产维度锁" },
   custom: { en: "Brief", zh: "需求" },
 };
 
@@ -313,6 +348,17 @@ export const briefShapeProps = {
   fieldsJson: T.string,
 };
 
+const RATIO_GLYPH_SIZE: Record<AspectRatioKey, { w: number; h: number }> = {
+  "1:1": { w: 9, h: 9 },
+  "4:5": { w: 8, h: 10 },
+  "3:4": { w: 7.5, h: 10 },
+  "16:9": { w: 12, h: 7 },
+  "9:16": { w: 7, h: 12 },
+  "3:2": { w: 11, h: 7.5 },
+  "21:9": { w: 13, h: 5.5 },
+  custom: { w: 9, h: 9 },
+};
+
 function BriefCardContent({
   editor,
   shape,
@@ -326,8 +372,29 @@ function BriefCardContent({
   const zh = currentLocale() === "zh";
   const sectionMeta = BRIEF_SECTION_LABELS[section] ?? BRIEF_SECTION_LABELS.custom;
   const fields = parseBriefFields(fieldsJson);
+  const isDeliverables = section === "deliverables";
+  const isAssetLock = section === "asset_lock";
+  const parsedOutput = isDeliverables ? parseOutputSpecFromFields(fields) : null;
+  const parsedAssetLock = isAssetLock ? parseAssetLockFromFields(fields, zh) : null;
+  const displayFields = parsedOutput
+    ? parsedOutput.extraFields
+    : parsedAssetLock
+      ? parsedAssetLock.extraFields
+      : fields;
+  const [widthDraft, setWidthDraft] = useState(
+    parsedOutput ? String(parsedOutput.spec.width) : "1920",
+  );
+  const [heightDraft, setHeightDraft] = useState(
+    parsedOutput ? String(parsedOutput.spec.height) : "1080",
+  );
   const bodyRef = useRef<HTMLDivElement>(null);
   const notesRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (!parsedOutput) return;
+    setWidthDraft(String(parsedOutput.spec.width));
+    setHeightDraft(String(parsedOutput.spec.height));
+  }, [parsedOutput?.spec.width, parsedOutput?.spec.height]);
 
   const stopPointer = (event: React.PointerEvent) => {
     event.stopPropagation();
@@ -342,6 +409,101 @@ function BriefCardContent({
       props: next,
     });
   };
+  const patchExtraFields = (nextExtra: BoardBriefField[]) => {
+    const merged = parsedOutput
+      ? mergeOutputSpecIntoFields(parsedOutput.spec, nextExtra)
+      : parsedAssetLock
+        ? mergeAssetLockIntoFields(parsedAssetLock.state, nextExtra)
+        : nextExtra;
+    patchProps({ fieldsJson: JSON.stringify(merged) });
+  };
+  const updateAssetLock = (nextState: AssetLockState) => {
+    if (!parsedAssetLock) return;
+    patchProps({
+      fieldsJson: JSON.stringify(
+        mergeAssetLockIntoFields(nextState, parsedAssetLock.extraFields),
+      ),
+    });
+  };
+  const dispatchAssetLockAction = (action: "pick" | "promote") => {
+    if (!parsedAssetLock) return;
+    window.dispatchEvent(
+      new CustomEvent("crispy:asset-lock-action", {
+        detail: {
+          action,
+          shapeId: shape.id,
+          title,
+          body,
+          state: parsedAssetLock.state,
+        },
+      }),
+    );
+  };
+  const assetAssembly = parsedAssetLock
+    ? computeAssemblyStatus(parsedAssetLock.state)
+    : null;
+  const assetProfile = parsedAssetLock
+    ? ASSET_CATEGORY_PROFILES[parsedAssetLock.state.category]
+    : null;
+  const updateOutputSpec = (nextSpec: OutputSpecState) => {
+    if (!parsedOutput) return;
+    setWidthDraft(String(nextSpec.width));
+    setHeightDraft(String(nextSpec.height));
+    patchProps({
+      fieldsJson: JSON.stringify(
+        mergeOutputSpecIntoFields(nextSpec, parsedOutput.extraFields),
+      ),
+    });
+  };
+  const applyCustomDimensions = (rawW: number, rawH: number) => {
+    if (!parsedOutput) return;
+    const width = clampPixel(rawW);
+    const height = clampPixel(rawH);
+    const ratio = detectAspectRatio(width, height);
+    const mediaType = parsedOutput.spec.mediaType;
+    const preset = findPresetMatch({
+      mediaType,
+      ratio,
+      resolution: parsedOutput.spec.resolution,
+      width,
+      height,
+    });
+    updateOutputSpec({
+      mediaType,
+      preset,
+      ratio,
+      resolution: parsedOutput.spec.resolution,
+      width,
+      height,
+    });
+  };
+  const switchMediaType = (nextMedia: OutputMediaType) => {
+    if (!parsedOutput || parsedOutput.spec.mediaType === nextMedia) return;
+    const nextRes = coerceResolutionForMedia(parsedOutput.spec.resolution, nextMedia);
+    const dims =
+      parsedOutput.spec.ratio === "custom"
+        ? scaleDimensionsToTier(
+            parsedOutput.spec.width,
+            parsedOutput.spec.height,
+            nextRes,
+            nextMedia,
+          )
+        : dimensionsForRatioAndTier(parsedOutput.spec.ratio, nextRes, nextMedia);
+    updateOutputSpec({
+      mediaType: nextMedia,
+      preset: findPresetMatch({
+        mediaType: nextMedia,
+        ratio: parsedOutput.spec.ratio,
+        resolution: nextRes,
+        width: dims.width,
+        height: dims.height,
+      }),
+      ratio: parsedOutput.spec.ratio,
+      resolution: nextRes,
+      width: dims.width,
+      height: dims.height,
+    });
+  };
 
   useLayoutEffect(() => {
     const bodyEl = bodyRef.current;
@@ -351,7 +513,7 @@ function BriefCardContent({
     const bodyOverflow = Math.max(0, bodyEl.scrollHeight - bodyEl.clientHeight);
     const overflow = Math.max(notesOverflow, bodyOverflow);
     if (overflow > 2) {
-      const targetH = Math.min(760, Math.ceil(shape.props.h + overflow + 6));
+      const targetH = Math.min(820, Math.ceil(shape.props.h + overflow + 6));
       if (targetH > shape.props.h + 2) {
         editor.updateShape({
           id: shape.id,
@@ -361,6 +523,9 @@ function BriefCardContent({
       }
     }
   }, [body, fieldsJson, title, shape.id, w, editor]);
+
+  const imagePresets = OUTPUT_CHANNEL_PRESETS.filter((p) => p.mediaType === "image");
+  const videoPresets = OUTPUT_CHANNEL_PRESETS.filter((p) => p.mediaType === "video");
 
   return (
     <HTMLContainer
@@ -372,7 +537,18 @@ function BriefCardContent({
         <span className="board-brief-pill">
           {zh ? sectionMeta.zh : sectionMeta.en}
         </span>
-        {agent ? <span className="board-brief-agent">A</span> : null}
+        <div className="board-brief-header-right">
+          {parsedOutput ? (
+            <span className="board-brief-spec-summary">
+              {formatOutputSpecSummary(parsedOutput.spec)}
+            </span>
+          ) : parsedAssetLock ? (
+            <span className="board-brief-spec-summary">
+              {formatAssetLockSummary(parsedAssetLock.state, zh)}
+            </span>
+          ) : null}
+          {agent ? <span className="board-brief-agent">A</span> : null}
+        </div>
       </div>
       <div
         ref={bodyRef}
@@ -380,17 +556,521 @@ function BriefCardContent({
         onPointerDown={stopPointer}
         onKeyDown={stopKey}
       >
-        <input
-          type="text"
-          className="board-brief-title"
-          value={title}
-          maxLength={120}
-          placeholder={zh ? "卡片标题" : "Card title"}
-          onChange={(event) => patchProps({ title: event.target.value })}
-        />
-        {fields.length > 0 && (
+        <div className="board-brief-title-row">
+          <input
+            type="text"
+            className="board-brief-title"
+            value={title}
+            maxLength={120}
+            placeholder={zh ? "卡片标题" : "Card title"}
+            onChange={(event) => patchProps({ title: event.target.value })}
+          />
+          {parsedOutput ? (
+            <div
+              className="board-media-toggle"
+              role="group"
+              aria-label={zh ? "输出类型" : "Media type"}
+            >
+              {(["image", "video"] as const).map((kind) => {
+                const active = parsedOutput.spec.mediaType === kind;
+                return (
+                  <button
+                    key={kind}
+                    type="button"
+                    className={`board-media-pill${active ? " is-active" : ""}`}
+                    aria-pressed={active}
+                    onClick={() => switchMediaType(kind)}
+                  >
+                    {kind === "image" ? (zh ? "图片" : "Image") : zh ? "视频" : "Video"}
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+        </div>
+        {parsedOutput ? (
+          <div className="board-output-spec">
+            <div className="board-preset-select-wrap">
+              <select
+                aria-label={zh ? "场景预设" : "Output preset"}
+                value={parsedOutput.spec.preset}
+                onChange={(event) => {
+                  const key = event.target.value;
+                  const found = OUTPUT_CHANNEL_PRESETS.find((item) => item.key === key);
+                  if (found) {
+                    updateOutputSpec({
+                      mediaType: found.mediaType,
+                      preset: found.key,
+                      ratio: found.ratio,
+                      resolution: found.resolution,
+                      width: found.width,
+                      height: found.height,
+                    });
+                  } else {
+                    updateOutputSpec({
+                      ...parsedOutput.spec,
+                      preset: "custom",
+                    });
+                  }
+                }}
+              >
+                <optgroup label={zh ? "图片尺寸" : "Image"}>
+                  {imagePresets.map((preset) => (
+                    <option key={preset.key} value={preset.key}>
+                      {zh ? preset.labelZh : preset.labelEn}
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label={zh ? "视频尺寸" : "Video"}>
+                  {videoPresets.map((preset) => (
+                    <option key={preset.key} value={preset.key}>
+                      {zh ? preset.labelZh : preset.labelEn}
+                    </option>
+                  ))}
+                </optgroup>
+                <option value="custom">{zh ? "自定义尺寸" : "Custom size"}</option>
+              </select>
+              <ChevronDown size={13} className="board-preset-chevron" aria-hidden="true" />
+            </div>
+
+            <div className="board-ratio-grid" role="group" aria-label={zh ? "画幅比例" : "Aspect ratio"}>
+              {OUTPUT_ASPECT_RATIOS.map((ratioKey) => {
+                const active = parsedOutput.spec.ratio === ratioKey;
+                const glyph = RATIO_GLYPH_SIZE[ratioKey];
+                return (
+                  <button
+                    key={ratioKey}
+                    type="button"
+                    className={`board-ratio-chip${active ? " is-active" : ""}`}
+                    aria-pressed={active}
+                    onClick={() => {
+                      if (ratioKey === "custom") {
+                        updateOutputSpec({
+                          ...parsedOutput.spec,
+                          ratio: "custom",
+                          preset: "custom",
+                        });
+                        return;
+                      }
+                      const dims = dimensionsForRatioAndTier(
+                        ratioKey,
+                        parsedOutput.spec.resolution,
+                        parsedOutput.spec.mediaType,
+                      );
+                      updateOutputSpec({
+                        mediaType: parsedOutput.spec.mediaType,
+                        preset: findPresetMatch({
+                          mediaType: parsedOutput.spec.mediaType,
+                          ratio: ratioKey,
+                          resolution: parsedOutput.spec.resolution,
+                          width: dims.width,
+                          height: dims.height,
+                        }),
+                        ratio: ratioKey,
+                        resolution: parsedOutput.spec.resolution,
+                        width: dims.width,
+                        height: dims.height,
+                      });
+                    }}
+                  >
+                    <span
+                      className={`board-ratio-glyph${ratioKey === "custom" ? " is-custom" : ""}`}
+                      style={{ width: glyph.w, height: glyph.h }}
+                      aria-hidden="true"
+                    />
+                    <span>{ratioKey === "custom" ? (zh ? "自定义" : "Custom") : ratioKey}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="board-output-bottom-row">
+              <div className="board-res-group" role="group" aria-label={zh ? "分辨率档位" : "Resolution"}>
+                {resolutionTiersForMedia(parsedOutput.spec.mediaType).map((tier) => {
+                  const active = parsedOutput.spec.resolution === tier;
+                  return (
+                    <button
+                      key={tier}
+                      type="button"
+                      className={`board-res-pill${active ? " is-active" : ""}`}
+                      aria-pressed={active}
+                      onClick={() => {
+                        const dims =
+                          parsedOutput.spec.ratio === "custom"
+                            ? scaleDimensionsToTier(
+                                parsedOutput.spec.width,
+                                parsedOutput.spec.height,
+                                tier,
+                                parsedOutput.spec.mediaType,
+                              )
+                            : dimensionsForRatioAndTier(
+                                parsedOutput.spec.ratio,
+                                tier,
+                                parsedOutput.spec.mediaType,
+                              );
+                        updateOutputSpec({
+                          mediaType: parsedOutput.spec.mediaType,
+                          preset: findPresetMatch({
+                            mediaType: parsedOutput.spec.mediaType,
+                            ratio: parsedOutput.spec.ratio,
+                            resolution: tier,
+                            width: dims.width,
+                            height: dims.height,
+                          }),
+                          ratio: parsedOutput.spec.ratio,
+                          resolution: tier,
+                          width: dims.width,
+                          height: dims.height,
+                        });
+                      }}
+                    >
+                      {tier}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="board-dim-compound">
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  aria-label={zh ? "输出宽度（像素）" : "Output width in pixels"}
+                  value={widthDraft}
+                  onChange={(event) => {
+                    const digits = event.target.value.replace(/[^\d]/g, "");
+                    setWidthDraft(digits);
+                    const nextW = Number(digits);
+                    if (Number.isFinite(nextW) && nextW >= 64 && nextW <= 8192) {
+                      applyCustomDimensions(nextW, parsedOutput.spec.height);
+                    }
+                  }}
+                  onBlur={() => {
+                    const nextW = Number(widthDraft);
+                    applyCustomDimensions(
+                      Number.isFinite(nextW) && nextW > 0 ? nextW : parsedOutput.spec.width,
+                      parsedOutput.spec.height,
+                    );
+                  }}
+                />
+                <button
+                  type="button"
+                  className="board-dim-swap"
+                  title={zh ? "互换宽高方向" : "Swap width and height"}
+                  aria-label={zh ? "互换宽高方向" : "Swap width and height"}
+                  onClick={() =>
+                    applyCustomDimensions(
+                      parsedOutput.spec.height,
+                      parsedOutput.spec.width,
+                    )
+                  }
+                >
+                  <ArrowLeftRight size={11} />
+                </button>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  aria-label={zh ? "输出高度（像素）" : "Output height in pixels"}
+                  value={heightDraft}
+                  onChange={(event) => {
+                    const digits = event.target.value.replace(/[^\d]/g, "");
+                    setHeightDraft(digits);
+                    const nextH = Number(digits);
+                    if (Number.isFinite(nextH) && nextH >= 64 && nextH <= 8192) {
+                      applyCustomDimensions(parsedOutput.spec.width, nextH);
+                    }
+                  }}
+                  onBlur={() => {
+                    const nextH = Number(heightDraft);
+                    applyCustomDimensions(
+                      parsedOutput.spec.width,
+                      Number.isFinite(nextH) && nextH > 0 ? nextH : parsedOutput.spec.height,
+                    );
+                  }}
+                />
+                <span className="board-dim-unit">px</span>
+              </div>
+            </div>
+          </div>
+        ) : null}
+        {parsedAssetLock && assetAssembly && assetProfile ? (
+          <div className="board-asset-lock">
+            <div className="board-asset-lock-top">
+              <div className="board-preset-select-wrap board-asset-cat-select">
+                <select
+                  aria-label={zh ? "资产类别" : "Asset category"}
+                  value={parsedAssetLock.state.category}
+                  onChange={(event) => {
+                    const nextCat = normalizeAssetCategory(event.target.value) as AssetCategory;
+                    const prevSlots = parsedAssetLock.state.slots;
+                    const defaults = defaultSlotsForCategory(nextCat, zh);
+                    const mergedSlots = defaults.map((slot) => {
+                      const existing = prevSlots.find((s) => s.axis === slot.axis);
+                      return existing ? { ...slot, status: existing.status, uri: existing.uri } : slot;
+                    });
+                    const extraSlots = prevSlots.filter(
+                      (s) => !defaults.some((d) => d.axis === s.axis) && s.uri.trim(),
+                    );
+                    updateAssetLock({
+                      ...parsedAssetLock.state,
+                      category: nextCat,
+                      slots: [...mergedSlots, ...extraSlots],
+                    });
+                  }}
+                >
+                  {(Object.keys(ASSET_CATEGORY_PROFILES) as AssetCategory[]).map((catKey) => {
+                    const p = ASSET_CATEGORY_PROFILES[catKey];
+                    return (
+                      <option key={catKey} value={catKey}>
+                        {zh ? p.label_zh : p.label_en}
+                      </option>
+                    );
+                  })}
+                </select>
+                <ChevronDown size={13} className="board-preset-chevron" aria-hidden="true" />
+              </div>
+              <div className="board-asset-kb-actions">
+                <button
+                  type="button"
+                  className="board-asset-kb-btn"
+                  title={zh ? "从知识库选择复用资产" : "Pick reusable asset from KB"}
+                  onClick={() => dispatchAssetLockAction("pick")}
+                >
+                  <FolderSearch size={12} />
+                  <span>{zh ? "选库" : "Pick KB"}</span>
+                </button>
+                <button
+                  type="button"
+                  className="board-asset-kb-btn is-primary"
+                  title={zh ? "保存到知识库以便跨任务复用" : "Save Dimension Cards to KB"}
+                  onClick={() => dispatchAssetLockAction("promote")}
+                >
+                  <Save size={12} />
+                  <span>{zh ? "存库" : "Save KB"}</span>
+                </button>
+              </div>
+            </div>
+
+            {parsedAssetLock.state.assetName ? (
+              <div className="board-asset-linked-pill">
+                <Layers size={11} />
+                <span>
+                  {zh ? "关联资产：" : "KB: "}
+                  <strong>{parsedAssetLock.state.assetName}</strong>
+                </span>
+              </div>
+            ) : null}
+
+            {assetAssembly.requiresFusion ? (
+              <div className="board-asset-fusion-warn" role="status">
+                <AlertTriangle size={12} />
+                <span>
+                  {zh
+                    ? "同时存在尺寸白模与姿态卡：请先 2→1 融合为 fused_structure，避免比例被姿态覆盖。"
+                    : "Geometry + Pose both set: fuse 2→1 into fused_structure before generating."}
+                </span>
+                {!parsedAssetLock.state.slots.some((s) => s.axis === "fused_structure") ? (
+                  <button
+                    type="button"
+                    className="board-asset-add-fused"
+                    onClick={() =>
+                      updateAssetLock({
+                        ...parsedAssetLock.state,
+                        slots: [
+                          ...parsedAssetLock.state.slots,
+                          {
+                            axis: "fused_structure",
+                            label: zh ? "2→1 融合结构卡" : "Fused Structure",
+                            status: "washed",
+                            uri: "",
+                          },
+                        ],
+                      })
+                    }
+                  >
+                    {zh ? "+ 融合槽位" : "+ Fused slot"}
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+
+            <div className="board-asset-slots">
+              {parsedAssetLock.state.slots.map((slot, idx) => {
+                const isFusedWarning =
+                  assetAssembly.requiresFusion && slot.axis === "fused_structure";
+                return (
+                  <div
+                    key={`${slot.axis}-${idx}`}
+                    className={`board-asset-slot${isFusedWarning ? " is-fusion-target" : ""}`}
+                  >
+                    <div className="board-asset-slot-thumb">
+                      {slot.uri.trim() ? (
+                        <img src={mediaUrl(slot.uri)} alt={slot.label || slot.axis} />
+                      ) : (
+                        <span>{slot.axis.slice(0, 2).toUpperCase()}</span>
+                      )}
+                    </div>
+                    <div className="board-asset-slot-main">
+                      <div className="board-asset-slot-top">
+                        <span className="board-asset-axis-tag">{slot.axis}</span>
+                        <input
+                          type="text"
+                          className="board-asset-slot-label"
+                          value={slot.label}
+                          maxLength={80}
+                          placeholder={slot.axis}
+                          onChange={(event) => {
+                            const next = parsedAssetLock.state.slots.map((s, i) =>
+                              i === idx ? { ...s, label: event.target.value } : s,
+                            );
+                            updateAssetLock({ ...parsedAssetLock.state, slots: next });
+                          }}
+                        />
+                        <select
+                          aria-label={zh ? `${slot.axis} 状态` : `${slot.axis} status`}
+                          className={`board-asset-status-sel is-${slot.status}`}
+                          value={slot.status}
+                          onChange={(event) => {
+                            const nextStatus = normalizeCardStatus(
+                              event.target.value,
+                            ) as DimensionCardStatus;
+                            const next = parsedAssetLock.state.slots.map((s, i) =>
+                              i === idx ? { ...s, status: nextStatus } : s,
+                            );
+                            updateAssetLock({ ...parsedAssetLock.state, slots: next });
+                          }}
+                        >
+                          <option value="raw">{zh ? "原图" : "Raw"}</option>
+                          <option value="blueprint">{zh ? "底稿" : "Blueprint"}</option>
+                          <option value="washed">{zh ? "白底卡" : "Washed"}</option>
+                          <option value="locked">{zh ? "锁定" : "Locked"}</option>
+                        </select>
+                        {parsedAssetLock.state.slots.length > 1 ? (
+                          <button
+                            type="button"
+                            className="board-brief-field-remove"
+                            aria-label={zh ? "移除维度槽" : "Remove dimension"}
+                            onClick={() => {
+                              const next = parsedAssetLock.state.slots.filter((_, i) => i !== idx);
+                              updateAssetLock({ ...parsedAssetLock.state, slots: next });
+                            }}
+                          >
+                            <X size={11} />
+                          </button>
+                        ) : null}
+                      </div>
+                      <input
+                        type="text"
+                        className="board-asset-slot-uri"
+                        value={slot.uri}
+                        maxLength={360}
+                        placeholder={
+                          zh
+                            ? "粘贴资产路径 assets/... 或从知识库选取"
+                            : "Paste assets/... path or pick from KB"
+                        }
+                        onChange={(event) => {
+                          const next = parsedAssetLock.state.slots.map((s, i) =>
+                            i === idx ? { ...s, uri: event.target.value } : s,
+                          );
+                          updateAssetLock({ ...parsedAssetLock.state, slots: next });
+                        }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="board-asset-slot-actions">
+              <button
+                type="button"
+                className="board-brief-add-field"
+                onClick={() => {
+                  const hasFused = parsedAssetLock.state.slots.some(
+                    (s) => s.axis === "fused_structure",
+                  );
+                  const nextAxis = hasFused ? `modifier_${parsedAssetLock.state.slots.length + 1}` : "fused_structure";
+                  const nextLabel = hasFused
+                    ? zh
+                      ? "附加组件卡"
+                      : "Extra Modifier"
+                    : zh
+                      ? "2→1 融合结构卡"
+                      : "Fused Structure";
+                  updateAssetLock({
+                    ...parsedAssetLock.state,
+                    slots: [
+                      ...parsedAssetLock.state.slots,
+                      { axis: nextAxis, label: nextLabel, status: "raw", uri: "" },
+                    ],
+                  });
+                }}
+              >
+                <Plus size={11} />
+                <span>{zh ? "添加维度" : "Add Dimension"}</span>
+              </button>
+            </div>
+
+            <div className="board-asset-meta-inputs">
+              <input
+                type="text"
+                className="board-asset-meta-input"
+                value={parsedAssetLock.state.metricSpec}
+                maxLength={480}
+                placeholder={
+                  zh
+                    ? "尺寸参数，如 height_cm=9.5, width_cm=8.2, scale_anchor=hand"
+                    : "Metric spec, e.g. height_cm=9.5, width_cm=8.2, scale_anchor=hand"
+                }
+                onChange={(event) =>
+                  updateAssetLock({
+                    ...parsedAssetLock.state,
+                    metricSpec: event.target.value,
+                  })
+                }
+              />
+              <input
+                type="text"
+                className="board-asset-meta-input"
+                value={parsedAssetLock.state.specialModification}
+                maxLength={480}
+                placeholder={
+                  assetProfile.special_modifications.preserve_details ||
+                  (zh ? "品类专项约束…" : "Category special modification…")
+                }
+                onChange={(event) =>
+                  updateAssetLock({
+                    ...parsedAssetLock.state,
+                    specialModification: event.target.value,
+                  })
+                }
+              />
+            </div>
+
+            <div className="board-asset-assembly-strip">
+              <span className="board-asset-assembly-label">
+                {zh ? "合图顺序" : "Order"}
+              </span>
+              {assetAssembly.orderedSlots.length ? (
+                <div className="board-asset-assembly-chain">
+                  {assetAssembly.orderedSlots.map((slot, i) => (
+                    <span key={`${slot.axis}-${i}`} className="board-asset-order-chip">
+                      <strong>{i + 1}</strong>
+                      {slot.axis}
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <span className="board-asset-assembly-empty">
+                  {zh ? "填入卡路径后自动生成喂图顺序" : "Fill slot URIs to lock reference order"}
+                </span>
+              )}
+            </div>
+          </div>
+        ) : null}
+        {displayFields.length > 0 && (
           <div className="board-brief-fields">
-            {fields.map((field, index) => (
+            {displayFields.map((field, index) => (
               <div key={index} className="board-brief-field-row">
                 <input
                   type="text"
@@ -399,10 +1079,10 @@ function BriefCardContent({
                   maxLength={80}
                   placeholder={zh ? "字段" : "Label"}
                   onChange={(event) => {
-                    const next = fields.map((f, i) =>
+                    const next = displayFields.map((f, i) =>
                       i === index ? { ...f, label: event.target.value } : f,
                     );
-                    patchProps({ fieldsJson: JSON.stringify(next) });
+                    patchExtraFields(next);
                   }}
                 />
                 <input
@@ -412,10 +1092,10 @@ function BriefCardContent({
                   maxLength={500}
                   placeholder={zh ? "填写要求…" : "Enter detail…"}
                   onChange={(event) => {
-                    const next = fields.map((f, i) =>
+                    const next = displayFields.map((f, i) =>
                       i === index ? { ...f, value: event.target.value } : f,
                     );
-                    patchProps({ fieldsJson: JSON.stringify(next) });
+                    patchExtraFields(next);
                   }}
                 />
                 <button
@@ -423,8 +1103,8 @@ function BriefCardContent({
                   className="board-brief-field-remove"
                   aria-label={zh ? "移除字段" : "Remove field"}
                   onClick={() => {
-                    const next = fields.filter((_, i) => i !== index);
-                    patchProps({ fieldsJson: JSON.stringify(next) });
+                    const next = displayFields.filter((_, i) => i !== index);
+                    patchExtraFields(next);
                   }}
                 >
                   ×
@@ -450,10 +1130,18 @@ function BriefCardContent({
             type="button"
             className="board-brief-add-field"
             onClick={() => {
-              const next = [...fields, { label: zh ? "要求" : "Spec", value: "" }];
+              const nextExtra = [
+                ...displayFields,
+                { label: zh ? "要求" : "Spec", value: "" },
+              ];
+              const merged = parsedOutput
+                ? mergeOutputSpecIntoFields(parsedOutput.spec, nextExtra)
+                : parsedAssetLock
+                  ? mergeAssetLockIntoFields(parsedAssetLock.state, nextExtra)
+                  : nextExtra;
               patchProps({
-                fieldsJson: JSON.stringify(next),
-                h: Math.max(h, 230 + next.length * 32),
+                fieldsJson: JSON.stringify(merged),
+                h: Math.max(h, 230 + merged.length * 32),
               });
             }}
           >
@@ -471,7 +1159,7 @@ export class BoardBriefShapeUtil extends BaseBoxShapeUtil<BoardBriefShape> {
 
   getDefaultProps(): BoardBriefShape["props"] {
     return {
-      w: 380,
+      w: BRIEF_CARD_WIDTH,
       h: 250,
       section: "custom",
       title: "Brief",
@@ -492,6 +1180,22 @@ export class BoardBriefShapeUtil extends BaseBoxShapeUtil<BoardBriefShape> {
 
   override canResize() {
     return true;
+  }
+
+  override onResize(shape: BoardBriefShape, info: TLResizeInfo<BoardBriefShape>) {
+    const resized = resizeBox(shape, info, {
+      minWidth: BRIEF_CARD_WIDTH,
+      maxWidth: BRIEF_CARD_WIDTH,
+      minHeight: 160,
+    });
+    return {
+      ...resized,
+      x: shape.x,
+      props: {
+        ...resized.props,
+        w: BRIEF_CARD_WIDTH,
+      },
+    };
   }
 
   override canBind() {

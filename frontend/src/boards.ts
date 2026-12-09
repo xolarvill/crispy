@@ -16,6 +16,7 @@ export type BriefSection =
   | "constraints"
   | "copy"
   | "references"
+  | "asset_lock"
   | "custom";
 
 export type BoardBriefField = {
@@ -132,14 +133,63 @@ export type BoardScene = {
 export type CompiledBoard = {
   revision: number;
   digest: string;
+  frames?: {
+    node_id: string;
+    title: string;
+    parent?: string | null;
+    box: number[];
+    child_ids: string[];
+    child_marks: number[];
+    created_by?: string;
+  }[];
   brief_cards?: {
     node_id: string;
     section: string;
     title: string;
     body: string;
     fields: BoardBriefField[];
+    parent?: string | null;
   }[];
-  assets: { id: string; assetId: string; mark: number; uri: string; role: string; caption: string }[];
+  output_specs?: {
+    node_id: string;
+    title: string;
+    parent?: string | null;
+    media_type?: "image" | "video";
+    preset: string;
+    aspect_ratio: string;
+    width: number | null;
+    height: number | null;
+    dimensions: string;
+    resolution: string;
+    linked_targets: string[];
+    linked_sources: string[];
+  }[];
+  asset_locks?: {
+    node_id: string;
+    title: string;
+    parent?: string | null;
+    category: string;
+    asset_id: string;
+    asset_name: string;
+    metric_spec: string;
+    special_modification: string;
+    slots: { axis: string; label: string; status: string; uri: string }[];
+    requires_structural_fusion: boolean;
+    ready: boolean;
+    ordered_reference_uris: string[];
+    warnings: string[];
+    linked_targets: string[];
+    linked_sources: string[];
+  }[];
+  assets: {
+    id: string;
+    assetId: string;
+    mark: number;
+    uri: string;
+    role: string;
+    caption: string;
+    parent?: string | null;
+  }[];
   regions: { id: string; assetId: string; asset_mark: number; note: string }[];
   links: { id: string; kind: string; from: string; to: string; label: string }[];
   stage_nodes: { id: string; stage: string }[];

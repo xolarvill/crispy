@@ -50,6 +50,7 @@ import {
   Redo2,
   RefreshCw,
   Save,
+  Scaling,
   Search,
   Sparkles,
   SquareDashed,
@@ -102,6 +103,7 @@ import {
 } from "./boards";
 import {
   ASSET_SHAPE,
+  BRIEF_CARD_WIDTH,
   BRIEF_SHAPE,
   REGION_SHAPE,
   REGION_TOOL,
@@ -110,6 +112,19 @@ import {
   boardTools,
 } from "./board-shapes";
 import { loadScene, readScene } from "./board-mapping";
+import {
+  ASSET_CATEGORY_PROFILES,
+  compactMetricSpecText,
+  compactSpecialModText,
+  createReusableAsset,
+  defaultSlotsForCategory,
+  fetchReusableAssets,
+  mergeAssetLockIntoFields,
+  saveDimensionCard,
+  updateReusableAsset,
+  type AssetLockState,
+  type ReusableAssetRecord,
+} from "./dimension-lock";
 import type { BoardVideoLayer, VideoTarget } from "./video-data";
 
 export type BoardTarget = {
@@ -127,6 +142,16 @@ const ROLES: { value: BoardRole; en: string; zh: string }[] = [
   { value: "style", en: "Style", zh: "风格" },
   { value: "output", en: "Output", zh: "输出目标" },
 ];
+
+function serializeComparableScene(scene: BoardScene): string {
+  return JSON.stringify({
+    version: scene.version,
+    goal: scene.goal,
+    goal_created_by: scene.goal_created_by,
+    items: scene.items,
+    links: scene.links,
+  });
+}
 
 function emptyScene(): BoardScene {
   return {
@@ -199,6 +224,32 @@ function loadImage(src: string): Promise<HTMLImageElement> {
   });
 }
 
+function nextNumberedName(
+  existingNames: Iterable<string>,
+  rawName: string,
+  fallbackBase: string,
+  alwaysNumber = false,
+): string {
+  const used = new Set<string>();
+  for (const name of existingNames) {
+    const trimmed = name.trim();
+    if (trimmed) used.add(trimmed.toLowerCase());
+  }
+  const trimmed = rawName.trim();
+  const hasNumberSuffix = /\s+\d+$/.test(trimmed);
+  const base =
+    (trimmed || fallbackBase).replace(/\s+\d+$/, "").trim() || fallbackBase;
+  if (!trimmed || alwaysNumber) {
+    let n = 1;
+    while (used.has(`${base} ${n}`.toLowerCase())) n += 1;
+    return `${base} ${n}`;
+  }
+  if (!used.has(trimmed.toLowerCase())) return trimmed;
+  let n = hasNumberSuffix ? 1 : 2;
+  while (used.has(`${base} ${n}`.toLowerCase())) n += 1;
+  return `${base} ${n}`;
+}
+
 function nextMark(editor: Editor) {
   const used = new Set(
     editor
@@ -251,32 +302,59 @@ function nextAssetPosition(editor: Editor, width: number, height: number) {
   };
 }
 
-/** Arrange every asset on one row, keeping their current left-to-right order. */
+/** Arrange selected assets (or all assets when fewer than 2 are selected)
+ * into clean horizontal rows, keeping parent frames isolated. */
 function tidyAssets(editor: Editor) {
-  const entries = assetEntries(editor);
-  if (entries.length < 2) return;
-  entries.sort(
-    (a, b) => a.bounds.x - b.bounds.x || a.bounds.y - b.bounds.y,
+  const selectedAssets = editor
+    .getSelectedShapes()
+    .filter((shape) => shape.type === ASSET_SHAPE);
+  const selectedIdSet =
+    selectedAssets.length >= 2
+      ? new Set(selectedAssets.map((shape) => shape.id))
+      : null;
+
+  const entries = assetEntries(editor).filter(
+    ({ shape }) => !selectedIdSet || selectedIdSet.has(shape.id),
   );
-  const startX = entries[0].bounds.x;
-  const top = Math.min(...entries.map((entry) => entry.bounds.y));
-  let cursor = startX;
+  if (entries.length < 2) return;
+
+  const byParent = new Map<TLShape["parentId"], AssetEntry[]>();
+  for (const entry of entries) {
+    const group = byParent.get(entry.shape.parentId) ?? [];
+    group.push(entry);
+    byParent.set(entry.shape.parentId, group);
+  }
+
+  const groups = [...byParent.values()].filter((group) => group.length >= 2);
+  if (!groups.length) return;
+
+  const arrangedIds = new Set<TLShapeId>();
   editor.run(() => {
-    for (const { shape, bounds } of entries) {
-      const dx = cursor - bounds.x;
-      const dy = top - bounds.y;
-      if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
-        editor.updateShape({
-          id: shape.id,
-          type: shape.type,
-          x: shape.x + dx,
-          y: shape.y + dy,
-        });
+    for (const group of groups) {
+      group.sort((a, b) => a.bounds.x - b.bounds.x || a.bounds.y - b.bounds.y);
+      const startX = group[0].bounds.x;
+      const top = Math.min(...group.map((entry) => entry.bounds.y));
+      let cursor = startX;
+      for (const { shape, bounds } of group) {
+        arrangedIds.add(shape.id);
+        const dx = cursor - bounds.x;
+        const dy = top - bounds.y;
+        if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
+          editor.updateShape({
+            id: shape.id,
+            type: shape.type,
+            x: shape.x + dx,
+            y: shape.y + dy,
+          });
+        }
+        cursor += bounds.w + ASSET_GAP;
       }
-      cursor += bounds.w + ASSET_GAP;
     }
   });
-  const arranged = assetEntries(editor);
+
+  const arranged = assetEntries(editor).filter(({ shape }) =>
+    arrangedIds.has(shape.id),
+  );
   if (arranged.length) {
     editor.zoomToBounds(unionOf(arranged), {
       inset: 100,
@@ -337,6 +415,9 @@ export function InstructionBoard({
   const [title, setTitle] = useState(target.title ?? "");
   const [goal, setGoal] = useState("");
   const [dirty, setDirty] = useState(false);
+  const [autoSaveState, setAutoSaveState] = useState<
+    "idle" | "pending" | "saving" | "saved" | "paused_region" | "conflict" | "error"
+  >("idle");
   const [digest, setDigest] = useState("");
   const [trace, setTrace] = useState<BoardEvent[]>([]);
   const [traceError, setTraceError] = useState("");
@@ -350,6 +431,22 @@ export function InstructionBoard({
   const [inspirationItems, setInspirationItems] = useState<InspirationItem[]>([]);
   const [inspirationLoading, setInspirationLoading] = useState(false);
   const [inspirationQuery, setInspirationQuery] = useState("");
+  const [kbPickerModal, setKbPickerModal] = useState<{
+    shapeId: TLShapeId;
+    state: AssetLockState;
+  } | null>(null);
+  const [kbAssets, setKbAssets] = useState<ReusableAssetRecord[]>([]);
+  const [kbLoading, setKbLoading] = useState(false);
+  const [kbQuery, setKbQuery] = useState("");
+  const [kbPromoteModal, setKbPromoteModal] = useState<{
+    shapeId: TLShapeId;
+    state: AssetLockState;
+    name: string;
+    scope: "project" | "shared";
+    preserveDetails: string;
+    avoid: string;
+    busy: boolean;
+  } | null>(null);
   const [deletingAssetUri, setDeletingAssetUri] = useState<string | null>(null);
   const uploadInputRef = useRef<HTMLInputElement>(null);
   const [selected, setSelected] = useState<TLShape[]>([]);
@@ -377,9 +474,29 @@ export function InstructionBoard({
   const loadedBoardKeyRef = useRef<string | null>(null);
   const frameRef = useRef(0);
   const dirtyCheckRef = useRef(0);
+  const autoSaveTimerRef = useRef(0);
+  const suppressAutoSaveRef = useRef(false);
   const savedSceneRef = useRef("");
   const savedTitleRef = useRef("");
   const lastRemoteRevisionRef = useRef<number | null>(null);
+  const isEditingOrInteracting = useValue(
+    "board auto save busy",
+    () =>
+      editor
+        ? Boolean(editor.getEditingShapeId()) ||
+          editor.isInAny(
+            "select.translating",
+            "select.resizing",
+            "select.rotating",
+            "select.brushing",
+            "draw.drawing",
+            "arrow.pointing",
+            "frame.pointing",
+            "board-region-tool.pointing",
+          )
+        : false,
+    [editor],
+  );
 
   useEffect(() => {
     titleRef.current = title;
@@ -403,8 +520,10 @@ export function InstructionBoard({
       expectedRevisionRef.current = payload ? payload.revision : null;
       unmanagedRef.current = [];
       lastRemoteRevisionRef.current = null;
+      suppressAutoSaveRef.current = false;
       dirtyRef.current = false;
       setDirty(false);
+      setAutoSaveState(payload && payload.revision > 0 ? "saved" : "idle");
     },
     [target.title],
   );
@@ -427,7 +546,7 @@ export function InstructionBoard({
       loadedEditorRef.current = editor;
       loadedBoardKeyRef.current = payload.id;
       applyBoard(payload);
-      savedSceneRef.current = JSON.stringify(
+      savedSceneRef.current = serializeComparableScene(
         readScene(editor, {
           goal: payload.scene.goal,
           unmanaged: [],
@@ -483,10 +602,13 @@ export function InstructionBoard({
           unmanaged: unmanagedRef.current,
         });
         const same =
-          JSON.stringify(scene) === savedSceneRef.current &&
+          serializeComparableScene(scene) === savedSceneRef.current &&
           titleRef.current.trim() === savedTitleRef.current;
         dirtyRef.current = !same;
         setDirty(!same);
+        if (same && !busyRef.current) {
+          setAutoSaveState(expectedRevisionRef.current ? "saved" : "idle");
+        }
       } catch {
         // Keep the change marked dirty if the document cannot be read.
       }
@@ -507,13 +629,14 @@ export function InstructionBoard({
     }
   }, [activeBoardId, demo, target.runId]);
 
-  // Poll while the board is open so a stage that reads it shows up live.
+  // Poll while the board is open so a stage or MCP agent that reads/edits it shows up live.
   useEffect(() => {
     if (demo) return;
     void loadTrace();
-    const timer = window.setInterval(() => void loadTrace(), 8000);
+    const intervalMs = sidebarTab === "agent" ? 4000 : 8000;
+    const timer = window.setInterval(() => void loadTrace(), intervalMs);
     return () => window.clearInterval(timer);
-  }, [demo, loadTrace]);
+  }, [demo, loadTrace, sidebarTab]);
 
   // Poll the open document so a stage agent's canvas writes appear live.
   // Never replace unsaved local work: show a conflict notice instead.
@@ -672,7 +795,7 @@ export function InstructionBoard({
     }
     editor.selectNone();
     // A fresh document is, by definition, in sync with what the server has.
-    savedSceneRef.current = JSON.stringify(
+    savedSceneRef.current = serializeComparableScene(
       readScene(editor, {
         goal: goalRef.current,
         unmanaged: unmanagedRef.current,
@@ -689,12 +812,54 @@ export function InstructionBoard({
   // must not tear these listeners down with it.
   useEffect(() => {
     if (!editor || loading || error) return;
+    const offBeforeCreate = editor.sideEffects.registerBeforeCreateHandler(
+      "shape",
+      (shape, source) => {
+        if (source !== "user" || internalRef.current) return shape;
+        if (shape.type === "frame") {
+          const props = shape.props as { name?: string };
+          const raw = String(props.name ?? "");
+          const existingNames = editor
+            .getCurrentPageShapes()
+            .filter((s) => s.type === "frame" && s.id !== shape.id)
+            .map((s) => String((s.props as { name?: string }).name || ""));
+          const nextName = nextNumberedName(
+            existingNames,
+            raw,
+            t("Frame", "画框"),
+            !raw.trim(),
+          );
+          if (nextName !== raw) {
+            return { ...shape, props: { ...shape.props, name: nextName } };
+          }
+        } else if (shape.type === BRIEF_SHAPE) {
+          const props = shape.props as { title?: string };
+          const raw = String(props.title ?? "");
+          const existingTitles = editor
+            .getCurrentPageShapes()
+            .filter((s) => s.type === BRIEF_SHAPE && s.id !== shape.id)
+            .map((s) => String((s.props as { title?: string }).title || ""));
+          const nextTitle = nextNumberedName(
+            existingTitles,
+            raw,
+            t("Requirement Card", "需求卡片"),
+            !raw.trim(),
+          );
+          if (nextTitle !== raw) {
+            return { ...shape, props: { ...shape.props, title: nextTitle } };
+          }
+        }
+        return shape;
+      },
+    );
     const offDocument = editor.store.listen(
       (entry) => {
         if (entry.source !== "user") return;
         if (!internalRef.current) {
+          suppressAutoSaveRef.current = false;
           dirtyRef.current = true;
           setDirty(true);
+          setAutoSaveState("pending");
           scheduleDirtyCheck();
         }
         scheduleRender();
@@ -712,10 +877,11 @@ export function InstructionBoard({
       { scope: "session", source: "all" },
     );
     return () => {
+      offBeforeCreate();
       offDocument();
       offSession();
     };
-  }, [editor, loading, error, scheduleRender, scheduleDirtyCheck]);
+  }, [editor, loading, error, scheduleRender, scheduleDirtyCheck, t]);
 
   useEffect(() => {
     const onNotice = (event: Event) => {
@@ -742,6 +908,7 @@ export function InstructionBoard({
     if (embedded && !expanded) {
       return () => {
         if (dirtyCheckRef.current) window.clearTimeout(dirtyCheckRef.current);
+        if (autoSaveTimerRef.current) window.clearTimeout(autoSaveTimerRef.current);
       };
     }
     const previous = document.body.style.overflow;
@@ -749,16 +916,37 @@ export function InstructionBoard({
     return () => {
       document.body.style.overflow = previous;
       if (dirtyCheckRef.current) window.clearTimeout(dirtyCheckRef.current);
+      if (autoSaveTimerRef.current) window.clearTimeout(autoSaveTimerRef.current);
     };
   }, [embedded, expanded]);
 
-  const saveNow = useCallback(async () => {
+  const saveNow = useCallback(async (options: { auto?: boolean } = {}) => {
+    const isAuto = Boolean(options.auto);
     if (!editor || busyRef.current) return;
-    // Commit an in-progress text or label edit first; otherwise its final
-    // store update lands after the snapshot and marks the board dirty again.
-    if (editor.getEditingShapeId()) {
-      (document.activeElement as HTMLElement | null)?.blur();
-      editor.setEditingShape(null);
+    if (isAuto) {
+      if (
+        editor.getEditingShapeId() ||
+        editor.isInAny(
+          "select.translating",
+          "select.resizing",
+          "select.rotating",
+          "select.brushing",
+          "draw.drawing",
+          "arrow.pointing",
+          "frame.pointing",
+          "board-region-tool.pointing",
+        )
+      ) {
+        return;
+      }
+    } else {
+      suppressAutoSaveRef.current = false;
+      // Commit an in-progress text or label edit first; otherwise its final
+      // store update lands after the snapshot and marks the board dirty again.
+      if (editor.getEditingShapeId()) {
+        (document.activeElement as HTMLElement | null)?.blur();
+        editor.setEditingShape(null);
+      }
     }
     const emptyRegions = editor
       .getCurrentPageShapes()
@@ -768,6 +956,10 @@ export function InstructionBoard({
           !String((shape.props as { note?: string }).note ?? "").trim(),
       );
     if (emptyRegions.length) {
+      if (isAuto) {
+        setAutoSaveState("paused_region");
+        return;
+      }
       editor.select(emptyRegions[0].id);
       fitShape(editor, emptyRegions[0]);
       setFocusedRegion(emptyRegions[0].id);
@@ -780,13 +972,23 @@ export function InstructionBoard({
       return;
     }
 
+    const { scene, warnings, assignments } = readScene(editor, {
+      goal: goalRef.current,
+      unmanaged: unmanagedRef.current,
+    });
+    if (
+      isAuto &&
+      (!board || board.revision === 0) &&
+      scene.items.length === 0 &&
+      !scene.goal.trim()
+    ) {
+      return;
+    }
+
     setBusy(true);
-    setNotice("");
+    setAutoSaveState("saving");
+    if (!isAuto) setNotice("");
     try {
-      const { scene, warnings, assignments } = readScene(editor, {
-        goal: goalRef.current,
-        unmanaged: unmanagedRef.current,
-      });
       const marks = scene.items
         .filter((item) => item.type === "asset")
         .map((item) => item.mark);
@@ -798,6 +1000,8 @@ export function InstructionBoard({
           ),
         );
       }
+      const comparableAttempt = serializeComparableScene(scene);
+      const titleAttempt = titleRef.current.trim();
       const snapshot = await exportSnapshot(editor);
       if (demo) {
         const nextRevision = (board?.revision ?? 0) + 1;
@@ -805,7 +1009,7 @@ export function InstructionBoard({
           id: board?.id ?? `demo-board-${target.runId}`,
           run_id: target.runId,
           workspace_id: "demo",
-          title: titleRef.current.trim() || "Brief & Canvas",
+          title: titleAttempt || "Brief & Canvas",
           revision: nextRevision,
           stage_scope: null,
           snapshot_uri: snapshot,
@@ -827,24 +1031,36 @@ export function InstructionBoard({
         loadedEditorRef.current = editor;
         loadedBoardKeyRef.current = saved.id;
         setActiveBoardId(saved.id);
-        savedSceneRef.current = JSON.stringify(scene);
+        savedSceneRef.current = comparableAttempt;
         savedTitleRef.current = saved.title;
         setBoard(saved);
-        dirtyRef.current = false;
-        setDirty(false);
-        onBoardSaved?.(saved);
-        notify?.(
-          t(
-            `Demo board saved · revision ${saved.revision}`,
-            `演示白板已保存 · 第 ${saved.revision} 版`,
-          ),
+        const latestComparable = serializeComparableScene(
+          readScene(editor, {
+            goal: goalRef.current,
+            unmanaged: unmanagedRef.current,
+          }).scene,
         );
-        setNotice(t("Saved locally in demo mode.", "已在演示模式下保存。"));
+        const stillDirty =
+          latestComparable !== savedSceneRef.current ||
+          titleRef.current.trim() !== savedTitleRef.current;
+        dirtyRef.current = stillDirty;
+        setDirty(stillDirty);
+        setAutoSaveState(stillDirty ? "pending" : "saved");
+        onBoardSaved?.(saved);
+        if (!isAuto) {
+          notify?.(
+            t(
+              `Demo board saved · revision ${saved.revision}`,
+              `演示白板已保存 · 第 ${saved.revision} 版`,
+            ),
+          );
+          setNotice(t("Saved locally in demo mode.", "已在演示模式下保存。"));
+        }
         return;
       }
       const payload = {
         scene,
-        title: titleRef.current.trim(),
+        title: titleAttempt,
         actor: "human",
         expected_revision: expectedRevisionRef.current,
         snapshot,
@@ -858,8 +1074,8 @@ export function InstructionBoard({
       loadedEditorRef.current = editor;
       loadedBoardKeyRef.current = saved.id;
       setActiveBoardId(saved.id);
-      savedSceneRef.current = JSON.stringify(scene);
-      const savedTitle = saved.title || titleRef.current.trim();
+      savedSceneRef.current = comparableAttempt;
+      const savedTitle = saved.title || titleAttempt;
       titleRef.current = savedTitle;
       savedTitleRef.current = savedTitle;
       setTitle(savedTitle);
@@ -869,8 +1085,6 @@ export function InstructionBoard({
         .then(setTrace)
         .catch((traceError: Error) => setTraceError(traceError.message));
       void fetchBoardTabs(target.runId).then(setTabs).catch(() => undefined);
-      dirtyRef.current = false;
-      setDirty(false);
 
       if (assignments.length) {
         internalRef.current = true;
@@ -893,30 +1107,81 @@ export function InstructionBoard({
         internalRef.current = false;
       }
 
-      notify?.(
-        t(
-          `Instruction board saved · revision ${saved.revision}`,
-          `指令白板已保存 · 第 ${saved.revision} 版`,
-        ),
+      const latestComparable = serializeComparableScene(
+        readScene(editor, {
+          goal: goalRef.current,
+          unmanaged: unmanagedRef.current,
+        }).scene,
       );
+      const stillDirty =
+        latestComparable !== savedSceneRef.current ||
+        titleRef.current.trim() !== savedTitleRef.current;
+      dirtyRef.current = stillDirty;
+      setDirty(stillDirty);
+      setAutoSaveState(stillDirty ? "pending" : "saved");
+
+      if (!isAuto) {
+        notify?.(
+          t(
+            `Instruction board saved · revision ${saved.revision}`,
+            `指令白板已保存 · 第 ${saved.revision} 版`,
+          ),
+        );
+      }
       onBoardSaved?.(saved);
-      if (warnings.length) setNotice(warnings[0]);
-      else setNotice(t("Saved. Your agent will read the latest brief and snapshot.", "已保存，agent 将读取最新的需求卡与画布快照。"));
+      if (warnings.length) {
+        setNotice(warnings[0]);
+      } else if (!isAuto) {
+        setNotice(t("Saved. Your agent will read the latest brief and snapshot.", "已保存，agent 将读取最新的需求卡与画布快照。"));
+      }
     } catch (saveError) {
       const message = (saveError as Error).message;
       const status = (saveError as Error & { status?: number }).status;
-      setNotice(
-        status === 409
-          ? t(
-              "Someone saved a newer revision. Close and reopen the board to get the latest.",
-              "白板已被更新到更新的版本。请关闭后重新打开以获取最新版本。",
-            )
-          : message,
-      );
+      if (status === 409) {
+        suppressAutoSaveRef.current = true;
+        setAutoSaveState("conflict");
+        setNotice(
+          t(
+            "Someone saved a newer revision. Save manually or reopen the board to get the latest.",
+            "白板已被更新到更新的版本。请手动保存或重新打开以获取最新版本。",
+          ),
+        );
+      } else {
+        setAutoSaveState("error");
+        setNotice(message);
+      }
     } finally {
       setBusy(false);
     }
   }, [activeBoardId, board, demo, editor, notify, onBoardSaved, t, target.runId]);
+
+  useEffect(() => {
+    if (autoSaveTimerRef.current) {
+      window.clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = 0;
+    }
+    if (
+      !dirty ||
+      busy ||
+      loading ||
+      Boolean(error) ||
+      !editor ||
+      suppressAutoSaveRef.current ||
+      isEditingOrInteracting
+    ) {
+      return;
+    }
+    autoSaveTimerRef.current = window.setTimeout(() => {
+      autoSaveTimerRef.current = 0;
+      void saveNow({ auto: true });
+    }, 1400);
+    return () => {
+      if (autoSaveTimerRef.current) {
+        window.clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = 0;
+      }
+    };
+  }, [dirty, busy, loading, error, editor, version, goal, title, isEditingOrInteracting, saveNow]);
 
   useEffect(() => {
     if (composition) return;
@@ -930,8 +1195,11 @@ export function InstructionBoard({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [composition, saveNow]);
 
-  const closeBoard = useCallback(() => {
+  const closeBoard = useCallback(async () => {
     if (!close) return;
+    if (dirtyRef.current && !suppressAutoSaveRef.current) {
+      await saveNow({ auto: true });
+    }
     if (
       dirtyRef.current &&
       !window.confirm(
@@ -944,11 +1212,14 @@ export function InstructionBoard({
       return;
     }
     close();
-  }, [close, t]);
+  }, [close, saveNow, t]);
 
   const openTab = useCallback(
     async (tab: BoardTab) => {
       if (tab.id === activeBoardId || busyRef.current) return;
+      if (dirtyRef.current && !suppressAutoSaveRef.current) {
+        await saveNow({ auto: true });
+      }
       if (!confirmDiscard()) return;
       setBusy(true);
       setTabMenuOpen(false);
@@ -962,12 +1233,16 @@ export function InstructionBoard({
         setBusy(false);
       }
     },
-    [activeBoardId, applyBoard, confirmDiscard, target.runId],
+    [activeBoardId, applyBoard, confirmDiscard, saveNow, target.runId],
   );
 
   const addTab = useCallback(
     async (kind: "duplicate" | "blank") => {
-      if (busyRef.current || !confirmDiscard()) return;
+      if (busyRef.current) return;
+      if (dirtyRef.current && !suppressAutoSaveRef.current) {
+        await saveNow({ auto: true });
+      }
+      if (!confirmDiscard()) return;
       setBusy(true);
       setTabMenuOpen(false);
       try {
@@ -996,7 +1271,7 @@ export function InstructionBoard({
         setBusy(false);
       }
     },
-    [activeBoardId, applyBoard, board?.title, confirmDiscard, t, tabs, target.runId],
+    [activeBoardId, applyBoard, board?.title, confirmDiscard, saveNow, t, tabs, target.runId],
   );
 
   const removeTab = useCallback(
@@ -1124,8 +1399,10 @@ export function InstructionBoard({
         editor.selectNone();
         setGoal(revision.scene.goal || "");
         setHistoryOpen(false);
+        suppressAutoSaveRef.current = true;
         dirtyRef.current = true;
         setDirty(true);
+        setAutoSaveState("pending");
         setNotice(
           t(
             `Loaded r${item.revision} as an unsaved draft. Save to make it the current version.`,
@@ -1248,10 +1525,14 @@ export function InstructionBoard({
         ],
       },
       deliverables: {
-        title: ["Deliverables", "交付规格"],
+        title: ["Output Specs", "输出尺寸与规格"],
         fields: [
+          ["Media", "Image"],
+          ["Preset", "Shopify / Web Hero"],
+          ["Aspect Ratio", "16:9"],
+          ["Dimensions", "2048×1152 px"],
+          ["Resolution", "2K"],
           [t("Format", "形式"), ""],
-          [t("Aspect Ratio", "尺寸比例"), "1:1 / 4:5"],
           [t("Count", "数量"), "3"],
         ],
       },
@@ -1283,6 +1564,17 @@ export function InstructionBoard({
           [t("Lighting", "光线与构图"), ""],
         ],
       },
+      asset_lock: {
+        title: ["Asset Dimensions Lock", "资产维度锁定"],
+        fields: mergeAssetLockIntoFields({
+          category: "product_object",
+          assetId: "",
+          assetName: "",
+          metricSpec: "",
+          specialModification: "",
+          slots: defaultSlotsForCategory("product_object", t("en", "zh") === "zh"),
+        }).map((f) => [f.label, f.value]),
+      },
       custom: {
         title: ["Requirement Card", "需求卡片"],
         fields: [[t("Spec", "要求"), ""]],
@@ -1308,7 +1600,24 @@ export function InstructionBoard({
       label,
       value,
     }));
-    const cardHeight = fields.length >= 3 ? 290 : 250;
+    const cardWidth = BRIEF_CARD_WIDTH;
+    const cardHeight =
+      section === "asset_lock"
+        ? 520
+        : section === "deliverables"
+          ? 430
+          : fields.length >= 3
+            ? 290
+            : 250;
+    const existingBriefTitles = existingBriefs.map((shape) =>
+      String((shape.props as { title?: string }).title || ""),
+    );
+    const cardTitle = nextNumberedName(
+      existingBriefTitles,
+      "",
+      t(preset.title[0], preset.title[1]),
+      true,
+    );
     const shapeId = createShapeId();
     editor.createShape({
       id: shapeId,
@@ -1317,10 +1626,10 @@ export function InstructionBoard({
       y,
       meta: { boardKind: "brief", boardId: newBoardId("br") },
       props: {
-        w: 380,
+        w: cardWidth,
         h: cardHeight,
         section,
-        title: t(preset.title[0], preset.title[1]),
+        title: cardTitle,
         body: "",
         fieldsJson: JSON.stringify(fields),
       },
@@ -1502,8 +1811,201 @@ export function InstructionBoard({
   useEffect(() => {
     if (sidebarTab === "agent" && editor && !loading) {
       void refreshDigest();
+      void loadTrace();
     }
-  }, [sidebarTab, editor, loading, refreshDigest]);
+  }, [sidebarTab, editor, loading, refreshDigest, loadTrace]);
+
+  useEffect(() => {
+    const handler = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{
+          action: "pick" | "promote";
+          shapeId: TLShapeId;
+          title: string;
+          body: string;
+          state: AssetLockState;
+        }>
+      ).detail;
+      if (!detail || !editor) return;
+      if (detail.action === "pick") {
+        setKbPickerModal({ shapeId: detail.shapeId, state: detail.state });
+        setKbQuery("");
+        if (demo) {
+          setKbAssets([]);
+          return;
+        }
+        setKbLoading(true);
+        void fetchReusableAssets({ include_shared: true })
+          .then((res) => setKbAssets(res.assets || []))
+          .catch((err) => setNotice((err as Error).message))
+          .finally(() => setKbLoading(false));
+      } else if (detail.action === "promote") {
+        const profile = ASSET_CATEGORY_PROFILES[detail.state.category];
+        setKbPromoteModal({
+          shapeId: detail.shapeId,
+          state: detail.state,
+          name: detail.state.assetName || detail.title || t("Reusable Asset", "复用资产"),
+          scope: "project",
+          preserveDetails:
+            detail.state.specialModification ||
+            profile?.special_modifications.preserve_details ||
+            "",
+          avoid: profile?.special_modifications.avoid || "",
+          busy: false,
+        });
+      }
+    };
+    window.addEventListener("crispy:asset-lock-action", handler);
+    return () => window.removeEventListener("crispy:asset-lock-action", handler);
+  }, [demo, editor, t]);
+
+  function applyKbAssetToShape(
+    shapeId: TLShapeId,
+    asset: ReusableAssetRecord,
+    pinCards: boolean,
+  ) {
+    if (!editor) return;
+    const shape = editor.getShape(shapeId);
+    if (!shape || shape.type !== BRIEF_SHAPE) return;
+    const zh = t("en", "zh") === "zh";
+    const defaults = defaultSlotsForCategory(asset.category, zh);
+    const cardByAxis = new Map(asset.cards.map((c) => [c.axis, c]));
+    const slots = defaults.map((slot) => {
+      const match = cardByAxis.get(slot.axis);
+      return match
+        ? {
+            axis: match.axis,
+            label: match.label || slot.label,
+            status: match.status,
+            uri: match.uri,
+          }
+        : slot;
+    });
+    for (const card of asset.cards) {
+      if (!slots.some((s) => s.axis === card.axis)) {
+        slots.push({
+          axis: card.axis,
+          label: card.label || card.axis,
+          status: card.status,
+          uri: card.uri,
+        });
+      }
+    }
+    const nextState: AssetLockState = {
+      category: asset.category,
+      assetId: asset.id,
+      assetName: asset.name,
+      metricSpec: compactMetricSpecText(asset.metric_spec),
+      specialModification: compactSpecialModText(asset.special_modifications),
+      slots,
+    };
+    editor.updateShape({
+      id: shapeId,
+      type: BRIEF_SHAPE,
+      props: {
+        title: `Asset Lock · ${asset.name}`.slice(0, 120),
+        body: (asset.special_modifications?.anti_bleed_clause || "").slice(0, 2000),
+        fieldsJson: JSON.stringify(mergeAssetLockIntoFields(nextState)),
+      },
+    });
+    if (pinCards) {
+      const existingUris = new Set(
+        editor
+          .getCurrentPageShapes()
+          .filter((s) => s.type === ASSET_SHAPE)
+          .map((s) => String((s.props as { uri?: string }).uri || "")),
+      );
+      for (const card of asset.cards) {
+        if (!card.uri || existingUris.has(card.uri)) continue;
+        const mark = nextMark(editor);
+        if (mark === null) break;
+        const pos = nextAssetPosition(editor, 220, 220);
+        editor.createShape({
+          id: createShapeId(),
+          type: ASSET_SHAPE,
+          x: pos.x,
+          y: pos.y,
+          meta: { boardKind: "asset", boardId: newBoardId("a") },
+          props: {
+            w: 220,
+            h: 220,
+            uri: card.uri,
+            assetId: card.id,
+            mark,
+            role: "reference",
+            caption: `${asset.name} · ${card.label || card.axis}`,
+            mediaKind: "image",
+          },
+        });
+        existingUris.add(card.uri);
+      }
+    }
+    setKbPickerModal(null);
+    setNotice(t(`Applied KB asset "${asset.name}".`, `已载入知识库资产「${asset.name}」。`));
+  }
+
+  async function handlePromoteAssetToKb() {
+    if (!kbPromoteModal || !editor) return;
+    if (demo) {
+      setNotice(t("Switch to Local API mode to save into KB.", "请切换到本地 API 模式后再保存到知识库。"));
+      return;
+    }
+    const cleanName = kbPromoteModal.name.trim();
+    if (!cleanName) return;
+    setKbPromoteModal((prev) => (prev ? { ...prev, busy: true } : prev));
+    try {
+      const mods: Record<string, string> = {};
+      if (kbPromoteModal.preserveDetails.trim()) {
+        mods.preserve_details = kbPromoteModal.preserveDetails.trim();
+      }
+      if (kbPromoteModal.avoid.trim()) {
+        mods.avoid = kbPromoteModal.avoid.trim();
+      }
+      let savedAsset: ReusableAssetRecord;
+      if (kbPromoteModal.state.assetId) {
+        savedAsset = await updateReusableAsset(kbPromoteModal.state.assetId, {
+          name: cleanName,
+          category: kbPromoteModal.state.category,
+          special_modifications: mods,
+        });
+      } else {
+        savedAsset = await createReusableAsset({
+          workspace_project_id: kbPromoteModal.scope === "shared" ? null : undefined,
+          name: cleanName,
+          category: kbPromoteModal.state.category,
+          special_modifications: mods,
+        });
+      }
+      for (const slot of kbPromoteModal.state.slots) {
+        if (!slot.uri.trim()) continue;
+        const res = await saveDimensionCard(savedAsset.id, {
+          axis: slot.axis,
+          label: slot.label,
+          status: slot.status,
+          uri: slot.uri.trim(),
+        });
+        if (res.asset) savedAsset = res.asset;
+      }
+      const nextState: AssetLockState = {
+        ...kbPromoteModal.state,
+        assetId: savedAsset.id,
+        assetName: savedAsset.name,
+      };
+      editor.updateShape({
+        id: kbPromoteModal.shapeId,
+        type: BRIEF_SHAPE,
+        props: {
+          title: `Asset Lock · ${savedAsset.name}`.slice(0, 120),
+          fieldsJson: JSON.stringify(mergeAssetLockIntoFields(nextState)),
+        },
+      });
+      setKbPromoteModal(null);
+      setNotice(t(`Saved "${savedAsset.name}" to KB.`, `已将「${savedAsset.name}」保存到知识库。`));
+    } catch (err) {
+      setNotice((err as Error).message);
+      setKbPromoteModal((prev) => (prev ? { ...prev, busy: false } : prev));
+    }
+  }
 
   const shapes = editor?.getCurrentPageShapes() ?? [];
   // `version` ticks on document changes so shape lists stay current.
@@ -1582,6 +2084,20 @@ export function InstructionBoard({
       amount = (n: number, one: string, many: string) =>
         `${n} ${n === 1 ? one : many}`;
     const detail: string[] = [];
+    if (count(data.frames))
+      detail.push(
+        t(
+          amount(count(data.frames), "frame", "frames"),
+          `${count(data.frames)} 个画框`,
+        ),
+      );
+    if (count(data.brief_cards))
+      detail.push(
+        t(
+          amount(count(data.brief_cards), "brief card", "brief cards"),
+          `${count(data.brief_cards)} 张需求卡`,
+        ),
+      );
     if (count(data.assets))
       detail.push(
         t(
@@ -1603,6 +2119,16 @@ export function InstructionBoard({
           `${count(data.links)} 条关系`,
         ),
       );
+    if (count(data.notes))
+      detail.push(
+        t(
+          amount(count(data.notes), "note", "notes"),
+          `${count(data.notes)} 条便签`,
+        ),
+      );
+    if (data.has_snapshot === true) {
+      detail.push(t("with snapshot", "含快照"));
+    }
     if (!detail.length && count(data.items))
       detail.push(
         t(
@@ -1617,7 +2143,11 @@ export function InstructionBoard({
     ].filter(Boolean);
     const op =
       event.op === "read"
-        ? "read_board"
+        ? typeof data.tool === "string" && data.tool
+          ? `read · ${data.tool}`
+          : data.source === "workbench.get_task" || data.source === "api.get_task"
+            ? "read_task"
+            : "read_board"
         : event.op === "create"
           ? "create_board"
           : event.op === "save"
@@ -1633,7 +2163,9 @@ export function InstructionBoard({
     }
     const images = Array.isArray(data.images) ? data.images : [];
     const image =
-      isTool && typeof images[0] === "string" ? (images[0] as string) : null;
+      (isTool || event.op === "read") && typeof images[0] === "string"
+        ? (images[0] as string)
+        : null;
     return {
       event,
       op,
@@ -1649,6 +2181,8 @@ export function InstructionBoard({
       actor: event.actor_kind === "human" ? t("You", "你") : event.actor.replace(/_/g, " "),
     };
   });
+  const lastAgentRead =
+    traceView.find(({ event }) => event.actor_kind === "agent" && event.op === "read") ?? null;
 
   const isModal = !embedded || expanded;
   const filteredInspirations = inspirationItems.filter((item) => {
@@ -1866,7 +2400,7 @@ export function InstructionBoard({
               type="button"
               className="board-close"
               aria-label={t("Close the board", "关闭白板")}
-              onClick={closeBoard}
+              onClick={() => void closeBoard()}
             >
               <X size={18} />
             </button>
@@ -2038,9 +2572,14 @@ export function InstructionBoard({
                         "例如：双十一产品主图，保持包装清晰，整体暖调自然光…",
                       )}
                       onChange={(event) => {
-                        setGoal(event.target.value);
+                        const nextGoal = event.target.value;
+                        goalRef.current = nextGoal;
+                        suppressAutoSaveRef.current = false;
+                        setGoal(nextGoal);
                         dirtyRef.current = true;
                         setDirty(true);
+                        setAutoSaveState("pending");
+                        scheduleDirtyCheck();
                       }}
                     />
                   </section>
@@ -2063,10 +2602,10 @@ export function InstructionBoard({
                         </div>
                       </div>
                       <div className="board-outline">
-                        {frameShapes.map((shape) => {
+                        {frameShapes.map((shape, index) => {
                           const frameName =
                             String((shape.props as { name?: string }).name || "").trim() ||
-                            t("Frame", "画框");
+                            t(`Frame ${index + 1}`, `画框 ${index + 1}`);
                           const childCount = shapes.filter((s) => s.parentId === shape.id).length;
                           return (
                             <button
@@ -2225,34 +2764,39 @@ export function InstructionBoard({
                         </span>
                       </div>
                       <div className="board-outline">
-                        {notedShapes.map((shape) => {
-                          const preview = safeRichTextPreview(editor, shape);
-                          return (
-                            <button
-                              key={shape.id}
-                              type="button"
-                              className={`board-outline-row${selectedIds.has(shape.id) ? " is-selected" : ""}`}
-                              onClick={() => {
-                                editor?.select(shape.id);
-                                if (editor) fitShape(editor, shape);
-                              }}
-                            >
-                              <span className="board-outline-icon">
-                                {shape.type === "note" ? (
-                                  <StickyNote size={13} />
-                                ) : (
-                                  <TypeIcon size={13} />
-                                )}
-                              </span>
-                              <span className="board-outline-text">
-                                {preview ||
-                                  (shape.type === "note"
-                                    ? t("Sticky note", "空白便签")
-                                    : t("Text block", "空白文字"))}
-                              </span>
-                            </button>
-                          );
-                        })}
+                        {(() => {
+                          let noteIndex = 0;
+                          let textIndex = 0;
+                          return notedShapes.map((shape) => {
+                            const preview = safeRichTextPreview(editor, shape);
+                            const fallbackLabel =
+                              shape.type === "note"
+                                ? t(`Sticky note ${(noteIndex += 1)}`, `便签 ${noteIndex}`)
+                                : t(`Text ${(textIndex += 1)}`, `文字 ${textIndex}`);
+                            return (
+                              <button
+                                key={shape.id}
+                                type="button"
+                                className={`board-outline-row${selectedIds.has(shape.id) ? " is-selected" : ""}`}
+                                onClick={() => {
+                                  editor?.select(shape.id);
+                                  if (editor) fitShape(editor, shape);
+                                }}
+                              >
+                                <span className="board-outline-icon">
+                                  {shape.type === "note" ? (
+                                    <StickyNote size={13} />
+                                  ) : (
+                                    <TypeIcon size={13} />
+                                  )}
+                                </span>
+                                <span className="board-outline-text">
+                                  {preview || fallbackLabel}
+                                </span>
+                              </button>
+                            );
+                          });
+                        })()}
                         {stageShapes.map((shape) => (
                           <button
                             key={shape.id}
@@ -2443,6 +2987,35 @@ export function InstructionBoard({
                       <span>{t("Activity", "操作记录")}</span>
                       <span className="board-layer-count">{trace.length}</span>
                     </div>
+                    {lastAgentRead ? (
+                      <div
+                        className={`board-read-status ${
+                          lastAgentRead.event.revision >= (board?.revision ?? 0) && !dirty
+                            ? "is-fresh"
+                            : "is-stale"
+                        }`}
+                      >
+                        <BookOpen size={13} />
+                        <span>
+                          {lastAgentRead.event.revision >= (board?.revision ?? 0) && !dirty
+                            ? t(
+                                `Agent read latest (r${lastAgentRead.event.revision}) · ${lastAgentRead.actor} · ${lastAgentRead.time}`,
+                                `Agent 已读取最新版 (r${lastAgentRead.event.revision}) · ${lastAgentRead.actor} · ${lastAgentRead.time}`,
+                              )
+                            : t(
+                                `Last read r${lastAgentRead.event.revision} · ${lastAgentRead.actor} · ${lastAgentRead.time} (current is r${board?.revision ?? 0}${dirty ? "+" : ""})`,
+                                `上次读取 r${lastAgentRead.event.revision} · ${lastAgentRead.actor} · ${lastAgentRead.time}（当前 r${board?.revision ?? 0}${dirty ? "+" : ""}）`,
+                              )}
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="board-read-status is-empty">
+                        <BookOpen size={13} />
+                        <span>
+                          {t("No agent read recorded yet.", "暂未记录 Agent 读取。")}
+                        </span>
+                      </div>
+                    )}
                     {traceView.length ? (
                       <ol className="board-trace-list">
                         {traceView.map(({ event, op, detail, time, actor, image, isTool }) => (
@@ -2566,34 +3139,59 @@ export function InstructionBoard({
             {editor ? (
               <div className="board-save-cluster">
                 <span
-                  className={`board-save-state${dirty ? " is-dirty" : ""}`}
+                  className={`board-save-state${
+                    autoSaveState === "conflict" || autoSaveState === "error"
+                      ? " is-error"
+                      : autoSaveState === "paused_region" || dirty
+                        ? " is-dirty"
+                        : board && board.revision > 0
+                          ? " is-saved"
+                          : ""
+                  }`}
                   title={
                     board?.title
                       ? board.title
                       : t("This board has no saved version yet.", "这块白板还没有保存过。")
                   }
                 >
-                  {board && board.revision > 0
-                    ? dirty
-                      ? t(
-                          `Changes since r${board.revision}`,
-                          `r${board.revision} 之后有修改`,
-                        )
-                      : t(`Saved · r${board.revision}`, `已保存 · r${board.revision}`)
-                    : t("Not saved yet", "尚未保存")}
-                </span>
-                <Button
-                  variant="outline"
-                  disabled={busy || loading || Boolean(error)}
-                  onClick={() => void saveNow()}
-                >
-                  {busy ? (
-                    <LoaderCircle size={14} className="spin" />
+                  {busy || autoSaveState === "saving" ? (
+                    <>
+                      <LoaderCircle size={12} className="spin" />
+                      {t("Saving…", "正在保存…")}
+                    </>
+                  ) : autoSaveState === "conflict" ? (
+                    t("Sync conflict", "版本冲突")
+                  ) : autoSaveState === "error" ? (
+                    t("Save failed", "保存失败")
+                  ) : autoSaveState === "paused_region" ? (
+                    t("Add note to marked area to save", "填写框选说明后自动保存")
+                  ) : dirty ? (
+                    t("Saving…", "待保存…")
+                  ) : board && board.revision > 0 ? (
+                    <>
+                      <Check size={12} />
+                      {t(`Auto-saved · r${board.revision}`, `已自动保存 · r${board.revision}`)}
+                    </>
                   ) : (
-                    <Check size={14} />
+                    t("Auto-save ready", "自动保存已开启")
                   )}
-                  {t("Save", "保存")}
-                </Button>
+                </span>
+                {dirty || autoSaveState === "conflict" || autoSaveState === "error" ? (
+                  <Button
+                    variant="outline"
+                    disabled={busy || loading || Boolean(error)}
+                    onClick={() => void saveNow()}
+                  >
+                    {busy ? (
+                      <LoaderCircle size={14} className="spin" />
+                    ) : (
+                      <Check size={14} />
+                    )}
+                    {autoSaveState === "conflict" || autoSaveState === "error"
+                      ? t("Retry", "重试")
+                      : t("Save now", "立即保存")}
+                  </Button>
+                ) : null}
               </div>
             ) : null}
             {!shapes.length && !loading ? (
@@ -2623,11 +3221,132 @@ export function InstructionBoard({
           />
         ) : null}
 
+        {kbPickerModal ? (
+          <AssetLockKbPickerModal
+            assets={kbAssets}
+            loading={kbLoading}
+            query={kbQuery}
+            onQueryChange={setKbQuery}
+            onClose={() => setKbPickerModal(null)}
+            onPick={(asset, pinCards) =>
+              applyKbAssetToShape(kbPickerModal.shapeId, asset, pinCards)
+            }
+          />
+        ) : null}
+
+        {kbPromoteModal ? (
+          <div
+            className="board-insp-modal-overlay"
+            role="dialog"
+            aria-modal="true"
+            aria-label={t("Save Asset Cards to KB", "保存维度卡到知识库")}
+            onClick={(event) => {
+              if (event.target === event.currentTarget && !kbPromoteModal.busy) {
+                setKbPromoteModal(null);
+              }
+            }}
+          >
+            <div className="board-kb-promote-card">
+              <header className="board-insp-modal-header">
+                <div>
+                  <h3>{t("Save to Asset KB", "保存资产维度卡到知识库")}</h3>
+                  <p>
+                    {t(
+                      "Reuse these locked Dimension Cards and category rules across future tasks.",
+                      "跨任务复用已洗净的维度卡与品类专项约束。",
+                    )}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="board-close"
+                  onClick={() => setKbPromoteModal(null)}
+                  disabled={kbPromoteModal.busy}
+                  aria-label={t("Close", "关闭")}
+                >
+                  <X size={17} />
+                </button>
+              </header>
+              <div className="board-kb-promote-body">
+                <label className="board-kb-promote-field">
+                  <span>{t("Asset Name", "资产名称")}</span>
+                  <input
+                    type="text"
+                    value={kbPromoteModal.name}
+                    onChange={(e) =>
+                      setKbPromoteModal((p) => (p ? { ...p, name: e.target.value } : p))
+                    }
+                  />
+                </label>
+                {!kbPromoteModal.state.assetId ? (
+                  <label className="board-kb-promote-field">
+                    <span>{t("Scope", "作用域")}</span>
+                    <select
+                      value={kbPromoteModal.scope}
+                      onChange={(e) =>
+                        setKbPromoteModal((p) =>
+                          p
+                            ? {
+                                ...p,
+                                scope: e.target.value === "shared" ? "shared" : "project",
+                              }
+                            : p,
+                        )
+                      }
+                    >
+                      <option value="project">{t("Active shop project", "当前店铺项目")}</option>
+                      <option value="shared">{t("Shared workspace library", "全局共享资产库")}</option>
+                    </select>
+                  </label>
+                ) : null}
+                <label className="board-kb-promote-field">
+                  <span>{t("Preserve Details (Special Modification)", "必须锁死的细节（专项约束）")}</span>
+                  <textarea
+                    rows={2}
+                    value={kbPromoteModal.preserveDetails}
+                    onChange={(e) =>
+                      setKbPromoteModal((p) =>
+                        p ? { ...p, preserveDetails: e.target.value } : p,
+                      )
+                    }
+                  />
+                </label>
+                <label className="board-kb-promote-field">
+                  <span>{t("Avoid / Drift Risks", "避免跑偏项")}</span>
+                  <input
+                    type="text"
+                    value={kbPromoteModal.avoid}
+                    onChange={(e) =>
+                      setKbPromoteModal((p) => (p ? { ...p, avoid: e.target.value } : p))
+                    }
+                  />
+                </label>
+              </div>
+              <footer className="board-insp-modal-footer">
+                <Button
+                  variant="outline"
+                  disabled={kbPromoteModal.busy}
+                  onClick={() => setKbPromoteModal(null)}
+                >
+                  {t("Cancel", "取消")}
+                </Button>
+                <Button
+                  disabled={kbPromoteModal.busy || !kbPromoteModal.name.trim()}
+                  onClick={() => void handlePromoteAssetToKb()}
+                >
+                  {kbPromoteModal.busy ? <LoaderCircle size={14} className="spin" /> : <Save size={14} />}
+                  {t("Save to KB", "保存到知识库")}
+                </Button>
+              </footer>
+            </div>
+          </div>
+        ) : null}
+
         {notice && !composition ? <div className="board-notice">{notice}</div> : null}
         {error ? (
           <div className="board-fatal">
             <p>{error}</p>
-            <Button variant="outline" onClick={closeBoard}>
+            <Button variant="outline" onClick={() => void closeBoard()}>
               {t("Close", "关闭")}
             </Button>
           </div>
@@ -2661,7 +3380,7 @@ export function InstructionBoard({
 function fitShape(editor: Editor, shape: TLShape) {
   const bounds = editor.getShapePageBounds(shape);
   if (!bounds) return;
-  const padded = bounds.expandBy(80);
+  const padded = bounds.clone().expandBy(80);
   editor.zoomToBounds(padded, { animation: { duration: 220 }, inset: 0 });
 }
 
@@ -2907,12 +3626,16 @@ function FrameInspector({
     }
     if (child.type === "frame") {
       const p = child.props as { name?: string };
-      return p.name?.trim() || t("Frame", "画框");
+      const idx = shapes.filter((s) => s.type === "frame").findIndex((s) => s.id === child.id) + 1;
+      return p.name?.trim() || t(`Frame ${idx || 1}`, `画框 ${idx || 1}`);
     }
     if (child.type === "note" || child.type === "text") {
+      const idx = shapes.filter((s) => s.type === child.type).findIndex((s) => s.id === child.id) + 1;
       return (
         safeRichTextPreview(editor, child) ||
-        (child.type === "note" ? t("Note", "便签") : t("Text", "文字"))
+        (child.type === "note"
+          ? t(`Sticky note ${idx || 1}`, `便签 ${idx || 1}`)
+          : t(`Text ${idx || 1}`, `文字 ${idx || 1}`))
       );
     }
     if (child.type === STAGE_SHAPE) {
@@ -3043,8 +3766,23 @@ type QuickDrag = {
   startPage: { x: number; y: number };
 };
 
-/** Drawio-style link points: hover an asset and drag a handle onto another one
- * to create a bound arrow in a single undoable step. */
+const CONNECTABLE_SHAPE_TYPES = new Set<string>([
+  ASSET_SHAPE,
+  BRIEF_SHAPE,
+  "frame",
+  "note",
+  "text",
+  REGION_SHAPE,
+  STAGE_SHAPE,
+  "draw",
+]);
+
+function isConnectableShape(shape: TLShape | undefined): shape is TLShape {
+  return Boolean(shape && !shape.isLocked && CONNECTABLE_SHAPE_TYPES.has(shape.type));
+}
+
+/** Drawio-style link points: hover any connectable object and drag a handle onto
+ * another one to create a bound arrow in a single undoable step. */
 function QuickConnect({
   editor,
   onNotice,
@@ -3053,7 +3791,7 @@ function QuickConnect({
   onNotice?: (message: string) => void;
 }) {
   const { t } = useI18n();
-  const [hoveredAssetId, setHoveredAssetId] = useState<TLShapeId | null>(null);
+  const [hoveredShapeId, setHoveredShapeId] = useState<TLShapeId | null>(null);
   const [drag, setDrag] = useState<{
     sourceId: TLShapeId;
     start: { x: number; y: number };
@@ -3072,6 +3810,17 @@ function QuickConnect({
     () => editor.getCurrentToolId(),
     [editor],
   );
+  const interacting = useValue(
+    "board quick interacting",
+    () =>
+      editor.isInAny(
+        "select.translating",
+        "select.resizing",
+        "select.rotating",
+        "select.brushing",
+      ),
+    [editor],
+  );
   const editing = useValue(
     "board quick editing",
     () => editor.getEditingShapeId(),
@@ -3084,20 +3833,51 @@ function QuickConnect({
   useEffect(() => {
     const onMove = (event: PointerEvent) => {
       if (dragRef.current) return;
+      const targetEl = event.target as Element | null;
+      if (targetEl?.closest(".board-quick-handle")) return;
+      if (!editor.getContainer().contains(targetEl)) {
+        setHoveredShapeId((current) => (current === null ? current : null));
+        return;
+      }
       // screenToPage takes client coordinates; pageToScreen/pageToViewport are
       // different spaces, so never mix them with the overlay's own offsets.
       const page = editor.screenToPage({
         x: event.clientX,
         y: event.clientY,
       });
-      const shape = editor.getShapeAtPoint(page, {
+      const hoverMargin = QUICK_HOVER_MARGIN / editor.getZoomLevel();
+      let shape = editor.getShapeAtPoint(page, {
         hitInside: true,
-        // Margins are page units; keep the reveal distance constant on screen.
-        margin: QUICK_HOVER_MARGIN / editor.getZoomLevel(),
-        filter: (candidate) =>
-          candidate.type === ASSET_SHAPE || candidate.type === BRIEF_SHAPE,
+        hitFrameInside: false,
+        margin: 0,
+        filter: isConnectableShape,
       });
-      setHoveredAssetId((current) =>
+      if (!shape) {
+        const currentSelected = editor.getSelectedShapeIds();
+        if (currentSelected.length === 1) {
+          const selectedShape = editor.getShape(currentSelected[0]);
+          if (
+            isConnectableShape(selectedShape) &&
+            editor
+              .getShapePageBounds(selectedShape)
+              ?.clone()
+              .expandBy(hoverMargin)
+              .containsPoint(page)
+          ) {
+            shape = selectedShape;
+          }
+        }
+      }
+      if (!shape) {
+        shape = editor.getShapeAtPoint(page, {
+          hitInside: true,
+          hitFrameInside: true,
+          // Margins are page units; keep the reveal distance constant on screen.
+          margin: hoverMargin,
+          filter: isConnectableShape,
+        });
+      }
+      setHoveredShapeId((current) =>
         current === (shape?.id ?? null) ? current : (shape?.id ?? null),
       );
     };
@@ -3119,13 +3899,23 @@ function QuickConnect({
     const findTarget = (event: PointerEvent) => {
       const current = dragRef.current;
       if (!current) return undefined;
-      return editor.getShapeAtPoint(toPage(event), {
-        hitInside: true,
-        margin: 14 / editor.getZoomLevel(),
-        filter: (candidate) =>
-          (candidate.type === ASSET_SHAPE || candidate.type === BRIEF_SHAPE) &&
-          candidate.id !== current.sourceId,
-      });
+      const page = toPage(event);
+      const canTarget = (candidate: TLShape) =>
+        isConnectableShape(candidate) && candidate.id !== current.sourceId;
+      return (
+        editor.getShapeAtPoint(page, {
+          hitInside: true,
+          hitFrameInside: false,
+          margin: 0,
+          filter: canTarget,
+        }) ??
+        editor.getShapeAtPoint(page, {
+          hitInside: true,
+          hitFrameInside: true,
+          margin: 14 / editor.getZoomLevel(),
+          filter: canTarget,
+        })
+      );
     };
     const onMove = (event: PointerEvent) => {
       const point = toViewport(event);
@@ -3230,13 +4020,16 @@ function QuickConnect({
 
   const sourceId =
     drag?.sourceId ??
-    (toolId === "select" && !editing
-      ? hoveredAssetId ?? (selectedIds.length === 1 ? selectedIds[0] : null)
+    (toolId === "select" && !editing && !interacting
+      ? hoveredShapeId ?? (selectedIds.length === 1 ? selectedIds[0] : null)
       : null);
   const source = sourceId ? editor.getShape(sourceId) : undefined;
-  if (!source || (source.type !== ASSET_SHAPE && source.type !== BRIEF_SHAPE)) return null;
-  const bounds = editor.getShapePageBounds(source);
-  if (!bounds) return null;
+  const bounds = useValue(
+    "board quick bounds",
+    () => (sourceId ? editor.getShapePageBounds(sourceId) ?? null : null),
+    [editor, sourceId],
+  );
+  if (!isConnectableShape(source) || !bounds) return null;
   const handles = QUICK_HANDLES.map((handle) => {
     const viewport = editor.pageToViewport({
       x: bounds.x + bounds.w * handle.fx,
@@ -3283,8 +4076,8 @@ function QuickConnect({
             type="button"
             className="board-quick-handle"
             style={{ left: handle.x, top: handle.y }}
-            title={t("Drag to connect this asset", "拖动连接到另一个素材")}
-            aria-label={t("Connect from this asset", "从这个素材开始连线")}
+            title={t("Drag to connect to another item", "拖动连接到画布上的其他对象")}
+            aria-label={t("Connect from this item", "从此对象开始连线")}
             onPointerDown={(event) => begin(event, source.id, handle)}
           >
             <ChevronRight
@@ -3359,7 +4152,8 @@ function BoardToolbar({
 
   const briefOptions: { section: BriefSection; en: string; zh: string }[] = [
     { section: "goal", en: "Goal & Idea", zh: "核心想法与目标" },
-    { section: "deliverables", en: "Deliverables & Format", zh: "交付规格" },
+    { section: "deliverables", en: "Output Size & Deliverables", zh: "输出尺寸与交付规格" },
+    { section: "asset_lock", en: "Asset Dimensions Lock", zh: "资产维度锁（确定性）" },
     { section: "channel", en: "Channel & Audience", zh: "渠道与受众" },
     { section: "constraints", en: "Must-Haves & Avoid", zh: "必含与禁忌" },
     { section: "copy", en: "Copy & Tone", zh: "文案与语气" },
@@ -3413,6 +4207,18 @@ function BoardToolbar({
           </div>
         ) : null}
       </div>
+      <button
+        type="button"
+        className="board-tool"
+        aria-label={t("Add Output Size & Resolution card", "添加输出尺寸与分辨率控件")}
+        title={t("Add Output Size & Resolution card", "添加输出尺寸与分辨率控件")}
+        onClick={() => {
+          setBriefMenuOpen(false);
+          onAddBriefCard("deliverables");
+        }}
+      >
+        <Scaling size={16} />
+      </button>
       <span className="board-tool-divider" />
       {tools.map((entry) => {
         const Icon = entry.icon;
@@ -3825,6 +4631,220 @@ function InspirationPickerModal({
           >
             {busy ? <LoaderCircle size={14} className="spin" /> : <Plus size={14} />}
             {confirmLabel}
+          </Button>
+        </footer>
+      </div>
+    </div>
+  );
+}
+
+function AssetLockKbPickerModal({
+  assets,
+  loading,
+  query,
+  onQueryChange,
+  onClose,
+  onPick,
+}: {
+  assets: ReusableAssetRecord[];
+  loading: boolean;
+  query: string;
+  onQueryChange: (q: string) => void;
+  onClose: () => void;
+  onPick: (asset: ReusableAssetRecord, pinCards: boolean) => void;
+}) {
+  const { t, locale } = useI18n();
+  const zh = locale === "zh";
+  const [selectedId, setSelectedId] = useState<string | null>(assets[0]?.id ?? null);
+  const [pinCards, setPinCards] = useState(true);
+
+  const filtered = assets.filter((item) => {
+    const q = query.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      item.name.toLowerCase().includes(q) ||
+      item.category.toLowerCase().includes(q) ||
+      item.tags.some((tag) => tag.toLowerCase().includes(q))
+    );
+  });
+
+  const selected =
+    filtered.find((item) => item.id === selectedId) ?? filtered[0] ?? null;
+
+  return (
+    <div
+      className="board-insp-modal-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-label={t("Pick Reusable Asset from KB", "从知识库选择复用资产")}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div className="board-insp-modal">
+        <header className="board-insp-modal-header">
+          <div>
+            <h3>{t("Reusable Asset KB", "复用资产维度库")}</h3>
+            <p>
+              {t(
+                "Load saved Dimension Cards and category constraints into this Asset Lock card.",
+                "将已洗净的维度卡与品类约束一键载入当前锁定卡。",
+              )}
+            </p>
+          </div>
+          <button
+            type="button"
+            className="board-close"
+            onClick={onClose}
+            aria-label={t("Close", "关闭")}
+          >
+            <X size={17} />
+          </button>
+        </header>
+
+        <div className="board-insp-modal-body">
+          <div className="board-insp-modal-list-pane">
+            <div className="board-insp-search-wrap">
+              <Search size={14} />
+              <input
+                type="text"
+                value={query}
+                placeholder={t("Search mug, dog, bike, model…", "搜索杯子、宠物、单车、模特…")}
+                onChange={(event) => onQueryChange(event.target.value)}
+              />
+            </div>
+
+            {loading ? (
+              <div className="board-insp-empty">
+                <LoaderCircle size={18} className="spin" />
+                <span>{t("Loading asset KB…", "正在加载资产维度库…")}</span>
+              </div>
+            ) : filtered.length ? (
+              <div className="board-insp-card-list">
+                {filtered.map((item) => {
+                  const thumb = item.cards.find((c) => c.uri)?.uri;
+                  const profile = ASSET_CATEGORY_PROFILES[item.category];
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className={`board-insp-list-card${selected?.id === item.id ? " is-selected" : ""}`}
+                      onClick={() => setSelectedId(item.id)}
+                    >
+                      <div className="board-insp-list-thumb">
+                        {thumb ? (
+                          <img src={mediaUrl(thumb)} alt={item.name} loading="lazy" />
+                        ) : (
+                          <Layers size={16} />
+                        )}
+                      </div>
+                      <div className="board-insp-list-meta">
+                        <strong>{item.name}</strong>
+                        <div className="board-insp-list-badges">
+                          <span>{zh ? profile?.label_zh : profile?.label_en}</span>
+                          <span>{t(`${item.cards.length} cards`, `${item.cards.length} 张卡`)}</span>
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="board-insp-empty">
+                <span>
+                  {t(
+                    "No reusable assets yet. Create one under Product Assets -> Asset Cards KB, or fill slots on this card and Save KB.",
+                    "暂无复用资产，可在「产品素材 → 资产维度库」新建，或直接在当前卡片填好后点「存库」。",
+                  )}
+                </span>
+              </div>
+            )}
+          </div>
+
+          <div className="board-insp-modal-detail-pane">
+            {selected ? (
+              <>
+                <div className="board-insp-detail-head">
+                  <div>
+                    <h4>{selected.name}</h4>
+                    <div className="board-insp-detail-sub">
+                      <span className="board-insp-cat-pill">
+                        {zh
+                          ? ASSET_CATEGORY_PROFILES[selected.category]?.label_zh
+                          : ASSET_CATEGORY_PROFILES[selected.category]?.label_en}
+                      </span>
+                      <span>
+                        {selected.scope === "shared"
+                          ? t("Shared", "全局共享")
+                          : t("Shop project", "店铺项目")}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {selected.cards.length ? (
+                  <div className="board-insp-media-grid">
+                    {selected.cards.map((card) => (
+                      <div key={card.id} className="board-insp-media-tile is-checked">
+                        <div className="board-insp-media-frame">
+                          {card.uri ? (
+                            <img src={mediaUrl(card.uri)} alt={card.label || card.axis} />
+                          ) : (
+                            <Layers size={20} />
+                          )}
+                        </div>
+                        <span className="board-insp-media-check">
+                          {card.axis}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+
+                <div className="board-insp-prompt-box">
+                  <div className="board-insp-prompt-head">
+                    <span>{t("Special Modifications", "品类专项约束")}</span>
+                    <label className="board-insp-prompt-toggle">
+                      <input
+                        type="checkbox"
+                        checked={pinCards}
+                        onChange={(e) => setPinCards(e.target.checked)}
+                      />
+                      <span>{t("Pin card images to board", "同时把维度卡图钉到白板")}</span>
+                    </label>
+                  </div>
+                  <pre className="board-insp-prompt-text">
+                    {[
+                      selected.special_modifications.preserve_details
+                        ? `Preserve: ${selected.special_modifications.preserve_details}`
+                        : "",
+                      selected.special_modifications.avoid
+                        ? `Avoid: ${selected.special_modifications.avoid}`
+                        : "",
+                      selected.special_modifications.anti_bleed_clause || "",
+                    ]
+                      .filter(Boolean)
+                      .join("\n")}
+                  </pre>
+                </div>
+              </>
+            ) : (
+              <div className="board-insp-empty">
+                <span>
+                  {t("Select a reusable asset to preview its Dimension Cards.", "在左侧选择一个复用资产查看其维度卡。")}
+                </span>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <footer className="board-insp-modal-footer">
+          <Button variant="outline" onClick={onClose}>
+            {t("Cancel", "取消")}
+          </Button>
+          <Button disabled={!selected} onClick={() => selected && onPick(selected, pinCards)}>
+            <Check size={14} />
+            {t("Apply to Card", "载入维度锁卡片")}
           </Button>
         </footer>
       </div>
