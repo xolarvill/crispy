@@ -443,8 +443,6 @@ export function InstructionBoard({
     state: AssetLockState;
     name: string;
     scope: "project" | "shared";
-    preserveDetails: string;
-    avoid: string;
     busy: boolean;
   } | null>(null);
   const [deletingAssetUri, setDeletingAssetUri] = useState<string | null>(null);
@@ -1840,17 +1838,11 @@ export function InstructionBoard({
           .catch((err) => setNotice((err as Error).message))
           .finally(() => setKbLoading(false));
       } else if (detail.action === "promote") {
-        const profile = ASSET_CATEGORY_PROFILES[detail.state.category];
         setKbPromoteModal({
           shapeId: detail.shapeId,
           state: detail.state,
           name: detail.state.assetName || detail.title || t("Reusable Asset", "复用资产"),
           scope: "project",
-          preserveDetails:
-            detail.state.specialModification ||
-            profile?.special_modifications.preserve_details ||
-            "",
-          avoid: profile?.special_modifications.avoid || "",
           busy: false,
         });
       }
@@ -1954,26 +1946,17 @@ export function InstructionBoard({
     if (!cleanName) return;
     setKbPromoteModal((prev) => (prev ? { ...prev, busy: true } : prev));
     try {
-      const mods: Record<string, string> = {};
-      if (kbPromoteModal.preserveDetails.trim()) {
-        mods.preserve_details = kbPromoteModal.preserveDetails.trim();
-      }
-      if (kbPromoteModal.avoid.trim()) {
-        mods.avoid = kbPromoteModal.avoid.trim();
-      }
       let savedAsset: ReusableAssetRecord;
       if (kbPromoteModal.state.assetId) {
         savedAsset = await updateReusableAsset(kbPromoteModal.state.assetId, {
           name: cleanName,
           category: kbPromoteModal.state.category,
-          special_modifications: mods,
         });
       } else {
         savedAsset = await createReusableAsset({
           workspace_project_id: kbPromoteModal.scope === "shared" ? null : undefined,
           name: cleanName,
           category: kbPromoteModal.state.category,
-          special_modifications: mods,
         });
       }
       for (const slot of kbPromoteModal.state.slots) {
@@ -3299,28 +3282,6 @@ export function InstructionBoard({
                     </select>
                   </label>
                 ) : null}
-                <label className="board-kb-promote-field">
-                  <span>{t("Preserve Details (Special Modification)", "必须锁死的细节（专项约束）")}</span>
-                  <textarea
-                    rows={2}
-                    value={kbPromoteModal.preserveDetails}
-                    onChange={(e) =>
-                      setKbPromoteModal((p) =>
-                        p ? { ...p, preserveDetails: e.target.value } : p,
-                      )
-                    }
-                  />
-                </label>
-                <label className="board-kb-promote-field">
-                  <span>{t("Avoid / Drift Risks", "避免跑偏项")}</span>
-                  <input
-                    type="text"
-                    value={kbPromoteModal.avoid}
-                    onChange={(e) =>
-                      setKbPromoteModal((p) => (p ? { ...p, avoid: e.target.value } : p))
-                    }
-                  />
-                </label>
               </div>
               <footer className="board-insp-modal-footer">
                 <Button

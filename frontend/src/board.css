@@ -2502,58 +2502,33 @@
   padding: 2px 7px;
   cursor: pointer;
 }
-.board-asset-slots {
+.board-asset-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.board-asset-tile {
   display: flex;
   flex-direction: column;
   gap: 5px;
-}
-.board-asset-slot {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 5px 6px;
+  padding: 6px;
   border: 1px solid #e2dbd0;
   border-radius: 8px;
   background: #ffffff;
+  min-width: 0;
 }
-.board-asset-slot.is-fusion-target {
+.board-asset-tile.is-fusion-target {
   border-color: #f59e0b;
   background: #fffaf0;
 }
-.board-asset-slot-thumb {
-  width: 34px;
-  height: 34px;
-  border-radius: 6px;
-  border: 1px solid #e8e5e1;
-  background: #faf9f7;
-  display: grid;
-  place-items: center;
-  overflow: hidden;
-  flex-shrink: 0;
-  font-size: 10px;
-  font-weight: 700;
-  color: #706e72;
-}
-.board-asset-slot-thumb img {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  display: block;
-}
-.board-asset-slot-main {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-.board-asset-slot-top {
+.board-asset-tile-head {
   display: flex;
   align-items: center;
   gap: 4px;
+  min-width: 0;
 }
 .board-asset-axis-tag {
-  font-size: 9.5px;
+  font-size: 9px;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.04em;
@@ -2563,74 +2538,86 @@
   color: #44403c;
   flex-shrink: 0;
 }
-.board-asset-slot-label {
-  flex: 1 1 auto;
-  min-width: 0;
-  border: 0;
-  background: transparent;
-  font-size: 11.5px;
-  font-weight: 600;
-  color: #1c1917;
-  outline: none;
-  padding: 1px 2px;
-}
-.board-asset-status-sel {
+.board-asset-status-chip {
+  margin-left: auto;
   border: 1px solid #dfd8cc;
-  border-radius: 5px;
+  border-radius: 999px;
   background: #faf9f7;
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 600;
   color: #44403c;
-  padding: 1px 4px;
-  outline: none;
+  padding: 1px 6px;
   cursor: pointer;
 }
-.board-asset-status-sel.is-washed,
-.board-asset-status-sel.is-locked {
+.board-asset-status-chip.is-washed,
+.board-asset-status-chip.is-locked {
   background: #e8f2ed;
   border-color: #b7d7c8;
   color: #175c46;
 }
-.board-asset-status-sel.is-blueprint {
+.board-asset-status-chip.is-blueprint {
   background: #e0f2fe;
   border-color: #bae6fd;
   color: #0369a1;
 }
-.board-asset-slot-uri {
+.board-asset-tile-thumb {
   width: 100%;
-  border: 0;
-  border-top: 1px dashed #ebe6de;
-  background: transparent;
-  font-size: 10.5px;
-  color: #57534e;
-  padding: 2px 2px 0;
-  outline: none;
+  aspect-ratio: 4 / 3;
+  border-radius: 6px;
+  border: 1px solid #ece8e2;
+  background: #faf9f7;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #a8a29e;
 }
-.board-asset-slot-uri:focus,
-.board-asset-slot-label:focus {
-  color: #175c46;
+.board-asset-tile.has-media .board-asset-tile-thumb {
+  background: #ffffff;
 }
-.board-asset-slot-actions {
-  display: flex;
-  justify-content: flex-start;
+.board-asset-tile-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
 }
-.board-asset-meta-inputs {
+.board-asset-tile-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: #302e32;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.board-asset-readonly-meta {
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
-.board-asset-meta-input {
-  width: 100%;
-  border: 1px solid #dfd8cc;
+.board-asset-meta-pill {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 4px 8px;
+  border: 1px solid #e2dbd0;
   border-radius: 7px;
   background: #ffffff;
-  padding: 5px 8px;
-  font-size: 11px;
-  color: #302e32;
-  outline: none;
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: #44403c;
 }
-.board-asset-meta-input:focus {
-  border-color: var(--primary);
+.board-asset-meta-pill strong {
+  font-size: 9.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #706e72;
+  flex-shrink: 0;
+}
+.board-asset-meta-pill span {
+  min-width: 0;
+  word-break: break-word;
 }
 .board-asset-assembly-strip {
   display: flex;

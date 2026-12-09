@@ -8,7 +8,7 @@
  * document nodes when the board is saved.
  */
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowLeftRight, ChevronDown, FolderSearch, Layers, Plus, Save, AlertTriangle, X } from "lucide-react";
+import { ArrowLeftRight, ChevronDown, FolderSearch, Layers, Save, AlertTriangle, X } from "lucide-react";
 import {
   BaseBoxShapeTool,
   BaseBoxShapeUtil,
@@ -51,7 +51,6 @@ import {
   formatAssetLockSummary,
   mergeAssetLockIntoFields,
   normalizeAssetCategory,
-  normalizeCardStatus,
   parseAssetLockFromFields,
   type AssetCategory,
   type AssetLockState,
@@ -865,187 +864,103 @@ function BriefCardContent({
                 <AlertTriangle size={12} />
                 <span>
                   {zh
-                    ? "同时存在尺寸白模与姿态卡：请先 2→1 融合为 fused_structure，避免比例被姿态覆盖。"
-                    : "Geometry + Pose both set: fuse 2→1 into fused_structure before generating."}
+                    ? "同时存在尺寸白模与姿态卡：需先 2→1 融合为 fused_structure。"
+                    : "Geometry + Pose both set: fuse 2→1 into fused_structure first."}
                 </span>
-                {!parsedAssetLock.state.slots.some((s) => s.axis === "fused_structure") ? (
-                  <button
-                    type="button"
-                    className="board-asset-add-fused"
-                    onClick={() =>
-                      updateAssetLock({
-                        ...parsedAssetLock.state,
-                        slots: [
-                          ...parsedAssetLock.state.slots,
-                          {
-                            axis: "fused_structure",
-                            label: zh ? "2→1 融合结构卡" : "Fused Structure",
-                            status: "washed",
-                            uri: "",
-                          },
-                        ],
-                      })
-                    }
-                  >
-                    {zh ? "+ 融合槽位" : "+ Fused slot"}
-                  </button>
-                ) : null}
               </div>
             ) : null}
 
-            <div className="board-asset-slots">
+            <div className="board-asset-grid">
               {parsedAssetLock.state.slots.map((slot, idx) => {
-                const isFusedWarning =
+                const statusOrder: DimensionCardStatus[] = ["raw", "blueprint", "washed", "locked"];
+                const statusLabel =
+                  slot.status === "blueprint"
+                    ? zh
+                      ? "底稿"
+                      : "Blueprint"
+                    : slot.status === "washed"
+                      ? zh
+                        ? "白底卡"
+                        : "Washed"
+                      : slot.status === "locked"
+                        ? zh
+                          ? "锁定"
+                          : "Locked"
+                        : zh
+                          ? "原图"
+                          : "Raw";
+                const isFusedTarget =
                   assetAssembly.requiresFusion && slot.axis === "fused_structure";
                 return (
                   <div
                     key={`${slot.axis}-${idx}`}
-                    className={`board-asset-slot${isFusedWarning ? " is-fusion-target" : ""}`}
+                    className={`board-asset-tile${isFusedTarget ? " is-fusion-target" : ""}${slot.uri.trim() ? " has-media" : ""}`}
                   >
-                    <div className="board-asset-slot-thumb">
+                    <div className="board-asset-tile-head">
+                      <span className="board-asset-axis-tag">{slot.axis}</span>
+                      <button
+                        type="button"
+                        className={`board-asset-status-chip is-${slot.status}`}
+                        title={zh ? "点击切换卡状态" : "Click to cycle status"}
+                        onClick={() => {
+                          const nextStatus =
+                            statusOrder[(statusOrder.indexOf(slot.status) + 1) % statusOrder.length];
+                          const next = parsedAssetLock.state.slots.map((s, i) =>
+                            i === idx ? { ...s, status: nextStatus } : s,
+                          );
+                          updateAssetLock({ ...parsedAssetLock.state, slots: next });
+                        }}
+                      >
+                        {statusLabel}
+                      </button>
                       {slot.uri.trim() ? (
-                        <img src={mediaUrl(slot.uri)} alt={slot.label || slot.axis} />
-                      ) : (
-                        <span>{slot.axis.slice(0, 2).toUpperCase()}</span>
-                      )}
-                    </div>
-                    <div className="board-asset-slot-main">
-                      <div className="board-asset-slot-top">
-                        <span className="board-asset-axis-tag">{slot.axis}</span>
-                        <input
-                          type="text"
-                          className="board-asset-slot-label"
-                          value={slot.label}
-                          maxLength={80}
-                          placeholder={slot.axis}
-                          onChange={(event) => {
+                        <button
+                          type="button"
+                          className="board-brief-field-remove"
+                          aria-label={zh ? "清空槽位" : "Clear slot"}
+                          title={zh ? "清空槽位" : "Clear slot"}
+                          onClick={() => {
                             const next = parsedAssetLock.state.slots.map((s, i) =>
-                              i === idx ? { ...s, label: event.target.value } : s,
-                            );
-                            updateAssetLock({ ...parsedAssetLock.state, slots: next });
-                          }}
-                        />
-                        <select
-                          aria-label={zh ? `${slot.axis} 状态` : `${slot.axis} status`}
-                          className={`board-asset-status-sel is-${slot.status}`}
-                          value={slot.status}
-                          onChange={(event) => {
-                            const nextStatus = normalizeCardStatus(
-                              event.target.value,
-                            ) as DimensionCardStatus;
-                            const next = parsedAssetLock.state.slots.map((s, i) =>
-                              i === idx ? { ...s, status: nextStatus } : s,
+                              i === idx ? { ...s, uri: "" } : s,
                             );
                             updateAssetLock({ ...parsedAssetLock.state, slots: next });
                           }}
                         >
-                          <option value="raw">{zh ? "原图" : "Raw"}</option>
-                          <option value="blueprint">{zh ? "底稿" : "Blueprint"}</option>
-                          <option value="washed">{zh ? "白底卡" : "Washed"}</option>
-                          <option value="locked">{zh ? "锁定" : "Locked"}</option>
-                        </select>
-                        {parsedAssetLock.state.slots.length > 1 ? (
-                          <button
-                            type="button"
-                            className="board-brief-field-remove"
-                            aria-label={zh ? "移除维度槽" : "Remove dimension"}
-                            onClick={() => {
-                              const next = parsedAssetLock.state.slots.filter((_, i) => i !== idx);
-                              updateAssetLock({ ...parsedAssetLock.state, slots: next });
-                            }}
-                          >
-                            <X size={11} />
-                          </button>
-                        ) : null}
-                      </div>
-                      <input
-                        type="text"
-                        className="board-asset-slot-uri"
-                        value={slot.uri}
-                        maxLength={360}
-                        placeholder={
-                          zh
-                            ? "粘贴资产路径 assets/... 或从知识库选取"
-                            : "Paste assets/... path or pick from KB"
-                        }
-                        onChange={(event) => {
-                          const next = parsedAssetLock.state.slots.map((s, i) =>
-                            i === idx ? { ...s, uri: event.target.value } : s,
-                          );
-                          updateAssetLock({ ...parsedAssetLock.state, slots: next });
-                        }}
-                      />
+                          <X size={11} />
+                        </button>
+                      ) : null}
+                    </div>
+                    <div className="board-asset-tile-thumb">
+                      {slot.uri.trim() ? (
+                        <img src={mediaUrl(slot.uri)} alt={slot.label || slot.axis} />
+                      ) : (
+                        <span>{slot.axis.toUpperCase()}</span>
+                      )}
+                    </div>
+                    <div className="board-asset-tile-label" title={slot.label || slot.axis}>
+                      {slot.label || slot.axis}
                     </div>
                   </div>
                 );
               })}
             </div>
 
-            <div className="board-asset-slot-actions">
-              <button
-                type="button"
-                className="board-brief-add-field"
-                onClick={() => {
-                  const hasFused = parsedAssetLock.state.slots.some(
-                    (s) => s.axis === "fused_structure",
-                  );
-                  const nextAxis = hasFused ? `modifier_${parsedAssetLock.state.slots.length + 1}` : "fused_structure";
-                  const nextLabel = hasFused
-                    ? zh
-                      ? "附加组件卡"
-                      : "Extra Modifier"
-                    : zh
-                      ? "2→1 融合结构卡"
-                      : "Fused Structure";
-                  updateAssetLock({
-                    ...parsedAssetLock.state,
-                    slots: [
-                      ...parsedAssetLock.state.slots,
-                      { axis: nextAxis, label: nextLabel, status: "raw", uri: "" },
-                    ],
-                  });
-                }}
-              >
-                <Plus size={11} />
-                <span>{zh ? "添加维度" : "Add Dimension"}</span>
-              </button>
-            </div>
-
-            <div className="board-asset-meta-inputs">
-              <input
-                type="text"
-                className="board-asset-meta-input"
-                value={parsedAssetLock.state.metricSpec}
-                maxLength={480}
-                placeholder={
-                  zh
-                    ? "尺寸参数，如 height_cm=9.5, width_cm=8.2, scale_anchor=hand"
-                    : "Metric spec, e.g. height_cm=9.5, width_cm=8.2, scale_anchor=hand"
-                }
-                onChange={(event) =>
-                  updateAssetLock({
-                    ...parsedAssetLock.state,
-                    metricSpec: event.target.value,
-                  })
-                }
-              />
-              <input
-                type="text"
-                className="board-asset-meta-input"
-                value={parsedAssetLock.state.specialModification}
-                maxLength={480}
-                placeholder={
-                  assetProfile.special_modifications.preserve_details ||
-                  (zh ? "品类专项约束…" : "Category special modification…")
-                }
-                onChange={(event) =>
-                  updateAssetLock({
-                    ...parsedAssetLock.state,
-                    specialModification: event.target.value,
-                  })
-                }
-              />
-            </div>
+            {parsedAssetLock.state.metricSpec || parsedAssetLock.state.specialModification ? (
+              <div className="board-asset-readonly-meta">
+                {parsedAssetLock.state.metricSpec ? (
+                  <div className="board-asset-meta-pill">
+                    <strong>{zh ? "比例" : "Scale"}</strong>
+                    <span>{parsedAssetLock.state.metricSpec}</span>
+                  </div>
+                ) : null}
+                {parsedAssetLock.state.specialModification ? (
+                  <div className="board-asset-meta-pill">
+                    <strong>{zh ? "专项约束" : "Special"}</strong>
+                    <span>{parsedAssetLock.state.specialModification}</span>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
 
             <div className="board-asset-assembly-strip">
               <span className="board-asset-assembly-label">
@@ -1062,7 +977,7 @@ function BriefCardContent({
                 </div>
               ) : (
                 <span className="board-asset-assembly-empty">
-                  {zh ? "填入卡路径后自动生成喂图顺序" : "Fill slot URIs to lock reference order"}
+                  {zh ? "从知识库载入或由 Agent 填充维度卡" : "Pick from KB or let agent populate cards"}
                 </span>
               )}
             </div>
