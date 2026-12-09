@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 BoardRole = Literal["source", "reference", "style", "output"]
 BoardNodeType = Literal["frame", "asset", "region", "note", "text", "sketch", "stage", "brief"]
-BriefSection = Literal["goal", "deliverables", "channel", "constraints", "copy", "references", "custom"]
+BriefSection = Literal["goal", "deliverables", "channel", "constraints", "copy", "references", "asset_lock", "custom"]
 BoardLinkKind = Literal["annotation", "data"]
 BoardDataType = Literal["image", "text", "video"]
 # Agent-authored notes and regions say why they exist; the UI styles them by it.
@@ -138,6 +138,9 @@ class BoardBriefField(BaseModel):
     value: str = Field(default="", max_length=500)
 
 
+BRIEF_CARD_WIDTH = 400.0
+
+
 class BoardBriefNode(_Node):
     """Structured creative brief card placed directly on the canvas."""
 
@@ -146,7 +149,7 @@ class BoardBriefNode(_Node):
     title: str = Field(default="Brief", max_length=120)
     body: str = Field(default="", max_length=MAX_NOTE_CHARS)
     fields: list[BoardBriefField] = Field(default_factory=list, max_length=20)
-    w: float = Field(default=320, gt=0)
+    w: float = Field(default=BRIEF_CARD_WIDTH, gt=0)
     h: float = Field(default=220, gt=0)
 
 

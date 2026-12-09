@@ -36,6 +36,7 @@ from pydantic import BaseModel, ConfigDict, Field  # noqa: E402
 from sqlalchemy import desc, func, select  # noqa: E402
 from sqlalchemy.exc import IntegrityError  # noqa: E402
 
+from app.core.config import get_settings  # noqa: E402
 from app.data.models import (  # noqa: E402
     InstructionBoard,
     MediaGenerationRequest,
@@ -50,7 +51,27 @@ from app.data.session import (  # noqa: E402
 from app.mcp.boardwright import _error_result, _image_contents  # noqa: E402
 from app.schemas.boards import BriefSection  # noqa: E402
 from app.services.board_tools import TOOL_SPECS, BoardToolError, BoardToolSession  # noqa: E402
-from app.services.boards import BoardConflict, BoardError, get_board, latest_board, record_board_read, run_boards  # noqa: E402
+from app.services.boards import (  # noqa: E402
+    BoardConflict,
+    BoardError,
+    board_read_payload_from_bundle,
+    get_board,
+    latest_board,
+    record_board_read,
+    run_boards,
+)
+from app.services.dimension_cards import (  # noqa: E402
+    create_reusable_asset,
+    generate_blueprint_card,
+    get_reusable_asset,
+    list_category_profiles,
+    list_reusable_assets,
+    render_scale_blueprint,
+    serialize_dimension_card,
+    serialize_reusable_asset,
+    update_reusable_asset,
+    upsert_dimension_card,
+)
 from app.services.inspirations import (  # noqa: E402
     InspirationValidationError,
     create_inspiration,
@@ -119,7 +140,13 @@ SERVER_INSTRUCTIONS = (
     "Shop project isolation rule:\n"
     "9. Local shop context, research, drafts, and deliverables live under git-ignored projects/<id>/ folders "
     "(modeled after projects/example/). Call list_projects / select_project / init_project to inspect or "
-    "switch the active shop project, and never mix facts across different projects."
+    "switch the active shop project, and never mix facts across different projects.\n"
+    "Dimension Cards certainty rule:\n"
+    "10. Reusable subjects (products, mugs, pets, bikes, human models) store orthogonal Dimension Cards "
+    "(identity, geometry, pose, modifier, fused_structure) in KB via list_reusable_assets / save_reusable_asset / "
+    "save_dimension_card / render_scale_blueprint. Never feed separate geometry + pose cards directly into final "
+    "synthesis: run 2->1 structural fusion into fused_structure first, then synthesize in strict ordered_reference_uris "
+    "order ([1: structure, 2: identity, 3..N: modifiers]) with category anti-clay-bleed instructions."
 )
 
 
@@ -350,6 +377,10 @@ class IngestGeneratedImageArgs(_McpArgs):
     link_from: str | None = Field(default=None, description="Optional source node ID, mark, or asset URI to link from.")
     reference_uris: list[str] = Field(default_factory=list)
     source_asset_uri: str | None = Field(default=None, description="Source image URI when this is a redraw.")
+    dimension_card_refs: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="Optional Dimension Card provenance records [{asset_id, card_id, axis, uri, status}].",
+    )
     fulfills_request_id: str | None = Field(
         default=None,
         description="Pending generation/redraw request ID completed by this image.",
@@ -366,6 +397,10 @@ class GenerateImageArgs(_McpArgs):
     size: str | None = Field(default=None, description="Aspect ratio or pixel size (e.g. 1:1, 3:4, 1024x1024).")
     reference_uris: list[str] = Field(default_factory=list, description="Optional reference image URIs or paths.")
     source_asset_uri: str | None = Field(default=None, description="Optional source image URI for redraws.")
+    dimension_card_refs: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="Optional Dimension Card provenance records [{asset_id, card_id, axis, uri, status}].",
+    )
     caption: str | None = Field(default=None, description="Short caption shown on the instruction board.")
     role: Literal["source", "reference", "style", "output"] = Field(default="output")
     pin_to_board: bool = Field(default=True, description="Automatically pin onto the run's instruction board.")
@@ -453,6 +488,58 @@ class UpdateInspirationArgs(_McpArgs):
 
 class DeleteInspirationArgs(_McpArgs):
     item_id: str = Field(min_length=1, description="Inspiration item ID to delete (or hide if seeded default).")
+
+
+class ListReusableAssetsArgs(_McpArgs):
+    workspace_project_id: str = Field(default="", description="Optional shop project ID filter.")
+    include_shared: bool = Field(default=True, description="Include shared workspace-wide assets.")
+    category: str = Field(default="", description="Optional category filter (product_object, human_apparel, pet_character, vehicle_gear, custom).")
+    query: str = Field(default="", description="Optional search query.")
+
+
+class GetReusableAssetArgs(_McpArgs):
+    asset_id: str = Field(min_length=1, description="Reusable asset ID.")
+    include_images: bool = Field(default=True, description="Attach existing Dimension Card images as ImageContent.")
+
+
+class SaveReusableAssetArgs(_McpArgs):
+    asset_id: str | None = Field(default=None, description="Existing asset ID to update; omit to create a new asset.")
+    workspace_project_id: str | None = Field(default=None, description="Shop project ID (omit or null for shared library).")
+    name: str = Field(min_length=1, max_length=160, description="Asset display name.")
+    category: str = Field(default="product_object", description="product_object, human_apparel, pet_character, vehicle_gear, or custom.")
+    description: str = Field(default="", max_length=4000)
+    metric_spec: dict[str, Any] = Field(default_factory=dict, description="Physical dimension parameters (height_cm, preset, etc.).")
+    special_modifications: dict[str, Any] = Field(
+        default_factory=dict,
+        description="Category override rules (wash_notes, fusion_rule, anti_bleed_clause, preserve_details, avoid).",
+    )
+    tags: list[str] = Field(default_factory=list, max_length=20)
+
+
+class SaveDimensionCardArgs(_McpArgs):
+    asset_id: str = Field(min_length=1, description="Target reusable asset ID.")
+    card_id: str | None = Field(default=None, description="Optional existing card ID to update.")
+    axis: str = Field(min_length=1, max_length=64, description="Dimension axis: identity, geometry, pose, modifier, fused_structure, or custom.")
+    label: str = Field(default="", max_length=128)
+    status: Literal["raw", "blueprint", "washed", "locked"] = Field(default="washed")
+    uri: str | None = Field(default=None, description="Existing Crispy URI.")
+    local_path: str | None = Field(default=None, description="Local image file path to copy into KB.")
+    data_uri: str | None = Field(default=None, description="Base64 data URI image.")
+    source_uri: str = Field(default="", description="Original raw photo URI if washed.")
+    prompt_used: str = Field(default="", description="Prompt used to wash/generate this card.")
+    metric_spec: dict[str, Any] = Field(default_factory=dict)
+    allow_duplicate: bool = Field(default=False, description="Allow multiple cards on the same canonical axis.")
+
+
+class RenderScaleBlueprintArgs(_McpArgs):
+    category: str = Field(default="product_object", description="Asset category determining blueprint renderer.")
+    metric_spec: dict[str, Any] = Field(default_factory=dict, description="Physical dimension spec or human preset.")
+    asset_id: str | None = Field(default=None, description="Optional reusable asset ID to store this blueprint on as its geometry card.")
+    label: str = Field(default="", max_length=128)
+    filename_hint: str = Field(default="blueprint", max_length=64)
+    run_id: str | None = Field(default=None, description="Optional task/run ID to pin the rendered blueprint onto.")
+    board_id: str | None = Field(default=None, description="Optional board tab ID when pinning.")
+    pin_to_board: bool = Field(default=False, description="Pin rendered blueprint onto the run's board.")
 
 
 _WORKBENCH_SPECS: list[tuple[str, type[BaseModel], bool, str]] = [
@@ -563,6 +650,36 @@ _WORKBENCH_SPECS: list[tuple[str, type[BaseModel], bool, str]] = [
         DeleteInspirationArgs,
         False,
         "Delete a custom Inspiration Library item (or soft-hide a seeded default item).",
+    ),
+    (
+        "list_reusable_assets",
+        ListReusableAssetsArgs,
+        True,
+        "List reusable visual assets and their Dimension Cards + category profiles.",
+    ),
+    (
+        "get_reusable_asset",
+        GetReusableAssetArgs,
+        True,
+        "Get a reusable asset with all Dimension Cards, special modifications, assembly plan, and card images.",
+    ),
+    (
+        "save_reusable_asset",
+        SaveReusableAssetArgs,
+        False,
+        "Create or update a reusable visual asset with category-specific special modifications and metric specs.",
+    ),
+    (
+        "save_dimension_card",
+        SaveDimensionCardArgs,
+        False,
+        "Save or update an orthogonal Dimension Card (identity, geometry, pose, modifier, fused_structure) on a reusable asset.",
+    ),
+    (
+        "render_scale_blueprint",
+        RenderScaleBlueprintArgs,
+        False,
+        "Deterministically render a text-free #FFFFFF 1254x1254 geometric scale blueprint via Pillow, optionally saving to KB and/or pinning to a board.",
     ),
 ]
 
@@ -861,9 +978,14 @@ def call_tool(
                 record_board_read(
                     db,
                     run,
+                    board_id=resolved_board_id,
                     actor=config.actor,
                     revision=int(bundle["board"].get("revision") or 0),
-                    payload={"source": "workbench.get_task"},
+                    payload=board_read_payload_from_bundle(
+                        bundle["board"],
+                        source="workbench.get_task",
+                        summary=f"Read {run.task_code or run.id} brief & board",
+                    ),
                 )
                 db.commit()
             state["run_id"] = run.id
@@ -1056,6 +1178,7 @@ def call_tool(
                     model_name=parsed.model_name,
                     reference_uris=parsed.reference_uris,
                     source_asset_uri=parsed.source_asset_uri,
+                    dimension_card_refs=parsed.dimension_card_refs,
                     caption=parsed.caption,
                     role=parsed.role,
                     pin_to_board=parsed.pin_to_board,
@@ -1096,6 +1219,7 @@ def call_tool(
                     size=parsed.size,
                     reference_uris=parsed.reference_uris,
                     source_asset_uri=parsed.source_asset_uri,
+                    dimension_card_refs=parsed.dimension_card_refs,
                     actor=config.actor,
                     caption=parsed.caption,
                     role=parsed.role,
@@ -1318,6 +1442,188 @@ def call_tool(
             if result is None:
                 return _error_result(f"inspiration item '{parsed.item_id}' not found")
             return _ok_result({"ok": True, **result}, root=config.root)
+
+    if name == "list_reusable_assets":
+        parsed = ListReusableAssetsArgs.model_validate(raw_args)
+        with SessionLocal() as db:
+            proj = parsed.workspace_project_id.strip() or None
+            rows = list_reusable_assets(
+                db,
+                workspace_project_id=proj,
+                include_shared=parsed.include_shared,
+                category=parsed.category.strip() or None,
+                query=parsed.query.strip() or None,
+            )
+            return _ok_result(
+                {
+                    "ok": True,
+                    "assets": [serialize_reusable_asset(r) for r in rows],
+                    "categories": list_category_profiles(),
+                },
+                root=config.root,
+            )
+
+    if name == "get_reusable_asset":
+        parsed = GetReusableAssetArgs.model_validate(raw_args)
+        with SessionLocal() as db:
+            row = get_reusable_asset(db, parsed.asset_id.strip())
+            if row is None:
+                return _error_result(f"reusable asset '{parsed.asset_id}' not found")
+            serialized = serialize_reusable_asset(row)
+            imgs = (
+                [c["uri"] for c in serialized["cards"] if c.get("uri")]
+                if parsed.include_images
+                else []
+            )
+            return _ok_result({"ok": True, "asset": serialized}, images=imgs, root=config.root)
+
+    if name == "save_reusable_asset":
+        parsed = SaveReusableAssetArgs.model_validate(raw_args)
+        with SessionLocal() as db:
+            try:
+                if parsed.asset_id and parsed.asset_id.strip():
+                    row = update_reusable_asset(
+                        db,
+                        parsed.asset_id.strip(),
+                        {
+                            "workspace_project_id": parsed.workspace_project_id,
+                            "name": parsed.name,
+                            "category": parsed.category,
+                            "description": parsed.description,
+                            "metric_spec": parsed.metric_spec,
+                            "special_modifications": parsed.special_modifications,
+                            "tags": parsed.tags,
+                        },
+                    )
+                    if row is None:
+                        return _error_result(f"reusable asset '{parsed.asset_id}' not found")
+                else:
+                    row = create_reusable_asset(
+                        db,
+                        {
+                            "workspace_project_id": parsed.workspace_project_id,
+                            "name": parsed.name,
+                            "category": parsed.category,
+                            "description": parsed.description,
+                            "metric_spec": parsed.metric_spec,
+                            "special_modifications": parsed.special_modifications,
+                            "tags": parsed.tags,
+                        },
+                    )
+                db.commit()
+                db.refresh(row)
+                return _ok_result({"ok": True, "asset": serialize_reusable_asset(row)}, root=config.root)
+            except ValueError as exc:
+                db.rollback()
+                return _error_result(str(exc))
+
+    if name == "save_dimension_card":
+        parsed = SaveDimensionCardArgs.model_validate(raw_args)
+        with SessionLocal() as db:
+            try:
+                card = upsert_dimension_card(
+                    db,
+                    parsed.asset_id.strip(),
+                    {
+                        "card_id": parsed.card_id,
+                        "axis": parsed.axis,
+                        "label": parsed.label,
+                        "status": parsed.status,
+                        "uri": parsed.uri,
+                        "local_path": parsed.local_path,
+                        "data_uri": parsed.data_uri,
+                        "source_uri": parsed.source_uri,
+                        "prompt_used": parsed.prompt_used,
+                        "metric_spec": parsed.metric_spec,
+                        "allow_duplicate": parsed.allow_duplicate,
+                    },
+                    root=config.root,
+                )
+                db.commit()
+                asset = get_reusable_asset(db, parsed.asset_id.strip())
+                return _ok_result(
+                    {
+                        "ok": True,
+                        "card": serialize_dimension_card(card),
+                        "asset": serialize_reusable_asset(asset) if asset else None,
+                    },
+                    images=[card.uri] if card.uri else None,
+                    root=config.root,
+                )
+            except (LookupError, ValueError) as exc:
+                db.rollback()
+                return _error_result(str(exc))
+
+    if name == "render_scale_blueprint":
+        parsed = RenderScaleBlueprintArgs.model_validate(raw_args)
+        with SessionLocal() as db:
+            try:
+                card_payload = None
+                if parsed.asset_id and parsed.asset_id.strip():
+                    card, rendered = generate_blueprint_card(
+                        db,
+                        parsed.asset_id.strip(),
+                        metric_spec=parsed.metric_spec or None,
+                        label=parsed.label,
+                    )
+                    card_payload = serialize_dimension_card(card)
+                else:
+                    out_dir = get_settings().assets_dir / "dimension_cards" / "scratch"
+                    rendered = render_scale_blueprint(
+                        parsed.category,
+                        parsed.metric_spec or None,
+                        output_dir=out_dir,
+                        filename_hint=parsed.filename_hint,
+                    )
+
+                pinned_info = None
+                if parsed.pin_to_board:
+                    target_run_id = _resolve_target_run_id(db, state, parsed.run_id)
+                    if target_run_id:
+                        run = resolve_run_or_task(db, target_run_id)
+                        if run is not None:
+                            session = BoardToolSession(
+                                db,
+                                run,
+                                board_id=parsed.board_id,
+                                actor=config.actor,
+                                stage_task_id=f"bp-{uuid.uuid4().hex[:8]}",
+                            )
+                            res = session.execute(
+                                "place_assets",
+                                {
+                                    "items": [
+                                        {
+                                            "uri": rendered["uri"],
+                                            "role": "reference",
+                                            "caption": parsed.label or f"{rendered['category']} blueprint",
+                                        }
+                                    ],
+                                    "layout": "row",
+                                },
+                            )
+                            if res.ok:
+                                board = session.commit(summary="Pin scale blueprint")
+                                pinned_info = {
+                                    "run_id": run.id,
+                                    "board_id": board.id if board else session.board_id,
+                                    "revision": int(board.revision) if board else 0,
+                                    "placed": res.data.get("nodes", []),
+                                }
+                db.commit()
+                return _ok_result(
+                    {
+                        "ok": True,
+                        "rendered": rendered,
+                        "card": card_payload,
+                        "pinned": pinned_info,
+                    },
+                    images=[rendered["uri"]],
+                    root=config.root,
+                )
+            except (LookupError, ValueError, BoardError, BoardToolError, BoardConflict) as exc:
+                db.rollback()
+                return _error_result(str(exc))
 
     if name in TOOL_SPECS:
         explicit_run_id = raw_args.pop("run_id", None)

@@ -55,3 +55,14 @@ Use these tools to turn social media posts or visual references directly into re
   - By default (`download_media: true`), remote HTTP(S) `media_url` assets are downloaded locally into `assets/inspirations/` so expiring social CDN links stay intact. If a CDN blocks direct download or returns HTML, Crispy keeps the validated URL and returns `download_warning`.
 - **`update_inspiration`**: Update an existing inspiration item's prompt, media, tags, category, or credits.
 - **`delete_inspiration`**: Delete a custom inspiration item (or soft-hide a seeded default item).
+
+## Reusable Asset Dimension Cards (AIGC Certainty)
+
+Store orthogonal Dimension Cards (`identity`, `geometry`, `pose`, `modifier`, `fused_structure`) across categories (`product_object`, `human_apparel`, `pet_character`, `vehicle_gear`, `custom`) with category-specific `special_modifications`:
+
+- **`list_reusable_assets`**: Browse shop-scoped and shared reusable assets with Dimension Cards and category profiles.
+- **`get_reusable_asset`**: Read an asset's Dimension Cards, merged `special_modifications`, `assembly` plan (`requires_structural_fusion`, `ordered_reference_uris`), and card images (`ImageContent`).
+- **`save_reusable_asset`**: Create or update a reusable asset (`metric_spec`, `special_modifications`, `category`, `tags`).
+- **`save_dimension_card`**: Attach or update a washed/locked Dimension Card on a reusable asset.
+- **`render_scale_blueprint`**: Deterministically render a text-free `#FFFFFF` `1254×1254` Pillow geometric blueprint, optionally attaching it to a reusable asset's `geometry` card and/or pinning it to a task board.
+- Pass `dimension_card_refs` on `ingest_generated_image` / `generate_image` to record which Dimension Cards produced an output.

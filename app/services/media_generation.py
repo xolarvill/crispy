@@ -40,6 +40,7 @@ from app.providers.media_gen import (
 )
 from app.schemas.boards import BoardAssetNode
 from app.services.board_tools import BoardToolSession
+from app.services.boards import board_context_for_run
 
 MEDIA_MODALITIES = ("image", "video")
 MEDIA_TIERS = ("external_gateway", "builtin")
@@ -546,6 +547,7 @@ def normalize_provenance(
     prompt: str = "",
     reference_uris: list[str] | None = None,
     source_asset_uri: str | None = None,
+    dimension_card_refs: list[dict[str, Any]] | None = None,
     created_at: str | None = None,
 ) -> dict[str, Any]:
     tier = (generation_tier or "unknown").strip().lower()
@@ -565,6 +567,7 @@ def normalize_provenance(
         "prompt": prompt,
         "reference_uris": list(reference_uris or []),
         "source_asset_uri": source_asset_uri,
+        "dimension_card_refs": list(dimension_card_refs or []),
         "created_at": created_at or _utcnow().isoformat(),
     }
 
@@ -755,6 +758,7 @@ def ingest_run_image(
     model_name: str | None = None,
     reference_uris: list[str] | None = None,
     source_asset_uri: str | None = None,
+    dimension_card_refs: list[dict[str, Any]] | None = None,
     caption: str | None = None,
     role: str = "output",
     pin_to_board: bool = True,
@@ -794,6 +798,7 @@ def ingest_run_image(
         prompt=prompt,
         reference_uris=reference_uris,
         source_asset_uri=source_asset_uri,
+        dimension_card_refs=dimension_card_refs,
     )
 
     artifact = Artifact(
@@ -930,6 +935,7 @@ def generate_run_image(
     size: str | None = None,
     reference_uris: list[str] | None = None,
     source_asset_uri: str | None = None,
+    dimension_card_refs: list[dict[str, Any]] | None = None,
     actor: str = "builtin",
     caption: str | None = None,
     role: str = "output",
@@ -978,7 +984,26 @@ def generate_run_image(
     local_refs, remote_urls = (
         _load_reference_inputs(run_id, refs, root=root) if profile.supports_reference_images else ([], [])
     )
-    resolved_size = (size or "").strip() or profile.default_size or (run.creative_specs or {}).get("image_size") or "1:1"
+    board_size = ""
+    if not (size or "").strip():
+        board_ctx = board_context_for_run(db, run)
+        for spec in (board_ctx or {}).get("output_specs") or []:
+            ratio = str(spec.get("aspect_ratio") or "").strip()
+            width = spec.get("width")
+            height = spec.get("height")
+            if ratio and ratio.lower() != "custom":
+                board_size = ratio
+                break
+            if isinstance(width, int) and isinstance(height, int) and width > 0 and height > 0:
+                board_size = f"{width}x{height}"
+                break
+    resolved_size = (
+        (size or "").strip()
+        or board_size
+        or profile.default_size
+        or (run.creative_specs or {}).get("image_size")
+        or "1:1"
+    )
 
     output = generate_image_with_profile(
         protocol=profile.protocol,
@@ -1014,6 +1039,7 @@ def generate_run_image(
         model_name=output.model_used or profile.model_name,
         reference_uris=refs,
         source_asset_uri=source_asset_uri,
+        dimension_card_refs=dimension_card_refs,
         caption=caption,
         role=role,
         pin_to_board=pin_to_board,

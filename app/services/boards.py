@@ -14,6 +14,7 @@ from __future__ import annotations
 import base64
 import io
 import logging
+import re
 from pathlib import Path
 
 from PIL import Image
@@ -31,12 +32,14 @@ from app.schemas.boards import (
     BoardAssetNode,
     BoardBriefNode,
     BoardFrameNode,
+    BoardLink,
     BoardNoteNode,
     BoardRegionNode,
     BoardScene,
     BoardStageNode,
     BoardTextNode,
 )
+from app.services.dimension_cards import build_assembly_plan, normalize_axis, normalize_category
 from app.services.run_media import run_media_summaries
 
 logger = logging.getLogger(__name__)
@@ -124,6 +127,7 @@ def _inside_run_assets_dir(run_id: str, uri: str) -> bool:
     for base in (
         get_settings().assets_dir / run_id,
         get_settings().assets_dir / "boards" / run_id,
+        get_settings().assets_dir / "dimension_cards",
     ):
         try:
             requested.relative_to(base.resolve())
@@ -212,6 +216,26 @@ def _change_summary(previous: dict | None, scene: BoardScene) -> dict:
     return summary
 
 
+def board_read_payload_from_bundle(
+    board_data: dict,
+    *,
+    source: str,
+    summary: str = "",
+) -> dict:
+    """Summarize what an agent read from a compiled board bundle."""
+    return {
+        "source": source,
+        "summary": summary,
+        "frames": len(board_data.get("frames") or []),
+        "brief_cards": len(board_data.get("brief_cards") or []),
+        "assets": len(board_data.get("assets") or []),
+        "regions": len(board_data.get("regions") or []),
+        "links": len(board_data.get("links") or []),
+        "notes": len(board_data.get("notes") or []) + len(board_data.get("questions") or []),
+        "has_snapshot": bool(board_data.get("snapshot_uri")),
+    }
+
+
 def record_board_read(
     db: Session,
     run: PipelineRun,
@@ -219,9 +243,10 @@ def record_board_read(
     actor: str,
     revision: int,
     payload: dict,
+    board_id: str | None = None,
 ) -> None:
     """Log that an agent consumed this board on a stage run."""
-    board = latest_board(db, run.id)
+    board = get_board(db, run.id, board_id) if board_id else latest_board(db, run.id)
     if board is None:
         return
     _record_event(db, board.id, int(revision or board.revision), actor, "read", payload)
@@ -431,14 +456,26 @@ def delete_board(db: Session, board: InstructionBoard) -> None:
     db.flush()
 
 
-def _node_label(item) -> str:
+def _node_label(item, *, duplicate_frame_titles: set[str] | None = None) -> str:
     if isinstance(item, BoardAssetNode):
         return circled(item.mark)
     if isinstance(item, BoardBriefNode):
         return f"[Brief: {item.title or item.section}]"
     if isinstance(item, BoardFrameNode):
-        return f"[Frame: {item.title or item.id[:6]}]"
+        if item.title and item.title not in (duplicate_frame_titles or set()):
+            return f"[Frame: {item.title}]"
+        if item.title:
+            return f"[Frame: {item.title} #{item.id[:6]}]"
+        return f"[Frame: {item.id[:6]}]"
     return f"{item.type}#{item.id[:6]}"
+
+
+def _duplicate_frame_titles(frames: list[BoardFrameNode]) -> set[str]:
+    counts: dict[str, int] = {}
+    for frame in frames:
+        if frame.title:
+            counts[frame.title] = counts.get(frame.title, 0) + 1
+    return {title for title, count in counts.items() if count > 1}
 
 
 def _compile_digest(scene: BoardScene, revision: int) -> str:
@@ -448,6 +485,7 @@ def _compile_digest(scene: BoardScene, revision: int) -> str:
     frames = [item for item in scene.items if isinstance(item, BoardFrameNode)]
     stage_nodes = [item for item in scene.items if isinstance(item, BoardStageNode)]
     free = [item for item in scene.items if isinstance(item, (BoardNoteNode, BoardTextNode))]
+    duplicate_frame_titles = _duplicate_frame_titles(frames)
 
     # The digest is the operator's instruction. Agent-authored notes, regions
     # and links are findings, not direction — re-reading them as instructions
@@ -475,9 +513,19 @@ def _compile_digest(scene: BoardScene, revision: int) -> str:
 
     frame_lines = ["Frames:"] if human_frames else []
     for frame in human_frames:
-        children = [_node_label(item) for item in scene.items if getattr(item, "parent", None) == frame.id]
-        child_suffix = f" ({', '.join(children[:6])})" if children else ""
-        frame_lines.append(f"  - {frame.title or 'Frame'}{child_suffix}")
+        frame_label = _node_label(frame, duplicate_frame_titles=duplicate_frame_titles)
+        children = [
+            _node_label(item, duplicate_frame_titles=duplicate_frame_titles)
+            for item in scene.items
+            if getattr(item, "parent", None) == frame.id
+        ]
+        if children:
+            shown = ", ".join(children[:6])
+            more = f", +{len(children) - 6} more" if len(children) > 6 else ""
+            child_suffix = f" ({shown}{more})"
+        else:
+            child_suffix = " (empty)"
+        frame_lines.append(f"  - {frame_label}{child_suffix}")
 
     asset_lines = ["Assets:"] if assets else []
     for item in sorted(assets, key=lambda node: node.mark):
@@ -494,7 +542,9 @@ def _compile_digest(scene: BoardScene, revision: int) -> str:
         target = by_id[link.to]
         label = f" : {link.label}" if link.label else ""
         link_lines.append(
-            f"  {_node_label(source)} -[{link.kind}]-> {_node_label(target)}{label}"
+            f"  {_node_label(source, duplicate_frame_titles=duplicate_frame_titles)} "
+            f"-[{link.kind}]-> "
+            f"{_node_label(target, duplicate_frame_titles=duplicate_frame_titles)}{label}"
         )
 
     region_lines = ["Regions:"] if human_regions else []
@@ -537,6 +587,137 @@ def _compile_digest(scene: BoardScene, revision: int) -> str:
     return digest
 
 
+_DIM_RE = re.compile(r"(\d{2,5})\s*[×xX*]\s*(\d{2,5})")
+
+
+def _extract_output_spec(card: BoardBriefNode, links: list[BoardLink]) -> dict | None:
+    media_raw = ""
+    preset = ""
+    aspect_ratio = ""
+    dimensions = ""
+    width: int | None = None
+    height: int | None = None
+    resolution = ""
+
+    for field in card.fields:
+        label = field.label.strip().lower()
+        val = field.value.strip()
+        if not val:
+            continue
+        if label in {"media", "media type", "媒体类型", "类型"} and not media_raw:
+            media_raw = val.lower()
+        elif label in {"preset", "channel preset", "场景预设"} and not preset:
+            preset = val
+        elif label in {"aspect ratio", "ratio", "尺寸比例"} and not aspect_ratio:
+            aspect_ratio = val
+        elif label in {"dimensions", "pixel size", "size", "尺寸", "像素尺寸"} and not dimensions:
+            dimensions = val
+            m = _DIM_RE.search(val)
+            if m:
+                width = int(m.group(1))
+                height = int(m.group(2))
+        elif label in {"resolution", "分辨率"} and not resolution:
+            resolution = val
+
+    if card.section != "deliverables" and not (aspect_ratio or width or resolution):
+        return None
+
+    if "video" in media_raw or "视频" in media_raw:
+        media_type = "video"
+    elif "image" in media_raw or "图片" in media_raw or "图文" in media_raw:
+        media_type = "image"
+    elif resolution.lower() in {"720p", "1080p"}:
+        media_type = "video"
+    else:
+        media_type = "image"
+
+    return {
+        "node_id": card.id,
+        "title": card.title,
+        "parent": card.parent,
+        "media_type": media_type,
+        "preset": preset,
+        "aspect_ratio": aspect_ratio,
+        "width": width,
+        "height": height,
+        "dimensions": dimensions,
+        "resolution": resolution,
+        "linked_targets": [link.to for link in links if link.from_ == card.id],
+        "linked_sources": [link.from_ for link in links if link.to == card.id],
+    }
+
+
+def _parse_slot_field_value(raw_value: str) -> dict[str, str]:
+    text = (raw_value or "").strip()
+    if "|" in text:
+        parts = [part.strip() for part in text.split("|", 2)]
+        status = parts[0].lower() if parts[0].lower() in {"raw", "blueprint", "washed", "locked"} else "raw"
+        uri = parts[1] if len(parts) > 1 else ""
+        label = parts[2] if len(parts) > 2 else ""
+        return {"status": status, "uri": uri, "label": label}
+    return {"status": "raw", "uri": text, "label": ""}
+
+
+def _extract_asset_lock(card: BoardBriefNode, links: list[BoardLink]) -> dict | None:
+    has_slot = any(f.label.strip().lower().startswith("slot:") for f in card.fields)
+    if card.section != "asset_lock" and not has_slot:
+        return None
+
+    category = "product_object"
+    asset_id = ""
+    asset_name = ""
+    metric_spec = ""
+    special_mod = ""
+    slots: list[dict[str, str]] = []
+
+    for field in card.fields:
+        raw_label = field.label.strip()
+        lower = raw_label.lower()
+        val = field.value.strip()
+        if lower in {"category", "品类"} and val:
+            category = normalize_category(val)
+        elif lower in {"asset id", "asset_id", "资产id"}:
+            asset_id = val
+        elif lower in {"asset name", "asset", "资产名称"}:
+            asset_name = val
+        elif lower in {"metric spec", "dimensions", "尺寸参数"}:
+            metric_spec = val
+        elif lower in {"special modification", "special modifications", "专项约束"}:
+            special_mod = val
+        elif lower.startswith("slot:") or lower.startswith("维度:"):
+            axis_raw = raw_label.split(":", 1)[1].strip()
+            axis = normalize_axis(axis_raw)
+            parsed = _parse_slot_field_value(val)
+            slots.append(
+                {
+                    "axis": axis,
+                    "label": parsed["label"] or axis_raw,
+                    "status": parsed["status"],
+                    "uri": parsed["uri"],
+                }
+            )
+
+    mods = {"wash_notes": special_mod} if special_mod else None
+    assembly = build_assembly_plan(category, slots, mods)
+    return {
+        "node_id": card.id,
+        "title": card.title,
+        "parent": card.parent,
+        "category": category,
+        "asset_id": asset_id,
+        "asset_name": asset_name,
+        "metric_spec": metric_spec,
+        "special_modification": special_mod,
+        "slots": slots,
+        "requires_structural_fusion": assembly["requires_structural_fusion"],
+        "ready": assembly["ready"],
+        "ordered_reference_uris": assembly["ordered_reference_uris"],
+        "warnings": assembly["warnings"],
+        "linked_targets": [link.to for link in links if link.from_ == card.id],
+        "linked_sources": [link.from_ for link in links if link.to == card.id],
+    }
+
+
 def compile_scene(scene: BoardScene, revision: int, snapshot_uri: str = "") -> dict:
     """Turn the document into the bundle the stage runtime consumes."""
     assets = []
@@ -555,6 +736,7 @@ def compile_scene(scene: BoardScene, revision: int, snapshot_uri: str = "") -> d
                     "uri": item.uri,
                     "role": item.role,
                     "caption": item.caption,
+                    "parent": item.parent,
                     "box": [item.x, item.y, item.w, item.h],
                     "created_by": item.created_by,
                 }
@@ -584,6 +766,25 @@ def compile_scene(scene: BoardScene, revision: int, snapshot_uri: str = "") -> d
                 "created_by": link.created_by,
             }
         )
+    frames = []
+    for item in scene.items:
+        if isinstance(item, BoardFrameNode):
+            children = [
+                child for child in scene.items if getattr(child, "parent", None) == item.id
+            ]
+            frames.append(
+                {
+                    "node_id": item.id,
+                    "title": item.title,
+                    "parent": item.parent,
+                    "box": [item.x, item.y, item.w, item.h],
+                    "child_ids": [child.id for child in children],
+                    "child_marks": sorted(
+                        child.mark for child in children if isinstance(child, BoardAssetNode)
+                    ),
+                    "created_by": item.created_by,
+                }
+            )
     brief_cards = [
         {
             "node_id": item.id,
@@ -591,11 +792,24 @@ def compile_scene(scene: BoardScene, revision: int, snapshot_uri: str = "") -> d
             "title": item.title,
             "body": item.body,
             "fields": [{"label": f.label, "value": f.value} for f in item.fields],
+            "parent": item.parent,
             "box": [item.x, item.y, item.w, item.h],
             "created_by": item.created_by,
         }
         for item in scene.items
         if isinstance(item, BoardBriefNode)
+    ]
+    output_specs = [
+        spec
+        for item in scene.items
+        if isinstance(item, BoardBriefNode)
+        and (spec := _extract_output_spec(item, scene.links)) is not None
+    ]
+    asset_locks = [
+        lock
+        for item in scene.items
+        if isinstance(item, BoardBriefNode)
+        and (lock := _extract_asset_lock(item, scene.links)) is not None
     ]
     stage_nodes = [
         {"node_id": item.id, "stage": item.stage, "params": item.params}
@@ -658,7 +872,10 @@ def compile_scene(scene: BoardScene, revision: int, snapshot_uri: str = "") -> d
     return {
         "revision": revision,
         "digest": _compile_digest(scene, revision),
+        "frames": frames,
         "brief_cards": brief_cards,
+        "output_specs": output_specs,
+        "asset_locks": asset_locks,
         "assets": assets,
         "regions": regions,
         "links": links,

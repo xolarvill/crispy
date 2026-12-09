@@ -39,6 +39,7 @@ from app.data.models import (
     Workspace,
 )
 from app.schemas.boards import (
+    BRIEF_CARD_WIDTH,
     BoardAssetNode,
     BoardBriefField,
     BoardBriefNode,
@@ -56,6 +57,7 @@ from app.services.boards import (
     run_boards,
     save_board,
 )
+from app.services.dimension_cards import list_reusable_assets, serialize_reusable_asset
 from app.services.inspirations import _effective_media_items, ensure_default_inspirations
 from app.services.intake_assets import IMAGE_EXTENSIONS, VIDEO_EXTENSIONS, process_uploaded_payloads
 from app.services.media_generation import list_generation_requests, serialize_generation_request
@@ -74,8 +76,8 @@ TASK_TEMPLATES: tuple[dict[str, Any], ...] = (
         "key": "blank",
         "name_en": "Blank Canvas",
         "name_zh": "空白画布",
-        "description_en": "Start with a single Goal card and free visual canvas.",
-        "description_zh": "从一张目标卡和自由画布开始，随时补充卡片和素材。",
+        "description_en": "Start with Goal + Output Specs cards on a free visual canvas.",
+        "description_zh": "从目标卡与输出尺寸卡和自由画布开始，随时补充卡片和素材。",
         "cards": [
             {
                 "section": "goal",
@@ -85,8 +87,22 @@ TASK_TEMPLATES: tuple[dict[str, Any], ...] = (
                     {"label": "Objective", "value": ""},
                     {"label": "Deliverable", "value": ""},
                 ],
-                "w": 380,
+                "w": 400,
                 "h": 250,
+            },
+            {
+                "section": "deliverables",
+                "title": "Output Specs",
+                "body": "",
+                "fields": [
+                    {"label": "Media", "value": "Image"},
+                    {"label": "Preset", "value": "Shopify / Web Hero"},
+                    {"label": "Aspect Ratio", "value": "16:9"},
+                    {"label": "Dimensions", "value": "2048×1152 px"},
+                    {"label": "Resolution", "value": "2K"},
+                ],
+                "w": 400,
+                "h": 420,
             },
         ],
     },
@@ -105,7 +121,7 @@ TASK_TEMPLATES: tuple[dict[str, Any], ...] = (
                     {"label": "Campaign / Hook", "value": ""},
                     {"label": "Offer / CTA", "value": ""},
                 ],
-                "w": 380,
+                "w": 400,
                 "h": 250,
             },
             {
@@ -113,12 +129,16 @@ TASK_TEMPLATES: tuple[dict[str, Any], ...] = (
                 "title": "Deliverables & Format",
                 "body": "",
                 "fields": [
+                    {"label": "Media", "value": "Image"},
+                    {"label": "Preset", "value": "IG / Meta Post"},
+                    {"label": "Aspect Ratio", "value": "4:5"},
+                    {"label": "Dimensions", "value": "1080×1350 px"},
+                    {"label": "Resolution", "value": "1K"},
                     {"label": "Format", "value": "Static post image + caption"},
-                    {"label": "Aspect Ratio", "value": "4:5 / 1:1"},
                     {"label": "Variations", "value": "3"},
                 ],
-                "w": 380,
-                "h": 290,
+                "w": 400,
+                "h": 460,
             },
             {
                 "section": "channel",
@@ -128,7 +148,7 @@ TASK_TEMPLATES: tuple[dict[str, Any], ...] = (
                     {"label": "Channel", "value": "Instagram / Meta"},
                     {"label": "Audience", "value": ""},
                 ],
-                "w": 380,
+                "w": 400,
                 "h": 250,
             },
             {
@@ -139,7 +159,7 @@ TASK_TEMPLATES: tuple[dict[str, Any], ...] = (
                     {"label": "Must include", "value": ""},
                     {"label": "Avoid", "value": ""},
                 ],
-                "w": 380,
+                "w": 400,
                 "h": 250,
             },
         ],
@@ -159,7 +179,7 @@ TASK_TEMPLATES: tuple[dict[str, Any], ...] = (
                     {"label": "Scene / Mood", "value": ""},
                     {"label": "Lighting", "value": ""},
                 ],
-                "w": 380,
+                "w": 400,
                 "h": 250,
             },
             {
@@ -167,12 +187,16 @@ TASK_TEMPLATES: tuple[dict[str, Any], ...] = (
                 "title": "Output Specs",
                 "body": "",
                 "fields": [
+                    {"label": "Media", "value": "Image"},
+                    {"label": "Preset", "value": "Product Square"},
+                    {"label": "Aspect Ratio", "value": "1:1"},
+                    {"label": "Dimensions", "value": "2048×2048 px"},
+                    {"label": "Resolution", "value": "2K"},
                     {"label": "Placement", "value": "Storefront hero / PDP"},
-                    {"label": "Aspect Ratio", "value": "1:1, 16:9"},
                     {"label": "Count", "value": "4"},
                 ],
-                "w": 380,
-                "h": 290,
+                "w": 400,
+                "h": 460,
             },
             {
                 "section": "constraints",
@@ -182,7 +206,7 @@ TASK_TEMPLATES: tuple[dict[str, Any], ...] = (
                     {"label": "Preserve", "value": "Brand mark & colorway"},
                     {"label": "Avoid", "value": ""},
                 ],
-                "w": 380,
+                "w": 400,
                 "h": 270,
             },
         ],
@@ -203,7 +227,7 @@ TASK_TEMPLATES: tuple[dict[str, Any], ...] = (
                     {"label": "Middle Proof", "value": ""},
                     {"label": "Final CTA", "value": ""},
                 ],
-                "w": 380,
+                "w": 400,
                 "h": 290,
             },
             {
@@ -211,12 +235,16 @@ TASK_TEMPLATES: tuple[dict[str, Any], ...] = (
                 "title": "Slide Specs",
                 "body": "",
                 "fields": [
-                    {"label": "Slides", "value": "5 slides"},
+                    {"label": "Media", "value": "Image"},
+                    {"label": "Preset", "value": "IG / Meta Post"},
                     {"label": "Aspect Ratio", "value": "4:5"},
+                    {"label": "Dimensions", "value": "1080×1350 px"},
+                    {"label": "Resolution", "value": "1K"},
+                    {"label": "Slides", "value": "5 slides"},
                     {"label": "Safe Margins", "value": "Keep text clear of edges"},
                 ],
-                "w": 380,
-                "h": 290,
+                "w": 400,
+                "h": 460,
             },
             {
                 "section": "copy",
@@ -226,7 +254,7 @@ TASK_TEMPLATES: tuple[dict[str, Any], ...] = (
                     {"label": "Tone", "value": ""},
                     {"label": "Language", "value": "en-US"},
                 ],
-                "w": 380,
+                "w": 400,
                 "h": 250,
             },
         ],
@@ -247,7 +275,7 @@ TASK_TEMPLATES: tuple[dict[str, Any], ...] = (
                     {"label": "Core Proof", "value": ""},
                     {"label": "CTA", "value": ""},
                 ],
-                "w": 380,
+                "w": 400,
                 "h": 290,
             },
             {
@@ -255,12 +283,16 @@ TASK_TEMPLATES: tuple[dict[str, Any], ...] = (
                 "title": "Format & Pacing",
                 "body": "",
                 "fields": [
-                    {"label": "Channel", "value": "TikTok / Reels / Shorts"},
+                    {"label": "Media", "value": "Video"},
+                    {"label": "Preset", "value": "TikTok / Reel / Story"},
                     {"label": "Aspect Ratio", "value": "9:16"},
+                    {"label": "Dimensions", "value": "1080×1920 px"},
+                    {"label": "Resolution", "value": "1080p"},
+                    {"label": "Channel", "value": "TikTok / Reels / Shorts"},
                     {"label": "Duration", "value": "15s"},
                 ],
-                "w": 380,
-                "h": 290,
+                "w": 400,
+                "h": 460,
             },
             {
                 "section": "constraints",
@@ -270,7 +302,7 @@ TASK_TEMPLATES: tuple[dict[str, Any], ...] = (
                     {"label": "Captions", "value": "Burned-in concise subtitles"},
                     {"label": "Avoid", "value": ""},
                 ],
-                "w": 380,
+                "w": 400,
                 "h": 250,
             },
         ],
@@ -517,7 +549,7 @@ def _build_initial_brief_nodes(
         ]
         if idx == 0 and title.strip() and template_key == "blank" and not body and not any(f.value for f in fields):
             body = title.strip()
-        w = float(raw.get("w") or 380)
+        w = BRIEF_CARD_WIDTH
         h = float(raw.get("h") or 250)
         nodes.append(
             BoardBriefNode(
@@ -812,7 +844,7 @@ def _pin_media_items_to_board(
             fields=fields,
             x=cursor_x,
             y=cursor_y,
-            w=380.0,
+            w=BRIEF_CARD_WIDTH,
             h=card_h,
             created_by=actor,
         )
@@ -1148,10 +1180,19 @@ def build_task_handoff_bundle(
     ]
     shop_context = _shop_context_for_project(run.workspace_project_id, base_root)
     summary = serialize_task_summary(db, run, media_summary=media_info, board=board)
+    kb_assets = [
+        serialize_reusable_asset(row)
+        for row in list_reusable_assets(
+            db,
+            workspace_project_id=run.workspace_project_id,
+            include_shared=True,
+        )[:25]
+    ]
     return {
         **summary,
         "url": f"#/tasks/{summary['task_code']}",
         "shop_project": shop_context,
+        "reusable_assets": kb_assets,
         "board": {
             "id": board.id if board else None,
             "title": board.title if board else "",
@@ -1159,7 +1200,10 @@ def build_task_handoff_bundle(
             "snapshot_uri": snapshot_uri,
             "goal": board_goal,
             "digest": compiled.get("digest", ""),
+            "frames": compiled.get("frames", []),
             "brief_cards": compiled.get("brief_cards", []),
+            "output_specs": compiled.get("output_specs", []),
+            "asset_locks": compiled.get("asset_locks", []),
             "assets": compiled.get("assets", []),
             "regions": compiled.get("regions", []),
             "links": compiled.get("links", []),
