@@ -911,3 +911,45 @@ class InspirationItem(Base):
     sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class ReusableAsset(Base):
+    __tablename__ = "reusable_asset"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    workspace_project_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    slug: Mapped[str] = mapped_column(String(96), default="", index=True)
+    category: Mapped[str] = mapped_column(String(48), default="product_object", index=True)
+    description: Mapped[str] = mapped_column(Text, default="")
+    metric_spec: Mapped[dict] = mapped_column(json_type(), default=dict)
+    special_modifications: Mapped[dict] = mapped_column(json_type(), default=dict)
+    tags: Mapped[list] = mapped_column(json_type(), default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    cards: Mapped[list["AssetDimensionCard"]] = relationship(
+        back_populates="asset",
+        cascade="all, delete-orphan",
+        order_by="AssetDimensionCard.sort_order, AssetDimensionCard.created_at",
+    )
+
+
+class AssetDimensionCard(Base):
+    __tablename__ = "asset_dimension_card"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    asset_id: Mapped[str] = mapped_column(ForeignKey("reusable_asset.id"), nullable=False, index=True)
+    axis: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    label: Mapped[str] = mapped_column(String(128), default="")
+    status: Mapped[str] = mapped_column(String(24), default="raw")
+    uri: Mapped[str] = mapped_column(String(1024), default="")
+    source_uri: Mapped[str] = mapped_column(String(1024), default="")
+    prompt_used: Mapped[str] = mapped_column(Text, default="")
+    metric_spec: Mapped[dict] = mapped_column(json_type(), default=dict)
+    category_overrides: Mapped[dict] = mapped_column(json_type(), default=dict)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    asset: Mapped[ReusableAsset] = relationship(back_populates="cards")
