@@ -103,6 +103,19 @@ def create_app() -> FastAPI:
     app.add_middleware(LegacyLocaleMiddleware)
     app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
 
+    @app.get("/favicon.svg", include_in_schema=False)
+    def favicon():
+        from fastapi.responses import FileResponse, JSONResponse
+        root = Path(__file__).resolve().parent.parent
+        for candidate in (
+            root / "frontend" / "dist" / "favicon.svg",
+            root / "frontend" / "public" / "favicon.svg",
+            Path(__file__).resolve().parent / "static" / "crispy-mark.svg",
+        ):
+            if candidate.is_file():
+                return FileResponse(candidate, media_type="image/svg+xml")
+        return JSONResponse({"detail": "Not Found"}, status_code=404)
+
     @app.get("/dashboard/i18n.js", include_in_schema=False)
     def dashboard_i18n() -> Response:
         return Response(
