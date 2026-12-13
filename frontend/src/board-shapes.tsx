@@ -320,6 +320,7 @@ const BRIEF_SECTION_LABELS: Record<BriefSection, { en: string; zh: string }> = {
   copy: { en: "Copy", zh: "文案" },
   references: { en: "References", zh: "参考" },
   asset_lock: { en: "Asset Lock", zh: "资产维度锁" },
+  brand_vi: { en: "Brand VI", zh: "品牌 VI" },
   custom: { en: "Brief", zh: "需求" },
 };
 

@@ -128,6 +128,7 @@ def _inside_run_assets_dir(run_id: str, uri: str) -> bool:
         get_settings().assets_dir / run_id,
         get_settings().assets_dir / "boards" / run_id,
         get_settings().assets_dir / "dimension_cards",
+        get_settings().assets_dir / "brand_vi",
     ):
         try:
             requested.relative_to(base.resolve())

@@ -5,6 +5,7 @@
 | 要做什么 | 方法 | 可交付什么 |
 | --- | --- | --- |
 | 整理产品知识、定位、品牌语气或事实变更 | [brand-context](brand-context/SKILL.md) | 确认事实与建议变更清单 |
+| 导入或共创品牌视觉规范（配色/字体/Logo/风格） | [brand-vi](brand-vi/SKILL.md) | 可在 `#/brand-vi` 展示并复用的 Brand VI |
 | 研究市场、竞品或客户问题 | [market-research](market-research/SKILL.md) | 带来源、日期和范围的发现 |
 | 写社媒、安排内容批次或一稿多用 | [social-content](social-content/SKILL.md) | 帖文、素材需求、排期草稿 |
 | 写营销邮件、newsletter、欢迎/召回序列 | [email-campaign](email-campaign/SKILL.md) | 邮件内容与序列规则草稿 |

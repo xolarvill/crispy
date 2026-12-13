@@ -17,6 +17,7 @@ export type BriefSection =
   | "copy"
   | "references"
   | "asset_lock"
+  | "brand_vi"
   | "custom";
 
 export type BoardBriefField = {

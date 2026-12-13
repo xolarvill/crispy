@@ -57,6 +57,12 @@ from app.services.boards import (
     run_boards,
     save_board,
 )
+from app.services.brand_vi import (
+    detect_brand_vi_conflicts,
+    get_active_brand_vi,
+    list_brand_vis,
+    serialize_brand_vi_compact,
+)
 from app.services.dimension_cards import list_reusable_assets, serialize_reusable_asset
 from app.services.inspirations import _effective_media_items, ensure_default_inspirations
 from app.services.intake_assets import IMAGE_EXTENSIONS, VIDEO_EXTENSIONS, process_uploaded_payloads
@@ -309,7 +315,53 @@ TASK_TEMPLATES: tuple[dict[str, Any], ...] = (
     },
 )
 
-_TEMPLATES_BY_KEY = {item["key"]: item for item in TASK_TEMPLATES}
+SPECIAL_TASK_TEMPLATES: tuple[dict[str, Any], ...] = (
+    {
+        "key": "brand_vi",
+        "name_en": "Brand VI Co-Creation",
+        "name_zh": "品牌 VI 共创",
+        "description_en": "Explore 2–3 visual directions on canvas and publish durable Brand VI guidance.",
+        "description_zh": "在画布上探索并对比 2–3 套视觉方向，沉淀为长期品牌 VI 规范。",
+        "cards": [
+            {
+                "section": "goal",
+                "title": "Brand Essence",
+                "body": "",
+                "fields": [
+                    {"label": "Brand", "value": ""},
+                    {"label": "Positioning", "value": ""},
+                    {"label": "Audience", "value": ""},
+                ],
+                "w": 400,
+                "h": 260,
+            },
+            {
+                "section": "references",
+                "title": "Visual References & Avoid",
+                "body": "",
+                "fields": [
+                    {"label": "On-Brand Mood", "value": ""},
+                    {"label": "Avoid", "value": ""},
+                ],
+                "w": 400,
+                "h": 240,
+            },
+            {
+                "section": "deliverables",
+                "title": "VI Deliverables",
+                "body": "Compare visual directions on canvas, then save the approved Brand VI via save_brand_vi.",
+                "fields": [
+                    {"label": "Channels", "value": "Social, Storefront, Ads"},
+                    {"label": "Output", "value": "Colors + Typography + Visual Style + Do/Don't + References"},
+                ],
+                "w": 400,
+                "h": 240,
+            },
+        ],
+    },
+)
+
+_TEMPLATES_BY_KEY = {item["key"]: item for item in (*TASK_TEMPLATES, *SPECIAL_TASK_TEMPLATES)}
 
 
 def list_task_templates() -> list[dict[str, Any]]:
@@ -385,6 +437,12 @@ def normalize_harness_status(raw_status: str | None) -> str:
 def build_agent_handoff_prompt(run: PipelineRun) -> str:
     code = run.task_code or run.id
     label = (run.title or run.product_code or code).strip()
+    if (run.template_key or "").strip() == "brand_vi":
+        return (
+            f'Co-create Brand VI on Crispy task {code} ("{label}"). '
+            f'Read skills/brand-vi/SKILL.md and call get_task("{code}") via crispy-workbench MCP. '
+            f"Pin 2-3 visual direction boards on the canvas for comparison, then save the approved VI via save_brand_vi."
+        )
     return (
         f'Work on Crispy task {code} ("{label}"). '
         f'Call get_task("{code}") via crispy-workbench MCP to read the brief cards, '
@@ -1188,10 +1246,16 @@ def build_task_handoff_bundle(
             include_shared=True,
         )[:25]
     ]
+    active_vi = get_active_brand_vi(db, workspace_project_id=run.workspace_project_id)
+    vi_conflicts = detect_brand_vi_conflicts(
+        list_brand_vis(db, workspace_project_id=run.workspace_project_id, include_shared=True)
+    )
     return {
         **summary,
         "url": f"#/tasks/{summary['task_code']}",
         "shop_project": shop_context,
+        "brand_vi": serialize_brand_vi_compact(active_vi) if active_vi is not None else None,
+        "brand_vi_conflicts_count": len(vi_conflicts),
         "reusable_assets": kb_assets,
         "board": {
             "id": board.id if board else None,

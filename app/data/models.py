@@ -953,3 +953,20 @@ class AssetDimensionCard(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
     asset: Mapped[ReusableAsset] = relationship(back_populates="cards")
+
+
+class BrandVi(Base):
+    __tablename__ = "brand_vi"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    workspace_project_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), default="draft", index=True)
+    scope: Mapped[str] = mapped_column(String(32), default="primary", index=True)
+    scope_label: Mapped[str] = mapped_column(String(128), default="")
+    source_mode: Mapped[str] = mapped_column(String(24), default="manual")
+    source_task_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    summary: Mapped[str] = mapped_column(Text, default="")
+    guide: Mapped[dict] = mapped_column(json_type(), default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)

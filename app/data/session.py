@@ -459,6 +459,27 @@ def apply_runtime_migrations(target_engine) -> None:
         conn.execute(text("CREATE INDEX IF NOT EXISTS ix_research_task_queue ON research_task(status, priority, created_at)"))
         conn.execute(text("CREATE INDEX IF NOT EXISTS ix_research_task_shop_created ON research_task(shop_id, created_at)"))
         conn.execute(text("CREATE INDEX IF NOT EXISTS ix_research_task_project_created ON research_task(project_id, created_at)"))
+        conn.execute(
+            text(
+                "CREATE TABLE IF NOT EXISTS brand_vi ("
+                "id VARCHAR(36) PRIMARY KEY, "
+                "workspace_project_id VARCHAR(64), "
+                "name VARCHAR(160) NOT NULL, "
+                "status VARCHAR(24) DEFAULT 'draft', "
+                "scope VARCHAR(32) DEFAULT 'primary', "
+                "scope_label VARCHAR(128) DEFAULT '', "
+                "source_mode VARCHAR(24) DEFAULT 'manual', "
+                "source_task_code VARCHAR(32), "
+                "summary TEXT DEFAULT '', "
+                "guide JSON, "
+                "created_at DATETIME, "
+                "updated_at DATETIME"
+                ")"
+            )
+        )
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_brand_vi_workspace_project ON brand_vi(workspace_project_id)"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_brand_vi_status ON brand_vi(status)"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_brand_vi_scope ON brand_vi(scope)"))
         conn.execute(text("UPDATE stage_task SET priority = 2 WHERE priority IS NULL"))
         conn.execute(text("UPDATE stage_task SET max_retries = 4 WHERE max_retries IS NULL OR max_retries < 4"))
         conn.execute(text("UPDATE pipeline_run SET approval_mode = 'manual' WHERE approval_mode IS NULL OR approval_mode = ''"))

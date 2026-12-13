@@ -16,6 +16,7 @@ import {
   ListFilter,
   LoaderCircle,
   Menu,
+  Palette,
   Plus,
   RefreshCw,
   Search,
@@ -47,6 +48,7 @@ import {
 } from "./tasks";
 import InspirationsPage from "./InspirationsPage";
 import OperationsPage from "./OperationsPage";
+import BrandViPage from "./BrandViPage";
 import ShopsPage from "./ShopsPage";
 import MediaModelsPage from "./MediaModelsPage";
 import ReusableAssetsPage from "./ReusableAssetsPage";
@@ -127,6 +129,7 @@ export default function App() {
   const isShops = path.startsWith("/shops"),
     isModels = path.startsWith("/models"),
     isInspirations = path === "/inspirations",
+    isBrandVi = path === "/brand-vi",
     isNew = path === "/new",
     isAssets = path === "/assets",
     selectedId = path.startsWith("/tasks/")
@@ -150,7 +153,9 @@ export default function App() {
         ? "models"
         : isInspirations
           ? "inspirations"
-          : isNew
+          : isBrandVi
+            ? "brand-vi"
+            : isNew
             ? "new"
             : selectedId
               ? `task:${selectedId}`
@@ -235,7 +240,9 @@ export default function App() {
             ? t("Media models", "媒体模型")
             : isInspirations
               ? t("Inspiration library", "灵感库")
-              : isNew
+              : isBrandVi
+                ? t("Brand VI", "品牌 VI")
+                : isNew
                 ? t("New task", "新建任务")
                 : selectedId
                   ? t("Task detail", "任务详情")
@@ -266,7 +273,7 @@ export default function App() {
     return () => controller.abort();
   }, [locale]);
   useEffect(() => {
-    if (isShops || isModels || isInspirations || operation) {
+    if (isShops || isModels || isInspirations || isBrandVi || operation) {
       setLoading(false);
       return;
     }
@@ -286,9 +293,9 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [revision, isShops, isModels, isInspirations, operation]);
+  }, [revision, isShops, isModels, isInspirations, isBrandVi, operation]);
   useEffect(() => {
-    if (isShops || isModels || isInspirations || operation) return;
+    if (isShops || isModels || isInspirations || isBrandVi || operation) return;
     let queued: number | undefined;
     const bump = () => {
       if (!document.hidden) setRevision((r) => r + 1);
@@ -320,7 +327,7 @@ export default function App() {
       document.removeEventListener("visibilitychange", onVisible);
       window.clearInterval(fallback);
     };
-  }, [isShops, isModels, isInspirations, operation]);
+  }, [isShops, isModels, isInspirations, isBrandVi, operation]);
   useEffect(() => {
     setDetail(null);
   }, [selectedId]);
@@ -606,6 +613,7 @@ export default function App() {
                 (target === "/tasks" &&
                   !isAssets &&
                   !isInspirations &&
+                  !isBrandVi &&
                   !isShops &&
                   !isModels &&
                   !operation) ||
@@ -627,6 +635,15 @@ export default function App() {
             <div className="nav-section separated">
               {t("Insights & operations", "洞察与运营")}
             </div>
+            <a
+              className={`nav-link ${isBrandVi ? "active" : ""}`}
+              aria-current={isBrandVi ? "page" : undefined}
+              onClick={() => navigate("/brand-vi")}
+              href="#/brand-vi"
+            >
+              <Palette size={16} />
+              {t("Brand VI", "品牌 VI")}
+            </a>
             {(
               [
                 ["product-research", t("Product research", "产品研究"), Search],
@@ -752,7 +769,7 @@ export default function App() {
                 ease: [0.22, 1, 0.36, 1],
               }}
             >
-            {!isShops && !isModels && !operation && !selectedId && (
+            {!isShops && !isModels && !isBrandVi && !operation && !selectedId && (
               <Breadcrumb
                 items={
                   isNew
@@ -782,7 +799,7 @@ export default function App() {
                 }
               />
             )}
-            {error && !isShops && !isModels && !isInspirations && (
+            {error && !isShops && !isModels && !isInspirations && !isBrandVi && (
               <div className="alert" role="alert">
                 <span>
                   {error} · {t("API at", "后端地址")} 127.0.0.1:8000
@@ -817,6 +834,25 @@ export default function App() {
               <InspirationsPage
                 notify={setToast}
               />
+            ) : isBrandVi ? (
+              <>
+                <Breadcrumb
+                  items={[
+                    {
+                      label: t("Insights & operations", "洞察与运营"),
+                      href: "#/product-research",
+                      onClick: () => navigate("/product-research"),
+                    },
+                    { label: t("Brand VI", "品牌 VI") },
+                  ]}
+                />
+                <BrandViPage
+                  activeProjectId={activeProjectId}
+                  activeProjectName={activeProject?.name || activeProjectId}
+                  notify={setToast}
+                  onOpenTask={(code) => go(`/tasks/${code}`)}
+                />
+              </>
             ) : isNew ? (
               <NewTaskModal
                 demo={false}

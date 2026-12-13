@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "reviewed_on": "2026-11-14",
+  "reviewed_on": "2026-12-13",
   "sources": {
     "workbench_native": {
       "description": "Original crispy task methods; no upstream skill text or assets imported. Git tracks local revisions."
@@ -44,6 +44,12 @@
       "upstream": null
     },
     {
+      "path": "skills/brand-vi/SKILL.md",
+      "sha256": "98571109d14590f0ea45a58aa30f9bc05a80435af8216cd31e606890c52dae2c",
+      "source_id": "workbench_native",
+      "upstream": null
+    },
+    {
       "path": "skills/campaign-plan/SKILL.md",
       "sha256": "44e09081856a37486e28f572ea41ae79a8e2310af1386abfb12b602b95e79523",
       "source_id": "workbench_native",
@@ -64,6 +70,12 @@
     {
       "path": "skills/creative-video/SKILL.md",
       "sha256": "884239aa605aef56d7d4ee146dfa742cb4d1baa3fba9dbfb6ac9586ee9364a10",
+      "source_id": "workbench_native",
+      "upstream": null
+    },
+    {
+      "path": "skills/dimension-cards/SKILL.md",
+      "sha256": "435a3560f2fe830cb4d82bea7388f0c13c27497a448f44d0ba3d51314d779f9a",
       "source_id": "workbench_native",
       "upstream": null
     },
@@ -105,7 +117,7 @@
     },
     {
       "path": "skills/README.md",
-      "sha256": "df12c40773469cc0d5ff1880e71a9b1aad4b9da57dcf6026112a8ed022efa0ed",
+      "sha256": "f480b36f4d844b2dee728b2ae983937d9cbca0bd4d4b2f76e745734fcfcb3406",
       "source_id": "workbench_native",
       "upstream": null
     },

@@ -60,6 +60,16 @@ from app.services.boards import (  # noqa: E402
     record_board_read,
     run_boards,
 )
+from app.services.brand_vi import (  # noqa: E402
+    create_brand_vi,
+    delete_brand_vi,
+    detect_brand_vi_conflicts,
+    get_active_brand_vi,
+    get_brand_vi,
+    list_brand_vis,
+    serialize_brand_vi,
+    update_brand_vi,
+)
 from app.services.dimension_cards import (  # noqa: E402
     create_reusable_asset,
     generate_blueprint_card,
@@ -146,7 +156,10 @@ SERVER_INSTRUCTIONS = (
     "(identity, geometry, pose, modifier, fused_structure) in KB via list_reusable_assets / save_reusable_asset / "
     "save_dimension_card / render_scale_blueprint. Never feed separate geometry + pose cards directly into final "
     "synthesis: run 2->1 structural fusion into fused_structure first, then synthesize in strict ordered_reference_uris "
-    "order ([1: structure, 2: identity, 3..N: modifiers]) with category anti-clay-bleed instructions."
+    "order ([1: structure, 2: identity, 3..N: modifiers]) with category anti-clay-bleed instructions.\n"
+    "Brand VI rule:\n"
+    "11. Check skills/brand-vi/SKILL.md when importing an existing VI or co-creating one on a task board, and save via "
+    "save_brand_vi. Respect the active brand_vi guidance returned in get_task when producing assets."
 )
 
 
@@ -285,7 +298,7 @@ class McpBriefCardInput(_McpArgs):
 
 class CreateTaskArgs(_McpArgs):
     title: str = Field(min_length=1, max_length=200, description="Short task title or creative idea.")
-    template_key: Literal["blank", "social_post", "product_hero", "carousel", "short_video"] = Field(
+    template_key: Literal["blank", "social_post", "product_hero", "carousel", "short_video", "brand_vi"] = Field(
         default="blank", description="Starter brief template to seed on the canvas."
     )
     goal: str = Field(default="", max_length=2000, description="Optional top-level goal / creative direction.")
@@ -542,6 +555,41 @@ class RenderScaleBlueprintArgs(_McpArgs):
     pin_to_board: bool = Field(default=False, description="Pin rendered blueprint onto the run's board.")
 
 
+class ListBrandVisArgs(_McpArgs):
+    workspace_project_id: str = Field(default="", description="Optional shop project ID filter.")
+    include_shared: bool = Field(default=True, description="Include shared Brand VIs.")
+    status: str = Field(default="", description="Optional status filter: draft, active, archived.")
+    scope: str = Field(default="", description="Optional scope filter: primary, sub_brand, campaign, channel.")
+    query: str = Field(default="", description="Optional search query.")
+
+
+class GetBrandViArgs(_McpArgs):
+    vi_id: str | None = Field(default=None, description="Brand VI ID (omit to fetch active primary VI for workspace_project_id).")
+    workspace_project_id: str = Field(default="", description="Shop project ID when resolving active primary VI.")
+    include_images: bool = Field(default=True, description="Attach raster logo and on-brand reference images as ImageContent.")
+
+
+class SaveBrandViArgs(_McpArgs):
+    vi_id: str | None = Field(default=None, description="Existing Brand VI ID to update; omit to create a new VI.")
+    workspace_project_id: str | None = Field(default=None, description="Shop project ID (omit or null for shared VI).")
+    name: str | None = Field(default=None, min_length=1, max_length=160, description="Brand VI display name (required when creating).")
+    status: Literal["draft", "active", "archived"] | None = Field(default=None, description="draft, active, or archived.")
+    scope: Literal["primary", "sub_brand", "campaign", "channel"] | None = Field(default=None, description="VI scope.")
+    scope_label: str | None = Field(default=None, max_length=128, description="Label for non-primary scopes (e.g. TikTok, Holiday 2026).")
+    source_mode: Literal["imported", "co_created", "manual"] | None = Field(default=None)
+    source_task_code: str | None = Field(default=None, max_length=32, description="Originating TSK-xxx code when co-created.")
+    summary: str | None = Field(default=None, max_length=1000, description="1-2 sentence visual essence.")
+    guide: dict[str, Any] | None = Field(
+        default=None,
+        description="Structured VI guide: colors, typography, visual_style, dos, donts, logos, references, notes.",
+    )
+    archive_conflicting: bool = Field(default=False, description="Archive existing active VIs in the same scope when saving as active.")
+
+
+class DeleteBrandViArgs(_McpArgs):
+    vi_id: str = Field(min_length=1, description="Brand VI ID to delete.")
+
+
 _WORKBENCH_SPECS: list[tuple[str, type[BaseModel], bool, str]] = [
     (
         "list_projects",
@@ -680,6 +728,30 @@ _WORKBENCH_SPECS: list[tuple[str, type[BaseModel], bool, str]] = [
         RenderScaleBlueprintArgs,
         False,
         "Deterministically render a text-free #FFFFFF 1254x1254 geometric scale blueprint via Pillow, optionally saving to KB and/or pinning to a board.",
+    ),
+    (
+        "list_brand_vis",
+        ListBrandVisArgs,
+        True,
+        "List Brand VI profiles, active primary ID, and any scope/draft conflicts for a shop project.",
+    ),
+    (
+        "get_brand_vi",
+        GetBrandViArgs,
+        True,
+        "Read a Brand VI (or the active primary VI for a project) with palette, typography, rules, and raster images.",
+    ),
+    (
+        "save_brand_vi",
+        SaveBrandViArgs,
+        False,
+        "Create or update a Brand VI profile (supports local_path/data_uri media ingestion in guide.logos/references).",
+    ),
+    (
+        "delete_brand_vi",
+        DeleteBrandViArgs,
+        False,
+        "Delete a Brand VI profile and its stored media.",
     ),
 ]
 
@@ -1624,6 +1696,144 @@ def call_tool(
             except (LookupError, ValueError, BoardError, BoardToolError, BoardConflict) as exc:
                 db.rollback()
                 return _error_result(str(exc))
+
+    if name == "list_brand_vis":
+        parsed = ListBrandVisArgs.model_validate(raw_args)
+        with SessionLocal() as db:
+            try:
+                proj = parsed.workspace_project_id.strip() or None
+                all_rows = list_brand_vis(db, workspace_project_id=proj, include_shared=parsed.include_shared)
+                rows = list_brand_vis(
+                    db,
+                    workspace_project_id=proj,
+                    include_shared=parsed.include_shared,
+                    status=parsed.status.strip() or None,
+                    scope=parsed.scope.strip() or None,
+                    query=parsed.query.strip() or None,
+                )
+            except ValueError as exc:
+                return _error_result(str(exc))
+            conflicts = detect_brand_vi_conflicts(all_rows)
+            active_primary = next(
+                (r.id for r in all_rows if r.status == "active" and r.scope == "primary" and (not proj or r.workspace_project_id == proj)),
+                None,
+            ) or next((r.id for r in all_rows if r.status == "active" and r.scope == "primary"), None)
+            return _ok_result(
+                {
+                    "ok": True,
+                    "items": [serialize_brand_vi(r) for r in rows],
+                    "active_primary_id": active_primary,
+                    "conflicts": conflicts,
+                },
+                root=config.root,
+            )
+
+    if name == "get_brand_vi":
+        parsed = GetBrandViArgs.model_validate(raw_args)
+        with SessionLocal() as db:
+            if parsed.vi_id and parsed.vi_id.strip():
+                row = get_brand_vi(db, parsed.vi_id.strip())
+                if row is None:
+                    return _error_result(f"brand vi '{parsed.vi_id}' not found")
+            else:
+                proj = parsed.workspace_project_id.strip() or get_active_workspace_project_id(
+                    projects_root=config.root / "projects",
+                    runtime_dir=config.root / ".runtime",
+                )
+                row = get_active_brand_vi(db, workspace_project_id=proj)
+                if row is None:
+                    return _error_result("no active Brand VI found for this project")
+            serialized = serialize_brand_vi(row)
+            peers = list_brand_vis(db, workspace_project_id=row.workspace_project_id, include_shared=False)
+            conflicts = [c for c in detect_brand_vi_conflicts(peers) if row.id in c["vi_ids"]]
+            imgs: list[str] = []
+            if parsed.include_images:
+                raster_exts = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
+                for entry in serialized["guide"]["logos"]:
+                    uri = str(entry.get("uri") or "")
+                    if uri and Path(uri.split("?", 1)[0]).suffix.lower() in raster_exts:
+                        imgs.append(uri)
+                for entry in serialized["guide"]["references"]:
+                    uri = str(entry.get("uri") or "")
+                    if entry.get("kind") == "on_brand" and uri and Path(uri.split("?", 1)[0]).suffix.lower() in raster_exts:
+                        imgs.append(uri)
+                imgs = imgs[:4]
+            return _ok_result({"ok": True, "item": serialized, "conflicts": conflicts}, images=imgs, root=config.root)
+
+    if name == "save_brand_vi":
+        parsed = SaveBrandViArgs.model_validate(raw_args)
+        with SessionLocal() as db:
+            try:
+                if parsed.vi_id and parsed.vi_id.strip():
+                    updates: dict[str, Any] = {}
+                    for field in (
+                        "workspace_project_id",
+                        "name",
+                        "status",
+                        "scope",
+                        "scope_label",
+                        "source_mode",
+                        "source_task_code",
+                        "summary",
+                        "guide",
+                    ):
+                        val = getattr(parsed, field)
+                        if val is not None:
+                            updates[field] = val
+                    row = update_brand_vi(
+                        db,
+                        parsed.vi_id.strip(),
+                        updates,
+                        root=config.root,
+                        archive_conflicting=parsed.archive_conflicting,
+                    )
+                    if row is None:
+                        return _error_result(f"brand vi '{parsed.vi_id}' not found")
+                else:
+                    if not (parsed.name or "").strip():
+                        return _error_result("name is required when creating a new Brand VI")
+                    proj_id = parsed.workspace_project_id
+                    if proj_id is None:
+                        proj_id = get_active_workspace_project_id(
+                            projects_root=config.root / "projects",
+                            runtime_dir=config.root / ".runtime",
+                        )
+                    row = create_brand_vi(
+                        db,
+                        {
+                            "workspace_project_id": proj_id,
+                            "name": parsed.name,
+                            "status": parsed.status or "draft",
+                            "scope": parsed.scope or "primary",
+                            "scope_label": parsed.scope_label or "",
+                            "source_mode": parsed.source_mode or "manual",
+                            "source_task_code": parsed.source_task_code,
+                            "summary": parsed.summary or "",
+                            "guide": parsed.guide or {},
+                        },
+                        root=config.root,
+                        archive_conflicting=parsed.archive_conflicting,
+                    )
+                db.commit()
+                db.refresh(row)
+                peers = list_brand_vis(db, workspace_project_id=row.workspace_project_id, include_shared=False)
+                conflicts = [c for c in detect_brand_vi_conflicts(peers) if row.id in c["vi_ids"]]
+                return _ok_result(
+                    {"ok": True, "item": serialize_brand_vi(row), "conflicts": conflicts},
+                    root=config.root,
+                )
+            except ValueError as exc:
+                db.rollback()
+                return _error_result(str(exc))
+
+    if name == "delete_brand_vi":
+        parsed = DeleteBrandViArgs.model_validate(raw_args)
+        with SessionLocal() as db:
+            deleted = delete_brand_vi(db, parsed.vi_id.strip())
+            if not deleted:
+                return _error_result(f"brand vi '{parsed.vi_id}' not found")
+            db.commit()
+            return _ok_result({"ok": True, "deleted": parsed.vi_id.strip()}, root=config.root)
 
     if name in TOOL_SPECS:
         explicit_run_id = raw_args.pop("run_id", None)

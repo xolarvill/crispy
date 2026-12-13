@@ -66,3 +66,12 @@ Store orthogonal Dimension Cards (`identity`, `geometry`, `pose`, `modifier`, `f
 - **`save_dimension_card`**: Attach or update a washed/locked Dimension Card on a reusable asset.
 - **`render_scale_blueprint`**: Deterministically render a text-free `#FFFFFF` `1254×1254` Pillow geometric blueprint, optionally attaching it to a reusable asset's `geometry` card and/or pinning it to a task board.
 - Pass `dimension_card_refs` on `ingest_generated_image` / `generate_image` to record which Dimension Cards produced an output.
+
+## Brand VI Guidance (`#/brand-vi`)
+
+Manage durable visual identity (colors, typography, visual style, do/don't rules, logos, and reference moodboards) per shop project:
+
+- **`list_brand_vis`**: List Brand VIs, the active primary ID, and any scope/draft conflicts (`workspace_project_id`, `status`, `scope`, `query`).
+- **`get_brand_vi`**: Read a Brand VI by `vi_id` (or omit `vi_id` to fetch the active primary VI for the project) with raster logo and on-brand reference images (`ImageContent`).
+- **`save_brand_vi`**: Create or update a Brand VI (`status`, `scope`, `scope_label`, `source_mode`, `source_task_code`, `summary`, `guide`, `archive_conflicting`). Supports `local_path` or `data_uri` inside `guide.logos` / `guide.references`.
+- **`delete_brand_vi`**: Delete a Brand VI profile and its stored media.

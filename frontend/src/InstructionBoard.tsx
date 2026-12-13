@@ -1573,6 +1573,14 @@ export function InstructionBoard({
           slots: defaultSlotsForCategory("product_object", t("en", "zh") === "zh"),
         }).map((f) => [f.label, f.value]),
       },
+      brand_vi: {
+        title: ["Brand VI Guidance", "品牌 VI 规范"],
+        fields: [
+          [t("Colors", "配色"), ""],
+          [t("Typography", "字体"), ""],
+          [t("Avoid", "禁忌"), ""],
+        ],
+      },
       custom: {
         title: ["Requirement Card", "需求卡片"],
         fields: [[t("Spec", "要求"), ""]],

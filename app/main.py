@@ -14,6 +14,7 @@ from sqlalchemy import select
 from app.agents.personas import ensure_default_personas
 from app.api.routes import router
 from app.api.brand_creatives import router as brand_creatives_router
+from app.api.brand_vi import router as brand_vi_router
 from app.api.boards import router as boards_router
 from app.api.inspirations import router as inspirations_router
 from app.api.media_models import router as media_models_router
@@ -163,6 +164,7 @@ def create_app() -> FastAPI:
 
     app.include_router(router)
     app.include_router(brand_creatives_router)
+    app.include_router(brand_vi_router)
     app.include_router(boards_router)
     app.include_router(inspirations_router)
     app.include_router(media_models_router)
