@@ -82,6 +82,8 @@ nodes the same actor created in this pass. Human nodes are read-only.
 | `move_nodes` | `node_ids`, `dx?`/`dy?` or `x?`/`y?` | agent nodes only |
 | `delete_nodes` | `node_ids` | agent nodes only; assets with operator regions are protected |
 | `set_goal` | `text` | only fills an empty goal; never replaces human direction |
+| `create_brief_card` | `section`, `title`, `body?`, `fields?`, `x?`, `y?` | structured card (`goal`, `deliverables`, `channel`, `constraints`, `copy`, `references`, `asset_lock`, `camera_lighting`, `brand_vi`, `custom`) |
+| `update_brief_card` | `node_id`, `section?`, `title?`, `body?`, `fields?` | agent brief cards only |
 | `create_board` | `title?`, `source_board_id?` | new tab; must be the first write in a pass |
 | `compose` | `items`, `layout`, `columns?`, `labels?`, `title?`, `pin?`, `caption?`, `link_from?` | labelled PIL contact sheet under `assets/boards/<run>/<board>/compose/`, optionally pinned |
 | `batch` | `calls` | sequential execution, still one revision |

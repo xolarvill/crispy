@@ -719,6 +719,79 @@ def _extract_asset_lock(card: BoardBriefNode, links: list[BoardLink]) -> dict | 
     }
 
 
+def _extract_camera_lighting(card: BoardBriefNode, links: list[BoardLink]) -> dict | None:
+    if card.section != "camera_lighting":
+        return None
+
+    preset = ""
+    lens = ""
+    angle = ""
+    lighting_direction = ""
+    lighting_quality = ""
+    color_temp = ""
+    texture = ""
+    avoid = ""
+    prompt_guidance = ""
+
+    for field in card.fields:
+        label = field.label.strip().lower()
+        val = field.value.strip()
+        if not val:
+            continue
+        if label in {"preset", "style preset", "look preset", "风格预设", "预设"} and not preset:
+            preset = val
+        elif label in {"lens", "focal length", "optics", "镜头", "焦段"} and not lens:
+            lens = val
+        elif label in {"angle", "camera angle", "framing", "机位", "视角"} and not angle:
+            angle = val
+        elif label in {"light direction", "lighting direction", "key light", "布光方向", "主光方向"} and not lighting_direction:
+            lighting_direction = val
+        elif label in {"light quality", "lighting", "lighting setup", "光质", "光线"} and not lighting_quality:
+            lighting_quality = val
+        elif label in {"color temp", "white balance", "color temperature", "色温", "白平衡"} and not color_temp:
+            color_temp = val
+        elif label in {"texture", "finish", "texture & detail", "质感", "质感细节"} and not texture:
+            texture = val
+        elif label in {"avoid", "negatives", "forbidden", "禁忌", "禁用"} and not avoid:
+            avoid = val
+        elif label in {"prompt guidance", "compiled prompt", "prompt", "提示词引导", "编译提示词"} and not prompt_guidance:
+            prompt_guidance = val
+
+    if not prompt_guidance:
+        parts = [
+            part
+            for part in (
+                lens,
+                angle,
+                lighting_direction,
+                lighting_quality,
+                color_temp,
+                texture,
+            )
+            if part
+        ]
+        if avoid:
+            parts.append(f"Avoid: {avoid}")
+        prompt_guidance = ", ".join(parts)
+
+    return {
+        "node_id": card.id,
+        "title": card.title,
+        "parent": card.parent,
+        "preset": preset,
+        "lens": lens,
+        "angle": angle,
+        "lighting_direction": lighting_direction,
+        "lighting_quality": lighting_quality,
+        "color_temp": color_temp,
+        "texture": texture,
+        "avoid": avoid,
+        "prompt_guidance": prompt_guidance,
+        "linked_targets": [link.to for link in links if link.from_ == card.id],
+        "linked_sources": [link.from_ for link in links if link.to == card.id],
+    }
+
+
 def compile_scene(scene: BoardScene, revision: int, snapshot_uri: str = "") -> dict:
     """Turn the document into the bundle the stage runtime consumes."""
     assets = []
@@ -812,6 +885,12 @@ def compile_scene(scene: BoardScene, revision: int, snapshot_uri: str = "") -> d
         if isinstance(item, BoardBriefNode)
         and (lock := _extract_asset_lock(item, scene.links)) is not None
     ]
+    camera_lighting = [
+        spec
+        for item in scene.items
+        if isinstance(item, BoardBriefNode)
+        and (spec := _extract_camera_lighting(item, scene.links)) is not None
+    ]
     stage_nodes = [
         {"node_id": item.id, "stage": item.stage, "params": item.params}
         for item in scene.items
@@ -877,6 +956,7 @@ def compile_scene(scene: BoardScene, revision: int, snapshot_uri: str = "") -> d
         "brief_cards": brief_cards,
         "output_specs": output_specs,
         "asset_locks": asset_locks,
+        "camera_lighting": camera_lighting,
         "assets": assets,
         "regions": regions,
         "links": links,

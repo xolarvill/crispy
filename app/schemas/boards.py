@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 BoardRole = Literal["source", "reference", "style", "output"]
 BoardNodeType = Literal["frame", "asset", "region", "note", "text", "sketch", "stage", "brief"]
-BriefSection = Literal["goal", "deliverables", "channel", "constraints", "copy", "references", "asset_lock", "brand_vi", "custom"]
+BriefSection = Literal["goal", "deliverables", "channel", "constraints", "copy", "references", "asset_lock", "camera_lighting", "brand_vi", "custom"]
 BoardLinkKind = Literal["annotation", "data"]
 BoardDataType = Literal["image", "text", "video"]
 # Agent-authored notes and regions say why they exist; the UI styles them by it.

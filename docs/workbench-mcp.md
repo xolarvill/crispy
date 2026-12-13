@@ -30,7 +30,7 @@ Set `--actor` to identify your harness (`antigravity`, `codex`, `claude-code`, e
 - **`create_task`**: When the operator starts from a raw chat idea, call `create_task(title=..., template_key="blank" | "social_post" | "product_hero" | "carousel" | "short_video", brief_cards=[...])` to create the task in the active shop project and receive its `TSK-xxx` code and `#/tasks/TSK-xxx` link.
 - **`list_tasks`**: Browse tasks across the workspace or filter by `workspace_project_id`, `status` (`draft`, `ready`, `in_progress`, `needs_review`, `done`), or `query`.
 - **`update_task`**: Update a task's `title` or lifecycle `status` (`in_progress` → `needs_review` → `done`).
-- **Canvas Brief Cards & Task Code Resolution**: Use `create_brief_card` and `update_brief_card` to structure agent proposals directly on the canvas (human-authored brief cards remain read-only). Every board and media tool accepts `TSK-xxx` codes as well as UUIDs.
+- **Canvas Brief Cards & Task Code Resolution**: Use `create_brief_card` and `update_brief_card` to structure agent proposals directly on the canvas (`goal`, `deliverables`, `asset_lock`, `camera_lighting`, `brand_vi`, etc.; human-authored brief cards remain read-only). Every board and media tool accepts `TSK-xxx` codes as well as UUIDs.
 
 ## 3-Tier Image Generation Flow
 

@@ -1268,6 +1268,7 @@ def build_task_handoff_bundle(
             "brief_cards": compiled.get("brief_cards", []),
             "output_specs": compiled.get("output_specs", []),
             "asset_locks": compiled.get("asset_locks", []),
+            "camera_lighting": compiled.get("camera_lighting", []),
             "assets": compiled.get("assets", []),
             "regions": compiled.get("regions", []),
             "links": compiled.get("links", []),
