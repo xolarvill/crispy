@@ -59,7 +59,7 @@ cd frontend && pnpm install --frozen-lockfile && pnpm run build && cd ..   # 只
 ./crispy                                          # API 与 Web 工作台同端口运行：http://127.0.0.1:8849
 ```
 
-`./crispy` 在后台同时启动 API 与构建好的工作台并打开浏览器，`./crispy stop` 关闭服务，日志位于 `.crispy-runtime/server.log`。若 `frontend/dist` 缺失且已安装 Node，启动器会先自动构建。
+`./crispy` 在当前终端前台同时启动 API 与构建好的工作台，实时输出服务日志，按 Ctrl+C 停止；`./crispy stop` 可关闭后台实例，加 `--detach` 则改为后台运行（日志位于 `.crispy-runtime/server.log`）。若 `frontend/dist` 缺失且已安装 Node，启动器会先自动构建。
 
 需要前端热更新开发时，仍可使用双终端方式：`uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8000` 与 `cd frontend && pnpm run dev -- --port 5174`。
 

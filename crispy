@@ -1,7 +1,14 @@
 #!/bin/sh
 # Crispy workbench: ./crispy [--detach] [--no-open] [--port N] | ./crispy stop
+# Runs in the foreground and streams logs until Ctrl+C unless --detach is given.
 # The API and the built SPA (frontend/dist) are served together on one port.
 cd "$(dirname "$0")" || exit 1
-if [ -x .venv/bin/python ]; then PY=.venv/bin/python; else PY=python3; fi
+if [ -x .venv/bin/python ]; then
+  PY=.venv/bin/python
+elif [ -x .venv/Scripts/python.exe ]; then
+  PY=.venv/Scripts/python.exe
+else
+  PY=python3
+fi
 if [ "$1" = "stop" ]; then shift; exec "$PY" scripts/launch_crispy.py stop "$@"; fi
-exec "$PY" scripts/launch_crispy.py --detach "$@"
+exec "$PY" scripts/launch_crispy.py "$@"

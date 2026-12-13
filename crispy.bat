@@ -1,3 +1,5 @@
 @echo off
-start "" /b powershell.exe -NoProfile -Command "$url='http://127.0.0.1:8849'; for ($i=0; $i -lt 30; $i++) { try { Invoke-WebRequest -UseBasicParsing -Uri $url -TimeoutSec 1 | Out-Null; Start-Process 'http://localhost:8849'; break } catch { Start-Sleep -Seconds 1 } }"
-uv run uvicorn app.main:app --port 8849 %*
+rem Crispy workbench: crispy.bat [--detach] [--no-open] [--port N] | crispy.bat stop
+rem Runs in the foreground and streams logs until Ctrl+C unless --detach is given.
+cd /d "%~dp0"
+uv run python scripts/launch_crispy.py %*

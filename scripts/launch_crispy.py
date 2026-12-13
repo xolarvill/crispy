@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""Detach the Crispy workbench from any terminal.
+"""Launch the Crispy workbench in the current terminal.
 
-Starts the FastAPI server (API plus the built SPA from ``frontend/dist``) in its
-own session, waits until it answers, prints the URL, then exits. Logs go to
-``.crispy-runtime/server.log``.
+By default the FastAPI server (API plus the built SPA from ``frontend/dist``)
+runs in this process, streams its logs to the terminal, and stays alive until
+Ctrl+C or ``crispy stop`` from another terminal.
 
-With ``--foreground`` it runs the server in this process instead (for a
-supervisor or a second terminal). Without ``--no-build``, a missing
-``frontend/dist`` is built first when Node and ``frontend/node_modules`` exist.
+With ``--detach`` it starts in its own session instead, waits until it answers,
+prints the URL, and exits; logs then go to ``.crispy-runtime/server.log``.
+
+Without ``--no-build``, a missing ``frontend/dist`` is built first when Node
+and ``frontend/node_modules`` exist.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ import os
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 from pathlib import Path
@@ -130,15 +133,25 @@ def build_frontend(*, root: Path = ROOT) -> bool:
     return result.returncode == 0 and dist.is_file()
 
 
+def _venv_python() -> Path | None:
+    for candidate in (ROOT / ".venv" / "bin" / "python", ROOT / ".venv" / "Scripts" / "python.exe"):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
 def _server_command(port: int) -> list[str]:
-    return [
-        str(ROOT / ".venv" / "bin" / "uvicorn") if os.name != "nt" else str(ROOT / ".venv" / "Scripts" / "uvicorn.exe"),
-        "app.main:app",
-        "--host",
-        "127.0.0.1",
-        "--port",
-        str(port),
-    ]
+    python = _venv_python() or Path(sys.executable)
+    return [str(python), "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port)]
+
+
+def _reexec_in_venv() -> None:
+    """Restart under the project venv when this interpreter cannot import uvicorn."""
+    python = _venv_python()
+    if python is None or os.environ.get("CRISPY_LAUNCHER_REEXEC") == "1":
+        return
+    os.environ["CRISPY_LAUNCHER_REEXEC"] = "1"
+    os.execv(str(python), [str(python), str(Path(__file__).resolve()), *sys.argv[1:]])
 
 
 def _open(url: str) -> None:
@@ -154,36 +167,106 @@ def _open(url: str) -> None:
         pass
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description="Launch the Crispy workbench")
-    parser.add_argument("--port", type=int, default=DEFAULT_PORT)
-    parser.add_argument("--no-open", action="store_true", help="Do not open the browser")
-    parser.add_argument("--no-build", action="store_true", help="Do not build frontend/dist when missing")
-    parser.add_argument("--detach", action="store_true", help="Run in the background and print the URL")
-    parser.add_argument("--foreground", action="store_true", help="Run in this process")
-    args = parser.parse_args()
+def _write_session(pid: int, url: str) -> None:
+    RUNTIME.mkdir(parents=True, exist_ok=True)
+    (RUNTIME / "session.json").write_text(
+        json.dumps({"pid": pid, "base_url": url, "started_at": time.time()}) + "\n", encoding="utf-8"
+    )
 
-    port = args.port
+
+def _clear_session(pid: int) -> None:
+    if _session().get("pid") == pid:
+        (RUNTIME / "session.json").unlink(missing_ok=True)
+
+
+def _open_when_ready(url: str, no_open: bool) -> None:
+    if no_open:
+        return
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        if _health(url):
+            _open(url)
+            return
+        time.sleep(0.5)
+
+
+def _fresh_running(had_dist: bool) -> str | None:
+    """Return a reusable running server URL, stopping it first when stale."""
+    existing = _running()
+    if not existing:
+        return None
+    started_at = float(_session().get("started_at") or 0)
+    if had_dist and not _backend_is_stale(started_at):
+        return existing
+    stop()
+    return None
+
+
+def _prepare(args: argparse.Namespace) -> tuple[int, str | None]:
+    """Build the frontend, then reuse a fresh running server if there is one."""
     had_dist = (ROOT / "frontend" / "dist" / "index.html").is_file()
-    if args.foreground:
-        if not args.no_build:
-            build_frontend()
-        os.execv(_server_command(port)[0], _server_command(port))
-
     if not args.no_build and not build_frontend():
+        return 1, None
+    return 0, _fresh_running(had_dist)
+
+
+def _reuse(url: str, args: argparse.Namespace) -> int:
+    print(f"Crispy is already running at {url} (stop it with `crispy stop`)")
+    if not args.no_open:
+        _open(url)
+    return 0
+
+
+def _start_foreground(args: argparse.Namespace) -> int:
+    status, existing = _prepare(args)
+    if status:
+        return status
+    if existing:
+        return _reuse(existing, args)
+
+    try:
+        import uvicorn
+    except ImportError:
+        _reexec_in_venv()
+        print(
+            "uvicorn is not installed in this Python. Run `uv sync`, then launch with "
+            "`./crispy` (it prefers .venv) or `uv run python scripts/launch_crispy.py`.",
+            file=sys.stderr,
+        )
         return 1
 
-    existing = _running()
-    if existing:
-        started_at = float(_session().get("started_at") or 0)
-        if had_dist and not _backend_is_stale(started_at):
-            print(existing)
-            if not args.no_open:
-                _open(existing)
-            return 0
-        stop()
+    port = _free_port(args.port)
+    url = f"http://127.0.0.1:{port}"
+    _write_session(os.getpid(), url)
+    threading.Thread(target=_open_when_ready, args=(url, args.no_open), daemon=True).start()
+    print(f"Crispy workbench: {url}  (Ctrl+C to stop)")
 
-    port = _free_port(port)
+    if os.getcwd() != str(ROOT):
+        os.chdir(ROOT)
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+
+    server = uvicorn.Server(uvicorn.Config("app.main:app", host="127.0.0.1", port=port))
+    code = 0
+    try:
+        server.run()
+    except KeyboardInterrupt:
+        pass
+    except SystemExit as exc:
+        code = exc.code if isinstance(exc.code, int) else 1
+    finally:
+        _clear_session(os.getpid())
+    return code
+
+
+def _start_detached(args: argparse.Namespace) -> int:
+    status, existing = _prepare(args)
+    if status:
+        return status
+    if existing:
+        return _reuse(existing, args)
+
+    port = _free_port(args.port)
     RUNTIME.mkdir(parents=True, exist_ok=True)
     log = (RUNTIME / "server.log").open("ab")
     kwargs: dict[str, object] = {}
@@ -191,16 +274,16 @@ def main() -> int:
         kwargs["start_new_session"] = True
     else:
         kwargs["creationflags"] = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
-    process = subprocess.Popen(_server_command(port), cwd=ROOT, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, **kwargs)
+    process = subprocess.Popen(
+        _server_command(port), cwd=ROOT, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, **kwargs
+    )
     log.close()
 
     url = f"http://127.0.0.1:{port}"
     deadline = time.monotonic() + 120
     while time.monotonic() < deadline:
         if _health(url):
-            RUNTIME.joinpath("session.json").write_text(
-                json.dumps({"pid": process.pid, "base_url": url, "started_at": time.time()}) + "\n", encoding="utf-8"
-            )
+            _write_session(process.pid, url)
             print(url)
             if not args.no_open:
                 _open(url)
@@ -217,6 +300,18 @@ def main() -> int:
     tail = (RUNTIME / "server.log").read_text(encoding="utf-8", errors="replace")[-3_000:]
     print(f"Crispy did not start (pid {process.pid}); server.log:\n{tail}", file=sys.stderr)
     return 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Launch the Crispy workbench")
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT)
+    parser.add_argument("--no-open", action="store_true", help="Do not open the browser")
+    parser.add_argument("--no-build", action="store_true", help="Do not build frontend/dist when missing")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--detach", action="store_true", help="Run in the background, print the URL, and exit")
+    mode.add_argument("--foreground", action="store_true", help="Run in this terminal (default)")
+    args = parser.parse_args(argv)
+    return _start_detached(args) if args.detach else _start_foreground(args)
 
 
 def stop() -> int:

@@ -111,7 +111,7 @@ env | grep CRISPY_API_KEY | sort
 .\crispy.bat
 ```
 
-The default browser opens automatically at **http://localhost:8849**.
+The default browser opens automatically at **http://localhost:8849**. The terminal keeps streaming server logs — press Ctrl+C to stop, or run `./crispy stop` (`.\\crispy.bat stop` on Windows) from another terminal.
 
 ### 4. Sync Shopify and Meta data
 

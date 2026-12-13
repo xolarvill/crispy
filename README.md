@@ -59,7 +59,7 @@ cd frontend && pnpm install --frozen-lockfile && pnpm run build && cd ..   # onc
 ./crispy                                          # API + web workbench on http://127.0.0.1:8849
 ```
 
-`./crispy` runs the API and the built workbench together in the background and opens the browser; `./crispy stop` shuts it down. Logs go to `.crispy-runtime/server.log`. If `frontend/dist` is missing and Node is installed, the launcher builds it first.
+`./crispy` runs the API and the built workbench in the foreground on the terminal, streams the server logs live, and stays up until you press Ctrl+C. `./crispy stop` stops a background instance; pass `--detach` to run in the background instead, with logs written to `.crispy-runtime/server.log`. If `frontend/dist` is missing and Node is installed, the launcher builds it first.
 
 For frontend development with hot reload, use the two-terminal flow instead: `uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8000` and `cd frontend && pnpm run dev -- --port 5174`.
 

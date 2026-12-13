@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from scripts import launch_crispy as launcher
 from scripts.launch_crispy import _backend_is_stale, _dist_is_stale
 
 
@@ -53,3 +54,55 @@ def test_backend_staleness_detection(tmp_path: Path) -> None:
     # Backend file edited after server started -> stale
     os.utime(route_py, (3000, 3000))
     assert _backend_is_stale(2000, root=tmp_path) is True
+
+
+def test_main_runs_foreground_by_default(monkeypatch) -> None:
+    calls: list[str] = []
+    monkeypatch.setattr(launcher, "_start_foreground", lambda args: calls.append("foreground") or 0)
+    monkeypatch.setattr(launcher, "_start_detached", lambda args: calls.append("detached") or 0)
+
+    assert launcher.main([]) == 0
+    assert calls == ["foreground"]
+
+
+def test_main_detaches_only_when_asked(monkeypatch) -> None:
+    calls: list[str] = []
+    monkeypatch.setattr(launcher, "_start_foreground", lambda args: calls.append("foreground") or 0)
+    monkeypatch.setattr(launcher, "_start_detached", lambda args: calls.append("detached") or 0)
+
+    assert launcher.main(["--detach"]) == 0
+    assert calls == ["detached"]
+
+
+def test_fresh_running_server_is_reused(monkeypatch) -> None:
+    monkeypatch.setattr(launcher, "_running", lambda: "http://127.0.0.1:8849")
+    monkeypatch.setattr(launcher, "_session", lambda: {"started_at": 100.0})
+    monkeypatch.setattr(launcher, "_backend_is_stale", lambda started_at: False)
+    monkeypatch.setattr(launcher, "stop", lambda: 0)
+
+    assert launcher._fresh_running(had_dist=True) == "http://127.0.0.1:8849"
+
+
+def test_stale_running_server_is_stopped(monkeypatch) -> None:
+    stopped: list[bool] = []
+    monkeypatch.setattr(launcher, "_running", lambda: "http://127.0.0.1:8849")
+    monkeypatch.setattr(launcher, "_session", lambda: {"started_at": 100.0})
+    monkeypatch.setattr(launcher, "_backend_is_stale", lambda started_at: True)
+    monkeypatch.setattr(launcher, "stop", lambda: stopped.append(True) or 0)
+
+    assert launcher._fresh_running(had_dist=True) is None
+    assert stopped == [True]
+
+
+def test_clear_session_only_removes_own_pid(tmp_path: Path, monkeypatch) -> None:
+    runtime = tmp_path / "runtime"
+    runtime.mkdir()
+    session = runtime / "session.json"
+    session.write_text('{"pid": 42}', encoding="utf-8")
+    monkeypatch.setattr(launcher, "RUNTIME", runtime)
+
+    launcher._clear_session(99)
+    assert session.is_file()
+
+    launcher._clear_session(42)
+    assert not session.exists()
