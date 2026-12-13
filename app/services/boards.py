@@ -45,7 +45,57 @@ from app.services.run_media import run_media_summaries
 logger = logging.getLogger(__name__)
 
 MAX_SNAPSHOT_EDGE = 4096
-MAX_DIGEST_CHARS = 2000
+MAX_DIGEST_CHARS = 4000
+_CAMERA_LIGHTING_MANAGED_LABELS = {
+    "preset",
+    "style preset",
+    "look preset",
+    "风格预设",
+    "预设",
+    "lens",
+    "focal length",
+    "optics",
+    "镜头",
+    "焦段",
+    "angle",
+    "camera angle",
+    "framing",
+    "机位",
+    "视角",
+    "light direction",
+    "lighting direction",
+    "key light",
+    "布光方向",
+    "主光方向",
+    "secondary light",
+    "fill light",
+    "辅光",
+    "light quality",
+    "lighting",
+    "lighting setup",
+    "光质",
+    "光线",
+    "color temp",
+    "white balance",
+    "color temperature",
+    "色温",
+    "白平衡",
+    "texture",
+    "finish",
+    "texture & detail",
+    "质感",
+    "质感细节",
+    "avoid",
+    "negatives",
+    "forbidden",
+    "禁忌",
+    "禁用",
+    "prompt guidance",
+    "compiled prompt",
+    "prompt",
+    "提示词引导",
+    "编译提示词",
+}
 BOARD_STAGE_SCOPE_STAGES = {
     "planning",
     "copy_image_generation",
@@ -506,9 +556,17 @@ def _compile_digest(scene: BoardScene, revision: int) -> str:
     for card in human_briefs:
         header = f"  [{card.section}] {card.title}".strip()
         brief_lines.append(header)
-        for field in card.fields:
-            if field.value.strip():
-                brief_lines.append(f"    - {field.label}: {field.value.strip()}")
+        if card.section == "camera_lighting":
+            cam_spec = _extract_camera_lighting(card, scene.links)
+            if cam_spec and cam_spec["prompt_guidance"]:
+                brief_lines.append(f"    - Guidance: {cam_spec['prompt_guidance']}")
+            for field in card.fields:
+                if field.value.strip() and field.label.strip().lower() not in _CAMERA_LIGHTING_MANAGED_LABELS:
+                    brief_lines.append(f"    - {field.label}: {field.value.strip()}")
+        else:
+            for field in card.fields:
+                if field.value.strip():
+                    brief_lines.append(f"    - {field.label}: {field.value.strip()}")
         if card.body.strip():
             brief_lines.append(f"    {card.body.strip()}")
 

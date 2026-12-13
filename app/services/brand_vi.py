@@ -765,6 +765,66 @@ def serialize_brand_vi_compact(row: BrandVi) -> dict[str, Any]:
     }
 
 
+def format_brand_vi_prompt_block(compact_vi: dict[str, Any] | None) -> str:
+    """Format compact Brand VI dict into a concise prompt block for stage agents."""
+    if not isinstance(compact_vi, dict):
+        return ""
+    name = str(compact_vi.get("name") or "").strip()
+    if not name:
+        return ""
+    scope = str(compact_vi.get("scope") or "").strip()
+    scope_label = str(compact_vi.get("scope_label") or "").strip()
+    scope_suffix = ""
+    if scope and scope != "primary":
+        scope_suffix = f" [{scope}: {scope_label}]" if scope_label else f" [{scope}]"
+
+    lines = [f"[BRAND VI] {name}{scope_suffix}"]
+    summary = str(compact_vi.get("summary") or "").strip()
+    if summary:
+        lines.append(f"  Summary: {summary}")
+
+    colors = compact_vi.get("colors") or []
+    if isinstance(colors, list) and colors:
+        color_parts = []
+        for item in colors[:6]:
+            if not isinstance(item, dict):
+                continue
+            hex_val = str(item.get("hex") or "").strip()
+            cname = str(item.get("name") or "").strip()
+            role = str(item.get("role") or "").strip()
+            if hex_val:
+                label = f"{cname} {hex_val}".strip() if cname else hex_val
+                if role:
+                    label = f"{label} ({role})"
+                color_parts.append(label)
+        if color_parts:
+            lines.append(f"  Colors: {', '.join(color_parts)}")
+
+    typo = compact_vi.get("typography") or {}
+    if isinstance(typo, dict):
+        display_font = str(typo.get("display_font") or "").strip()
+        body_font = str(typo.get("body_font") or "").strip()
+        notes = str(typo.get("notes") or "").strip()
+        font_pair = " / ".join(part for part in (display_font, body_font) if part)
+        if font_pair or notes:
+            typo_line = font_pair + (f" ({notes})" if notes else "")
+            lines.append(f"  Typography: {typo_line.strip()}")
+
+    visual_style = str(compact_vi.get("visual_style") or "").strip()
+    if visual_style:
+        lines.append(f"  Visual Style: {visual_style}")
+
+    dos = [str(item).strip() for item in (compact_vi.get("dos") or []) if str(item).strip()]
+    if dos:
+        lines.append(f"  Do: {'; '.join(dos)}")
+
+    donts = [str(item).strip() for item in (compact_vi.get("donts") or []) if str(item).strip()]
+    if donts:
+        lines.append(f"  Don't: {'; '.join(donts)}")
+
+    return "\n".join(lines)
+
+
 def render_brand_vi_markdown(row: BrandVi) -> str:
     data = serialize_brand_vi(row)
     guide = data["guide"]

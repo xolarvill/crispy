@@ -18,6 +18,7 @@ from app.data.models import (
 )
 from app.orchestrator.stage_contracts import get_stage_contract
 from app.services.boards import BOARD_STAGE_SCOPE_STAGES, board_context_for_run
+from app.services.brand_vi import get_active_brand_vi, serialize_brand_vi_compact
 from app.services.creative_specs import get_social_review_contract
 from app.services.execution_memory import append_execution_memory_payload, resolve_execution_memory
 from app.services.gm_evolution import resolve_active_gm_policy
@@ -116,6 +117,9 @@ def build_task_input(db: Session, run: PipelineRun, task: StageTask) -> dict:
             # Pinned into input_payload when the task is claimed: editing the
             # board later must not silently change a stage that already ran.
             payload["instruction_board"] = board_context
+        active_vi = get_active_brand_vi(db, workspace_project_id=run.workspace_project_id)
+        if active_vi is not None:
+            payload["brand_vi"] = serialize_brand_vi_compact(active_vi)
     if task.stage_name == StageName.PLANNING.value:
         from app.services.research_context import build_research_context
 

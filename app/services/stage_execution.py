@@ -23,6 +23,7 @@ from app.services.agent_api_configs import (
     with_fallback_image_config,
 )
 from app.services.boards import record_board_read
+from app.services.brand_vi import format_brand_vi_prompt_block
 from app.services.media_generation import _pick_backend_profile, resolve_api_key
 from app.services.reference_library import build_reference_bundle
 
@@ -113,40 +114,49 @@ def regeneration_handler_names() -> set[str]:
 
 def _payload_operator_instructions(payload: dict) -> str:
     board = payload.get("instruction_board") or {}
-    return str(board.get("digest") or "")
+    digest = str(board.get("digest") or "").strip()
+    compact_vi = payload.get("brand_vi")
+    vi_block = format_brand_vi_prompt_block(compact_vi)
+    if vi_block and isinstance(compact_vi, dict):
+        vi_name = str(compact_vi.get("name") or "").strip()
+        if "[brand_vi]" in digest and vi_name and vi_name in digest:
+            vi_block = ""
+    return "\n\n".join(part for part in (digest, vi_block) if part)
 
 
 def _operator_instructions(context: StageExecutionContext) -> str:
-    """Digest of the run's instruction board, plus a trace when one is applied."""
+    """Digest of the run's instruction board plus active Brand VI, with trace."""
     board = context.task.input_payload.get("instruction_board") or {}
-    digest = _payload_operator_instructions(context.task.input_payload)
-    if not digest:
+    digest = str(board.get("digest") or "").strip()
+    combined = _payload_operator_instructions(context.task.input_payload)
+    if not combined:
         return ""
-    context.emit_trace(
-        "instruction_board_applied",
-        f"Stage {context.task.stage_name} applied instruction board r{board.get('revision')}.",
-        payload={
-            "revision": board.get("revision"),
-            "assets": len(board.get("assets") or []),
-            "regions": len(board.get("regions") or []),
-            "links": len(board.get("links") or []),
-            "snapshot_uri": board.get("snapshot_uri") or "",
-        },
-    )
-    # The board activity log is the operator-facing counterpart: it shows which
-    # agent consumed the board and at which revision.
-    record_board_read(
-        context.db,
-        context.run,
-        actor=context.lead_agent,
-        revision=int(board.get("revision") or 0),
-        payload={
-            "assets": len(board.get("assets") or []),
-            "regions": len(board.get("regions") or []),
-            "links": len(board.get("links") or []),
-        },
-    )
-    return digest
+    if digest:
+        context.emit_trace(
+            "instruction_board_applied",
+            f"Stage {context.task.stage_name} applied instruction board r{board.get('revision')}.",
+            payload={
+                "revision": board.get("revision"),
+                "assets": len(board.get("assets") or []),
+                "regions": len(board.get("regions") or []),
+                "links": len(board.get("links") or []),
+                "snapshot_uri": board.get("snapshot_uri") or "",
+            },
+        )
+        # The board activity log is the operator-facing counterpart: it shows which
+        # agent consumed the board and at which revision.
+        record_board_read(
+            context.db,
+            context.run,
+            actor=context.lead_agent,
+            revision=int(board.get("revision") or 0),
+            payload={
+                "assets": len(board.get("assets") or []),
+                "regions": len(board.get("regions") or []),
+                "links": len(board.get("links") or []),
+            },
+        )
+    return combined
 
 
 def _run_intake(context: StageExecutionContext) -> Any:

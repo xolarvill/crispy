@@ -445,8 +445,8 @@ def build_agent_handoff_prompt(run: PipelineRun) -> str:
         )
     return (
         f'Work on Crispy task {code} ("{label}"). '
-        f'Call get_task("{code}") via crispy-workbench MCP to read the brief cards, '
-        f"shop context, and canvas board, then start creating."
+        f'Call get_task("{code}") via crispy-workbench MCP to read the shop context, active Brand VI, '
+        f"brief cards, and canvas controls (output specs, asset locks, camera & lighting), then start creating."
     )
 
 

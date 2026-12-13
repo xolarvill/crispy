@@ -159,7 +159,13 @@ SERVER_INSTRUCTIONS = (
     "order ([1: structure, 2: identity, 3..N: modifiers]) with category anti-clay-bleed instructions.\n"
     "Brand VI rule:\n"
     "11. Check skills/brand-vi/SKILL.md when importing an existing VI or co-creating one on a task board, and save via "
-    "save_brand_vi. Respect the active brand_vi guidance returned in get_task when producing assets."
+    "save_brand_vi. Respect the active brand_vi guidance returned in get_task when producing assets.\n"
+    "Camera & Lighting rule:\n"
+    "12. Respect board.camera_lighting (prompt_guidance, lens, angle, lighting_direction, avoid, linked_targets) "
+    "returned by get_task, and use create_brief_card(section='camera_lighting', ...) when proposing optical/lighting setups.\n"
+    "Firecrawl marketing skills rule:\n"
+    "13. Consult skills/README.md and skills/marketing-teardown/SKILL.md for competitor teardowns and Alexandria "
+    "workflows, reusing any Firecrawl connection already active in your harness before prompting for setup."
 )
 
 
