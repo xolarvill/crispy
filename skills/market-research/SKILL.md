@@ -22,3 +22,17 @@ description: 根据具体营销问题研究市场、竞品、受众需求或购�
 按用户问题交付发现、支持依据、适用范围、影响决定的缺口，以及可采取的下一步。证据不足时给出局部答案和最有价值的补充问题，不填造数字或让整项工作等待非关键资料。
 
 需要写入知识时，单独列出候选知识及其来源、冲突和确认状态。使用现有 research/memory 工具前核实接口；未写入的结论不要宣称已进入工作台。
+
+## 按任务读取
+
+如当前环境 / harness 已连接 Firecrawl，直接复用已有连接即可，无需重复配置。
+
+- [竞品营销体系拆解（6 层 Teardown）](../marketing-teardown/SKILL.md)
+- [市场与行业数据研究](../../third_party/marketing/firecrawl-skills/skills/workflows/firecrawl-market-research/SKILL.md)
+- [竞品动态持续追踪](../../third_party/marketing/firecrawl-skills/skills/workflows/firecrawl-competitive-intel/SKILL.md)
+- [竞品媒介组合图谱](../../third_party/marketing/firecrawl-skills/skills/alexandria/competitor-media-mix-map/SKILL.md)
+- [产品命名与商标查重](../../third_party/marketing/firecrawl-skills/skills/alexandria/product-name-clearance-check/SKILL.md)
+- [众筹冷启动对标](../../third_party/marketing/firecrawl-skills/skills/alexandria/crowdfunding-launch-benchmark/SKILL.md)
+- [新店本地开业方案](../../third_party/marketing/firecrawl-skills/skills/alexandria/new-store-local-launch-plan/SKILL.md)
+- [联名营销伙伴发现](../../third_party/marketing/firecrawl-skills/skills/alexandria/co-marketing-partner-finder/SKILL.md)
+- [网络研讨会选题验证](../../third_party/marketing/firecrawl-skills/skills/alexandria/webinar-topic-validation/SKILL.md)

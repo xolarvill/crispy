@@ -28,12 +28,24 @@
       "commit": "f3e86d84960887bfc6e76e504c642ab6bc748f0c",
       "license": "MIT",
       "license_path": "LICENSE"
+    },
+    "firecrawl-skills": {
+      "repository": "https://github.com/firecrawl/skills",
+      "commit": "62553b444434279dff0954480192c6a59fe2cddc",
+      "license": "ISC",
+      "license_path": "LICENSE"
     }
   },
   "files": [
     {
+      "path": "skills/README.md",
+      "sha256": "a9089cd6af729f16e2f46b63c72b3eb9e282f2ec2f7c8eb9373522bafab3b304",
+      "source_id": "workbench_native",
+      "upstream": null
+    },
+    {
       "path": "skills/ad-creative/SKILL.md",
-      "sha256": "696cd2c943db0eed11f759326d959dad926a92de165855f33864dd091f2ecc24",
+      "sha256": "7e1ef4e8da7b159702b99727ed0552ec1cd1e8685b0f393c61220f5c3e293c57",
       "source_id": "workbench_native",
       "upstream": null
     },
@@ -63,7 +75,7 @@
     },
     {
       "path": "skills/conversion-review/SKILL.md",
-      "sha256": "13a249aba88b33eb8504fe02d8ea4e11c1d89b52c24d9c37cc5ac90a66b153c9",
+      "sha256": "24bbc9b3cf2109b9298d5d83faf1cc0a49933343f682cdc97bc139fed0dc2086",
       "source_id": "workbench_native",
       "upstream": null
     },
@@ -81,7 +93,7 @@
     },
     {
       "path": "skills/email-campaign/SKILL.md",
-      "sha256": "fb4e5578ebb95ef1227e94ebd8bb85e0b56da6ec673be942cc291c80052b5d5d",
+      "sha256": "a2e7d34eaa14325ef7adbadc1309a09cbdbf7c2d6c2720a54a709fd57224c5a9",
       "source_id": "workbench_native",
       "upstream": null
     },
@@ -99,7 +111,13 @@
     },
     {
       "path": "skills/market-research/SKILL.md",
-      "sha256": "d992f23def3f94b4c0baceb7d4160f39c62b5663c5f1a56739ba970648d85427",
+      "sha256": "37c6bb7bd1a0b62b218306774e977abb73658ffec71a63d1ff4eaf922f8cadbe",
+      "source_id": "workbench_native",
+      "upstream": null
+    },
+    {
+      "path": "skills/marketing-teardown/SKILL.md",
+      "sha256": "a4d9cdc1c283c7ea9030f5520e8ed59fdf609c9d996ba38aeef36741105ab6c1",
       "source_id": "workbench_native",
       "upstream": null
     },
@@ -116,16 +134,358 @@
       "upstream": null
     },
     {
-      "path": "skills/README.md",
-      "sha256": "f480b36f4d844b2dee728b2ae983937d9cbca0bd4d4b2f76e745734fcfcb3406",
+      "path": "skills/social-content/SKILL.md",
+      "sha256": "a91d8c678042a0ebd96666befb099576a585c663a82565f07593952fe7a4dc43",
       "source_id": "workbench_native",
       "upstream": null
     },
     {
-      "path": "skills/social-content/SKILL.md",
-      "sha256": "6f1430ac918726172e88a58907f11914150f90c2e115effdc11b4f9369148ee7",
-      "source_id": "workbench_native",
-      "upstream": null
+      "path": "third_party/marketing/firecrawl-skills/LICENSE",
+      "sha256": "8db975b9d59274cd37f19d3f7fec9ce0f2d96daf71e0c69d48dc5358f55dd691",
+      "source_id": "firecrawl-skills",
+      "upstream": {
+        "repository": "https://github.com/firecrawl/skills",
+        "commit": "62553b444434279dff0954480192c6a59fe2cddc",
+        "license": "ISC",
+        "license_path": "LICENSE",
+        "path": "LICENSE"
+      }
+    },
+    {
+      "path": "third_party/marketing/firecrawl-skills/skills/alexandria/co-marketing-partner-finder/SKILL.md",
+      "sha256": "8c1ef0caea3d6946e92257bab04107b99b55aa8a72bc54ea0623600f72ecf299",
+      "source_id": "firecrawl-skills",
+      "upstream": {
+        "repository": "https://github.com/firecrawl/skills",
+        "commit": "62553b444434279dff0954480192c6a59fe2cddc",
+        "license": "ISC",
+        "license_path": "LICENSE",
+        "path": "skills/alexandria/co-marketing-partner-finder/SKILL.md"
+      }
+    },
+    {
+      "path": "third_party/marketing/firecrawl-skills/skills/alexandria/competitor-media-mix-map/SKILL.md",
+      "sha256": "442339fc1c29fbfa97cb0aa877084b3a6a25f5a38071b4f69969713d92d1ec90",
+      "source_id": "firecrawl-skills",
+      "upstream": {
+        "repository": "https://github.com/firecrawl/skills",
+        "commit": "62553b444434279dff0954480192c6a59fe2cddc",
+        "license": "ISC",
+        "license_path": "LICENSE",
+        "path": "skills/alexandria/competitor-media-mix-map/SKILL.md"
+      }
+    },
+    {
+      "path": "third_party/marketing/firecrawl-skills/skills/alexandria/creative-fatigue-replacement-brief/SKILL.md",
+      "sha256": "bbcf5f5d41b098c391205b77ceaf94a34843e9f1d30d3023d72384c7e0476b9b",
+      "source_id": "firecrawl-skills",
+      "upstream": {
+        "repository": "https://github.com/firecrawl/skills",
+        "commit": "62553b444434279dff0954480192c6a59fe2cddc",
+        "license": "ISC",
+        "license_path": "LICENSE",
+        "path": "skills/alexandria/creative-fatigue-replacement-brief/SKILL.md"
+      }
+    },
+    {
+      "path": "third_party/marketing/firecrawl-skills/skills/alexandria/creator-outlier-research/SKILL.md",
+      "sha256": "3808ac4818343903fe713f79f92632bd0539241dba80fcf66eeeef0e0e4320f5",
+      "source_id": "firecrawl-skills",
+      "upstream": {
+        "repository": "https://github.com/firecrawl/skills",
+        "commit": "62553b444434279dff0954480192c6a59fe2cddc",
+        "license": "ISC",
+        "license_path": "LICENSE",
+        "path": "skills/alexandria/creator-outlier-research/SKILL.md"
+      }
+    },
+    {
+      "path": "third_party/marketing/firecrawl-skills/skills/alexandria/creator-outreach-list/SKILL.md",
+      "sha256": "c22ddc45ce5ff8ad640ce257e1c7ff13330823e0723fead9db19db5889bcf3b1",
+      "source_id": "firecrawl-skills",
+      "upstream": {
+        "repository": "https://github.com/firecrawl/skills",
+        "commit": "62553b444434279dff0954480192c6a59fe2cddc",
+        "license": "ISC",
+        "license_path": "LICENSE",
+        "path": "skills/alexandria/creator-outreach-list/SKILL.md"
+      }
+    },
+    {
+      "path": "third_party/marketing/firecrawl-skills/skills/alexandria/crowdfunding-launch-benchmark/SKILL.md",
+      "sha256": "8a52d52d596bf183ae2cdf08683670b525ef08cdc5a8828015fa34d45e8292d6",
+      "source_id": "firecrawl-skills",
+      "upstream": {
+        "repository": "https://github.com/firecrawl/skills",
+        "commit": "62553b444434279dff0954480192c6a59fe2cddc",
+        "license": "ISC",
+        "license_path": "LICENSE",
+        "path": "skills/alexandria/crowdfunding-launch-benchmark/SKILL.md"
+      }
+    },
+    {
+      "path": "third_party/marketing/firecrawl-skills/skills/alexandria/discount-code-creator-recruiting-list/SKILL.md",
+      "sha256": "15eab32c6a5db35780bfbf6243b1f1f3e9cf22477200f836554eb61d295b8a91",
+      "source_id": "firecrawl-skills",
+      "upstream": {
+        "repository": "https://github.com/firecrawl/skills",
+        "commit": "62553b444434279dff0954480192c6a59fe2cddc",
+        "license": "ISC",
+        "license_path": "LICENSE",
+        "path": "skills/alexandria/discount-code-creator-recruiting-list/SKILL.md"
+      }
+    },
+    {
+      "path": "third_party/marketing/firecrawl-skills/skills/alexandria/hook-swipe-file-for-a-new-vertical/SKILL.md",
+      "sha256": "6c6a90ded293a5ebe3e113d29079917f47640f90646aa682ef46f1ae64f709e8",
+      "source_id": "firecrawl-skills",
+      "upstream": {
+        "repository": "https://github.com/firecrawl/skills",
+        "commit": "62553b444434279dff0954480192c6a59fe2cddc",
+        "license": "ISC",
+        "license_path": "LICENSE",
+        "path": "skills/alexandria/hook-swipe-file-for-a-new-vertical/SKILL.md"
+      }
+    },
+    {
+      "path": "third_party/marketing/firecrawl-skills/skills/alexandria/new-store-local-launch-plan/SKILL.md",
+      "sha256": "e8c69dee4dbeb9d11801b7c0db95f7e425e6ede59b2c71b8589fa82af4c3ce21",
+      "source_id": "firecrawl-skills",
+      "upstream": {
+        "repository": "https://github.com/firecrawl/skills",
+        "commit": "62553b444434279dff0954480192c6a59fe2cddc",
+        "license": "ISC",
+        "license_path": "LICENSE",
+        "path": "skills/alexandria/new-store-local-launch-plan/SKILL.md"
+      }
+    },
+    {
+      "path": "third_party/marketing/firecrawl-skills/skills/alexandria/podcast-test-buy-plan-from-competitor-footprints/SKILL.md",
+      "sha256": "3ecc64bf77318f39a47581a393838b10ef46c9f1f22b846334443a658fd2af85",
+      "source_id": "firecrawl-skills",
+      "upstream": {
+        "repository": "https://github.com/firecrawl/skills",
+        "commit": "62553b444434279dff0954480192c6a59fe2cddc",
+        "license": "ISC",
+        "license_path": "LICENSE",
+        "path": "skills/alexandria/podcast-test-buy-plan-from-competitor-footprints/SKILL.md"
+      }
+    },
+    {
+      "path": "third_party/marketing/firecrawl-skills/skills/alexandria/product-name-clearance-check/SKILL.md",
+      "sha256": "86220450fed2532b2d9c07b099631031651a1a9c222879fe65a85edc9f90518b",
+      "source_id": "firecrawl-skills",
+      "upstream": {
+        "repository": "https://github.com/firecrawl/skills",
+        "commit": "62553b444434279dff0954480192c6a59fe2cddc",
+        "license": "ISC",
+        "license_path": "LICENSE",
+        "path": "skills/alexandria/product-name-clearance-check/SKILL.md"
+      }
+    },
+    {
+      "path": "third_party/marketing/firecrawl-skills/skills/alexandria/search-season-paid-plan/SKILL.md",
+      "sha256": "8a55f9cedd2f26538f326111bd0403dd3991f197087c32dba4bdc9b368dee285",
+      "source_id": "firecrawl-skills",
+      "upstream": {
+        "repository": "https://github.com/firecrawl/skills",
+        "commit": "62553b444434279dff0954480192c6a59fe2cddc",
+        "license": "ISC",
+        "license_path": "LICENSE",
+        "path": "skills/alexandria/search-season-paid-plan/SKILL.md"
+      }
+    },
+    {
+      "path": "third_party/marketing/firecrawl-skills/skills/alexandria/seasonal-content-calendar-from-search-history/SKILL.md",
+      "sha256": "f6290023cb8b915e6877d385457c61a939feda92d1c67b58057f696d5536759c",
+      "source_id": "firecrawl-skills",
+      "upstream": {
+        "repository": "https://github.com/firecrawl/skills",
+        "commit": "62553b444434279dff0954480192c6a59fe2cddc",
+        "license": "ISC",
+        "license_path": "LICENSE",
+        "path": "skills/alexandria/seasonal-content-calendar-from-search-history/SKILL.md"
+      }
+    },
+    {
+      "path": "third_party/marketing/firecrawl-skills/skills/alexandria/trend-jacking-content-brief/SKILL.md",
+      "sha256": "7cdcef177dff55320781ea6cc07fd6310672bd5660c2647da1a7bce5a5b45576",
+      "source_id": "firecrawl-skills",
+      "upstream": {
+        "repository": "https://github.com/firecrawl/skills",
+        "commit": "62553b444434279dff0954480192c6a59fe2cddc",
+        "license": "ISC",
+        "license_path": "LICENSE",
+        "path": "skills/alexandria/trend-jacking-content-brief/SKILL.md"
+      }
+    },
+    {
+      "path": "third_party/marketing/firecrawl-skills/skills/alexandria/webinar-topic-validation/SKILL.md",
+      "sha256": "d105f70f82899c87446e919832adbb725dbf29d0de8caa98ce6e0c5068da152b",
+      "source_id": "firecrawl-skills",
+      "upstream": {
+        "repository": "https://github.com/firecrawl/skills",
+        "commit": "62553b444434279dff0954480192c6a59fe2cddc",
+        "license": "ISC",
+        "license_path": "LICENSE",
+        "path": "skills/alexandria/webinar-topic-validation/SKILL.md"
+      }
+    },
+    {
+      "path": "third_party/marketing/firecrawl-skills/skills/alexandria/website-seo-health-check/SKILL.md",
+      "sha256": "99999235304e1228cad0c2269553ccaf6bcac5c1a5ef18fd511ac821aab1c5e3",
+      "source_id": "firecrawl-skills",
+      "upstream": {
+        "repository": "https://github.com/firecrawl/skills",
+        "commit": "62553b444434279dff0954480192c6a59fe2cddc",
+        "license": "ISC",
+        "license_path": "LICENSE",
+        "path": "skills/alexandria/website-seo-health-check/SKILL.md"
+      }
+    },
+    {
+      "path": "third_party/marketing/firecrawl-skills/skills/alexandria/win-back-offer-benchmark/SKILL.md",
+      "sha256": "6f708e7af7719a1b6f2a12ddd8b8d947e52115324804f86b1968629ca9202040",
+      "source_id": "firecrawl-skills",
+      "upstream": {
+        "repository": "https://github.com/firecrawl/skills",
+        "commit": "62553b444434279dff0954480192c6a59fe2cddc",
+        "license": "ISC",
+        "license_path": "LICENSE",
+        "path": "skills/alexandria/win-back-offer-benchmark/SKILL.md"
+      }
+    },
+    {
+      "path": "third_party/marketing/firecrawl-skills/skills/alexandria/winning-funnel-teardown/SKILL.md",
+      "sha256": "165f6f19d4794b214167a0bc6d980c3a5d25d61456234263f6723d8fa072a5b7",
+      "source_id": "firecrawl-skills",
+      "upstream": {
+        "repository": "https://github.com/firecrawl/skills",
+        "commit": "62553b444434279dff0954480192c6a59fe2cddc",
+        "license": "ISC",
+        "license_path": "LICENSE",
+        "path": "skills/alexandria/winning-funnel-teardown/SKILL.md"
+      }
+    },
+    {
+      "path": "third_party/marketing/firecrawl-skills/skills/core/firecrawl-alexandria/SKILL.md",
+      "sha256": "f8e6bc212383fe51c436d87c5968a3ce17c2fac612caee54f3f97444be11d761",
+      "source_id": "firecrawl-skills",
+      "upstream": {
+        "repository": "https://github.com/firecrawl/skills",
+        "commit": "62553b444434279dff0954480192c6a59fe2cddc",
+        "license": "ISC",
+        "license_path": "LICENSE",
+        "path": "skills/core/firecrawl-alexandria/SKILL.md"
+      }
+    },
+    {
+      "path": "third_party/marketing/firecrawl-skills/skills/core/firecrawl-scrape/SKILL.md",
+      "sha256": "98c9b2cc2944270caba6c73e4ea9dbb38c7af73b6bfb35ab9ad70f7e8ee79170",
+      "source_id": "firecrawl-skills",
+      "upstream": {
+        "repository": "https://github.com/firecrawl/skills",
+        "commit": "62553b444434279dff0954480192c6a59fe2cddc",
+        "license": "ISC",
+        "license_path": "LICENSE",
+        "path": "skills/core/firecrawl-scrape/SKILL.md"
+      }
+    },
+    {
+      "path": "third_party/marketing/firecrawl-skills/skills/core/firecrawl-scrape/references/large-results.md",
+      "sha256": "718c1d3a3ab187be6ecabf53fdbd8c685c4bbe65814d549031761e6c84ad26a7",
+      "source_id": "firecrawl-skills",
+      "upstream": {
+        "repository": "https://github.com/firecrawl/skills",
+        "commit": "62553b444434279dff0954480192c6a59fe2cddc",
+        "license": "ISC",
+        "license_path": "LICENSE",
+        "path": "skills/core/firecrawl-scrape/references/large-results.md"
+      }
+    },
+    {
+      "path": "third_party/marketing/firecrawl-skills/skills/core/firecrawl-search/SKILL.md",
+      "sha256": "86eff5f134da2e35a22aabea79013d0d1eca518c0ad3761fb3eae47ffcddc2d2",
+      "source_id": "firecrawl-skills",
+      "upstream": {
+        "repository": "https://github.com/firecrawl/skills",
+        "commit": "62553b444434279dff0954480192c6a59fe2cddc",
+        "license": "ISC",
+        "license_path": "LICENSE",
+        "path": "skills/core/firecrawl-search/SKILL.md"
+      }
+    },
+    {
+      "path": "third_party/marketing/firecrawl-skills/skills/core/firecrawl/SKILL.md",
+      "sha256": "bb8af1c77b34a14e6d1d43587d3611af5f6b0c2cd89e0da997be1c53dfc58ef8",
+      "source_id": "firecrawl-skills",
+      "upstream": {
+        "repository": "https://github.com/firecrawl/skills",
+        "commit": "62553b444434279dff0954480192c6a59fe2cddc",
+        "license": "ISC",
+        "license_path": "LICENSE",
+        "path": "skills/core/firecrawl/SKILL.md"
+      }
+    },
+    {
+      "path": "third_party/marketing/firecrawl-skills/skills/core/firecrawl/rules/install.md",
+      "sha256": "ffca498bd574f5082a6b706c33f11edfd3fbcc0df2ba202ffac754839d7cfeea",
+      "source_id": "firecrawl-skills",
+      "upstream": {
+        "repository": "https://github.com/firecrawl/skills",
+        "commit": "62553b444434279dff0954480192c6a59fe2cddc",
+        "license": "ISC",
+        "license_path": "LICENSE",
+        "path": "skills/core/firecrawl/rules/install.md"
+      }
+    },
+    {
+      "path": "third_party/marketing/firecrawl-skills/skills/core/firecrawl/rules/security.md",
+      "sha256": "ca9bf923a60147f5c4852ad04de37c5deb46e53e954da5ccf4982531a59d0ccb",
+      "source_id": "firecrawl-skills",
+      "upstream": {
+        "repository": "https://github.com/firecrawl/skills",
+        "commit": "62553b444434279dff0954480192c6a59fe2cddc",
+        "license": "ISC",
+        "license_path": "LICENSE",
+        "path": "skills/core/firecrawl/rules/security.md"
+      }
+    },
+    {
+      "path": "third_party/marketing/firecrawl-skills/skills/workflows/firecrawl-competitive-intel/SKILL.md",
+      "sha256": "a73942c75fa84a520b858ad5eff72550e1d8a21824be27e36d5ba544e2c18d15",
+      "source_id": "firecrawl-skills",
+      "upstream": {
+        "repository": "https://github.com/firecrawl/skills",
+        "commit": "62553b444434279dff0954480192c6a59fe2cddc",
+        "license": "ISC",
+        "license_path": "LICENSE",
+        "path": "skills/workflows/firecrawl-competitive-intel/SKILL.md"
+      }
+    },
+    {
+      "path": "third_party/marketing/firecrawl-skills/skills/workflows/firecrawl-market-research/SKILL.md",
+      "sha256": "9422a3c330dcb1bca63743a57a282a57ce1fe0bcc3722c57a36709faf7baf28b",
+      "source_id": "firecrawl-skills",
+      "upstream": {
+        "repository": "https://github.com/firecrawl/skills",
+        "commit": "62553b444434279dff0954480192c6a59fe2cddc",
+        "license": "ISC",
+        "license_path": "LICENSE",
+        "path": "skills/workflows/firecrawl-market-research/SKILL.md"
+      }
+    },
+    {
+      "path": "third_party/marketing/firecrawl-skills/skills/workflows/firecrawl-seo-audit/SKILL.md",
+      "sha256": "6d63f47166836081730be75bfda91c274ea5f1216218c185f1f9131fd1d90f5a",
+      "source_id": "firecrawl-skills",
+      "upstream": {
+        "repository": "https://github.com/firecrawl/skills",
+        "commit": "62553b444434279dff0954480192c6a59fe2cddc",
+        "license": "ISC",
+        "license_path": "LICENSE",
+        "path": "skills/workflows/firecrawl-seo-audit/SKILL.md"
+      }
     },
     {
       "path": "third_party/marketing/knowledge-work-plugins/marketing/CONNECTORS.md",
@@ -200,6 +560,18 @@
       }
     },
     {
+      "path": "third_party/marketing/marketingskills/skills/ab-testing/SKILL.md",
+      "sha256": "938a9a9246c6b05657f509e7ab181f1c961dc14f9dcb5d452c574d3e44a39be2",
+      "source_id": "marketingskills",
+      "upstream": {
+        "repository": "https://github.com/coreyhaines31/marketingskills",
+        "commit": "1f837447b20bb6f0e72d87b80ece1c221c362c7d",
+        "license": "MIT",
+        "license_path": "LICENSE",
+        "path": "skills/ab-testing/SKILL.md"
+      }
+    },
+    {
       "path": "third_party/marketing/marketingskills/skills/ab-testing/evals/evals.json",
       "sha256": "fb32e1f75fc70e339e71f88b1cf10bd9f3d1835178a62d1156ed7dddc278f061",
       "source_id": "marketingskills",
@@ -236,15 +608,15 @@
       }
     },
     {
-      "path": "third_party/marketing/marketingskills/skills/ab-testing/SKILL.md",
-      "sha256": "938a9a9246c6b05657f509e7ab181f1c961dc14f9dcb5d452c574d3e44a39be2",
+      "path": "third_party/marketing/marketingskills/skills/ad-creative/SKILL.md",
+      "sha256": "152bba221b0f25ee0d5068dbe9818bf44fa114353e42ae756b41c97fc325c86f",
       "source_id": "marketingskills",
       "upstream": {
         "repository": "https://github.com/coreyhaines31/marketingskills",
         "commit": "1f837447b20bb6f0e72d87b80ece1c221c362c7d",
         "license": "MIT",
         "license_path": "LICENSE",
-        "path": "skills/ab-testing/SKILL.md"
+        "path": "skills/ad-creative/SKILL.md"
       }
     },
     {
@@ -404,15 +776,15 @@
       }
     },
     {
-      "path": "third_party/marketing/marketingskills/skills/ad-creative/SKILL.md",
-      "sha256": "152bba221b0f25ee0d5068dbe9818bf44fa114353e42ae756b41c97fc325c86f",
+      "path": "third_party/marketing/marketingskills/skills/emails/SKILL.md",
+      "sha256": "47769dd5085b8f32c1ab276d7c19b95e2919fc4de699c3823ceaea48809edfcc",
       "source_id": "marketingskills",
       "upstream": {
         "repository": "https://github.com/coreyhaines31/marketingskills",
         "commit": "1f837447b20bb6f0e72d87b80ece1c221c362c7d",
         "license": "MIT",
         "license_path": "LICENSE",
-        "path": "skills/ad-creative/SKILL.md"
+        "path": "skills/emails/SKILL.md"
       }
     },
     {
@@ -464,15 +836,15 @@
       }
     },
     {
-      "path": "third_party/marketing/marketingskills/skills/emails/SKILL.md",
-      "sha256": "47769dd5085b8f32c1ab276d7c19b95e2919fc4de699c3823ceaea48809edfcc",
+      "path": "third_party/marketing/marketingskills/skills/social/SKILL.md",
+      "sha256": "2e259195e4e72e475609feebaae810a386f4e2896a1889af62f7f158a8fecd79",
       "source_id": "marketingskills",
       "upstream": {
         "repository": "https://github.com/coreyhaines31/marketingskills",
         "commit": "1f837447b20bb6f0e72d87b80ece1c221c362c7d",
         "license": "MIT",
         "license_path": "LICENSE",
-        "path": "skills/emails/SKILL.md"
+        "path": "skills/social/SKILL.md"
       }
     },
     {
@@ -608,18 +980,6 @@
       }
     },
     {
-      "path": "third_party/marketing/marketingskills/skills/social/SKILL.md",
-      "sha256": "2e259195e4e72e475609feebaae810a386f4e2896a1889af62f7f158a8fecd79",
-      "source_id": "marketingskills",
-      "upstream": {
-        "repository": "https://github.com/coreyhaines31/marketingskills",
-        "commit": "1f837447b20bb6f0e72d87b80ece1c221c362c7d",
-        "license": "MIT",
-        "license_path": "LICENSE",
-        "path": "skills/social/SKILL.md"
-      }
-    },
-    {
       "path": "third_party/marketing/resend-skills/LICENSE",
       "sha256": "f71cc2b0a8199ff748415642e1006c760f017d8defbc29237ce43ae1e8fa8197",
       "source_id": "resend-skills",
@@ -629,6 +989,18 @@
         "license": "MIT",
         "license_path": "LICENSE",
         "path": "LICENSE"
+      }
+    },
+    {
+      "path": "third_party/marketing/resend-skills/skills/email-best-practices/SKILL.md",
+      "sha256": "f1b957138619784e2c22f7ae689bde6e903a8134ee52d626d8846809382ef0c8",
+      "source_id": "resend-skills",
+      "upstream": {
+        "repository": "https://github.com/resend/resend-skills",
+        "commit": "f3e86d84960887bfc6e76e504c642ab6bc748f0c",
+        "license": "MIT",
+        "license_path": "LICENSE",
+        "path": "skills/email-best-practices/SKILL.md"
       }
     },
     {
@@ -764,15 +1136,15 @@
       }
     },
     {
-      "path": "third_party/marketing/resend-skills/skills/email-best-practices/SKILL.md",
-      "sha256": "f1b957138619784e2c22f7ae689bde6e903a8134ee52d626d8846809382ef0c8",
+      "path": "third_party/marketing/resend-skills/skills/react-email/SKILL.md",
+      "sha256": "6316bdbe822e49f93a709e81bc011569d1a1ea20f7de78cd33ea8a0501ad79b7",
       "source_id": "resend-skills",
       "upstream": {
         "repository": "https://github.com/resend/resend-skills",
         "commit": "f3e86d84960887bfc6e76e504c642ab6bc748f0c",
         "license": "MIT",
         "license_path": "LICENSE",
-        "path": "skills/email-best-practices/SKILL.md"
+        "path": "skills/react-email/SKILL.md"
       }
     },
     {
@@ -848,18 +1220,6 @@
       }
     },
     {
-      "path": "third_party/marketing/resend-skills/skills/react-email/SKILL.md",
-      "sha256": "6316bdbe822e49f93a709e81bc011569d1a1ea20f7de78cd33ea8a0501ad79b7",
-      "source_id": "resend-skills",
-      "upstream": {
-        "repository": "https://github.com/resend/resend-skills",
-        "commit": "f3e86d84960887bfc6e76e504c642ab6bc748f0c",
-        "license": "MIT",
-        "license_path": "LICENSE",
-        "path": "skills/react-email/SKILL.md"
-      }
-    },
-    {
       "path": "third_party/marketing/social-media-skills/LICENSE",
       "sha256": "3f23da352b4bb86d77ac2bf9c7e57c205d12d5c8dbb47c27075f379cdbc90f98",
       "source_id": "social-media-skills",
@@ -869,18 +1229,6 @@
         "license": "MIT",
         "license_path": "LICENSE",
         "path": "LICENSE"
-      }
-    },
-    {
-      "path": "third_party/marketing/social-media-skills/skills/content-calendar-sms/evals/.gitkeep",
-      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-      "source_id": "social-media-skills",
-      "upstream": {
-        "repository": "https://github.com/blacktwist/social-media-skills",
-        "commit": "4f85b07069983b3b0b9bbe6519fed7017edcce81",
-        "license": "MIT",
-        "license_path": "LICENSE",
-        "path": "skills/content-calendar-sms/evals/.gitkeep"
       }
     },
     {
@@ -896,7 +1244,7 @@
       }
     },
     {
-      "path": "third_party/marketing/social-media-skills/skills/content-repurposer-sms/evals/.gitkeep",
+      "path": "third_party/marketing/social-media-skills/skills/content-calendar-sms/evals/.gitkeep",
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "source_id": "social-media-skills",
       "upstream": {
@@ -904,7 +1252,7 @@
         "commit": "4f85b07069983b3b0b9bbe6519fed7017edcce81",
         "license": "MIT",
         "license_path": "LICENSE",
-        "path": "skills/content-repurposer-sms/evals/.gitkeep"
+        "path": "skills/content-calendar-sms/evals/.gitkeep"
       }
     },
     {
@@ -920,7 +1268,7 @@
       }
     },
     {
-      "path": "third_party/marketing/social-media-skills/skills/performance-analyzer-sms/evals/.gitkeep",
+      "path": "third_party/marketing/social-media-skills/skills/content-repurposer-sms/evals/.gitkeep",
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "source_id": "social-media-skills",
       "upstream": {
@@ -928,7 +1276,7 @@
         "commit": "4f85b07069983b3b0b9bbe6519fed7017edcce81",
         "license": "MIT",
         "license_path": "LICENSE",
-        "path": "skills/performance-analyzer-sms/evals/.gitkeep"
+        "path": "skills/content-repurposer-sms/evals/.gitkeep"
       }
     },
     {
@@ -941,6 +1289,18 @@
         "license": "MIT",
         "license_path": "LICENSE",
         "path": "skills/performance-analyzer-sms/SKILL.md"
+      }
+    },
+    {
+      "path": "third_party/marketing/social-media-skills/skills/performance-analyzer-sms/evals/.gitkeep",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "source_id": "social-media-skills",
+      "upstream": {
+        "repository": "https://github.com/blacktwist/social-media-skills",
+        "commit": "4f85b07069983b3b0b9bbe6519fed7017edcce81",
+        "license": "MIT",
+        "license_path": "LICENSE",
+        "path": "skills/performance-analyzer-sms/evals/.gitkeep"
       }
     }
   ]

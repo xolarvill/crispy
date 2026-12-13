@@ -10,3 +10,7 @@ description: 按平台、投放版位及商品证据生成可比较的广告文�
 ## 按任务读取
 
 - [广告素材变体](../../third_party/marketing/marketingskills/skills/ad-creative/SKILL.md)
+- [创意疲劳替换简报](../../third_party/marketing/firecrawl-skills/skills/alexandria/creative-fatigue-replacement-brief/SKILL.md)
+- [垂直品类钩子灵感库](../../third_party/marketing/firecrawl-skills/skills/alexandria/hook-swipe-file-for-a-new-vertical/SKILL.md)
+- [旺季搜索广告规划](../../third_party/marketing/firecrawl-skills/skills/alexandria/search-season-paid-plan/SKILL.md)
+- [播客测试投放方案（按竞品足迹）](../../third_party/marketing/firecrawl-skills/skills/alexandria/podcast-test-buy-plan-from-competitor-footprints/SKILL.md)

@@ -7,6 +7,7 @@
 | 整理产品知识、定位、品牌语气或事实变更 | [brand-context](brand-context/SKILL.md) | 确认事实与建议变更清单 |
 | 导入或共创品牌视觉规范（配色/字体/Logo/风格） | [brand-vi](brand-vi/SKILL.md) | 可在 `#/brand-vi` 展示并复用的 Brand VI |
 | 研究市场、竞品或客户问题 | [market-research](market-research/SKILL.md) | 带来源、日期和范围的发现 |
+| 拆解竞品营销体系（Offer/广告/搜索/外链/AI 引用/趋势） | [marketing-teardown](marketing-teardown/SKILL.md) | 6 层证据拆解表、AI 引用对比与 5 条可复用打法（优先复用当前 harness 已连接的 Firecrawl） |
 | 写社媒、安排内容批次或一稿多用 | [social-content](social-content/SKILL.md) | 帖文、素材需求、排期草稿 |
 | 写营销邮件、newsletter、欢迎/召回序列 | [email-campaign](email-campaign/SKILL.md) | 邮件内容与序列规则草稿 |
 | 写产品视频、分镜或分析已有视频 | [creative-video](creative-video/SKILL.md) | 脚本、分镜、媒体观察与修改方案 |

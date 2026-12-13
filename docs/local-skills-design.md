@@ -28,11 +28,12 @@
 | Corey marketingskills | 已引入 4 项 | 社媒内容、邮件序列、广告变体、实验设计 |
 | Resend skills | 已引入 2 项 | 邮件模板与质量检查 |
 | BlackTwist social-media-skills | 已引入 3 项 | 内容日历、内容复用、社媒表现分析 |
+| Firecrawl skills (Alexandria + workflows) | 已引入 28 份技能正文 + LICENSE（ISC，固定提交 62553b4） | Marketing Teardown（6 层拆解）、Alexandria 营销/SEO/达人工作流及 Firecrawl/Alexandria 核心用法 |
 | Agency Agents / alirezarezvani | 候选；未导入 | 平台角色、需求获取及分析补缺 |
 | Composio | 连接候选；未导入 | 有具体执行需求时验证许可、账户和工具覆盖 |
 | aronhy/marketing-skill-hub | 专项评估线索；没有复制、翻译、改写其 Markdown 或导入配套资产 | 相关任务由本地原创技能处理；其技能正文为 CC BY-NC 4.0，不作为可直接商用的 vendor |
 
-13 个本地方法入口通过任务索引发现。其中 8 个入口按具体任务链接 12 份上游技能正文。原文、配套文件和许可证保存在 third_party/marketing；逐文件来源、固定提交及指纹见 [来源清单](local-skills-inventory.json)。更新时从同一来源提取目标版本、审查差异与随附许可，更新提交及指纹后执行 check。refresh 只更新本地原创文件。
+16 个本地方法入口通过任务索引发现。其中 13 个入口按具体任务链接 40 份上游技能正文。原文、配套文件和许可证保存在 third_party/marketing；逐文件来源、固定提交及指纹见 [来源清单](local-skills-inventory.json)。更新时从同一来源提取目标版本、审查差异与随附许可，更新提交及指纹后执行 check。refresh 只更新本地原创文件。
 
 ## 发现与执行
 

@@ -20,3 +20,9 @@ description: 分析订阅、询盘、注册或购买路径的流失与页面问�
 按影响和证据给出改进任务：受影响页面/步骤、具体问题、依据、拟议改动和验证方式。可给局部文案或结构草稿；实际改站或配置使用适用工具和现有授权。
 
 报告区分观察、推断与建议。需要评估提升时说明基线、主要指标、比较人群和观察方式；没有依据不承诺幅度。给出验证建议即可，不为此建立已排除在本轮范围外的独立实验系统。
+
+## 按任务读取
+
+- [获胜漏斗拆解](../../third_party/marketing/firecrawl-skills/skills/alexandria/winning-funnel-teardown/SKILL.md)
+- [站点 SEO 审计](../../third_party/marketing/firecrawl-skills/skills/workflows/firecrawl-seo-audit/SKILL.md)
+- [站点 SEO 健康检查](../../third_party/marketing/firecrawl-skills/skills/alexandria/website-seo-health-check/SKILL.md)

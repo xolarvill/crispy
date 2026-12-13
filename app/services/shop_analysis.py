@@ -8,7 +8,7 @@ from urllib.parse import urlparse
 from sqlalchemy import asc, desc, select
 from sqlalchemy.orm import Session
 
-from app.data.models import GmMemory, Project, ResearchTask, Workspace
+from app.data.models import GmMemory, IntegrationConfig, Project, ResearchTask, Workspace
 
 
 def utcnow() -> datetime:
@@ -299,19 +299,42 @@ def enqueue_due_research_refreshes(
     }
 
 
-def shop_analysis_tool_status(config: dict) -> dict:
+def _resolve_firecrawl_env(config: dict, db: Session | None = None) -> tuple[str | None, bool]:
+    """Resolve Firecrawl API env var: explicit shop_analyst config first, then shared/standard env."""
+    from app.services.agent_api_configs import api_key_available
+
+    extra = config.get("extra") or {}
+    firecrawl_cfg = extra.get("firecrawl_config") or {}
+    firecrawl_env = (firecrawl_cfg.get("api_key_env") or "").strip() or None
+    if firecrawl_env:
+        return firecrawl_env, api_key_available(firecrawl_env)
+    if db is not None:
+        row = db.scalar(
+            select(IntegrationConfig).where(
+                IntegrationConfig.platform == "firecrawl",
+                IntegrationConfig.config_key == "api_key",
+            )
+        )
+        if row and row.env_var and api_key_available(row.env_var):
+            return row.env_var, True
+    for candidate in ("CRISPY_API_KEY_FIRECRAWL", "FIRECRAWL_API_KEY"):
+        if api_key_available(candidate):
+            return candidate, True
+    return None, False
+
+
+def shop_analysis_tool_status(config: dict, db: Session | None = None) -> dict:
     from app.services.agent_api_configs import api_key_available
 
     extra = config.get("extra") or {}
     tavily_cfg = extra.get("tavily_config") or {}
-    firecrawl_cfg = extra.get("firecrawl_config") or {}
     llm_env = config.get("api_key_env")
     tavily_env = tavily_cfg.get("api_key_env")
-    firecrawl_env = firecrawl_cfg.get("api_key_env")
+    firecrawl_env, firecrawl_available = _resolve_firecrawl_env(config, db=db)
     return {
         "llm": {"configured": bool(llm_env), "available": api_key_available(llm_env), "api_key_env": llm_env},
         "tavily": {"configured": bool(tavily_env), "available": api_key_available(tavily_env), "api_key_env": tavily_env},
-        "firecrawl": {"configured": bool(firecrawl_env), "available": api_key_available(firecrawl_env), "api_key_env": firecrawl_env},
+        "firecrawl": {"configured": bool(firecrawl_env), "available": firecrawl_available, "api_key_env": firecrawl_env},
     }
 
 
@@ -1006,14 +1029,14 @@ def execute_research_task(db: Session, task_id: str) -> dict:
     provider = config["provider_name"]
     model = config["model_name"]
     runtime_config = resolve_agent_runtime(config)
-    tool_status = shop_analysis_tool_status(config)
+    tool_status = shop_analysis_tool_status(config, db=db)
 
     extra = config.get("extra") or {}
     tavily_cfg = extra.get("tavily_config") or {}
-    firecrawl_cfg = extra.get("firecrawl_config") or {}
     import os
     tavily_api_key = os.getenv(tavily_cfg.get("api_key_env", "")) if tavily_cfg.get("api_key_env") else None
-    firecrawl_api_key = os.getenv(firecrawl_cfg.get("api_key_env", "")) if firecrawl_cfg.get("api_key_env") else None
+    fc_env, fc_available = _resolve_firecrawl_env(config, db=db)
+    firecrawl_api_key = os.getenv(fc_env) if fc_env and fc_available else None
 
     errors: list[str] = []
     memory_ids: list[str] = []

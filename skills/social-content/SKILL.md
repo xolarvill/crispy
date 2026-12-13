@@ -28,3 +28,8 @@ description: 写作或修改社媒帖文、设计内容批次和日历、将已�
 - [社媒内容批次](../../third_party/marketing/marketingskills/skills/social/SKILL.md)
 - [内容日历](../../third_party/marketing/social-media-skills/skills/content-calendar-sms/SKILL.md)
 - [内容复用](../../third_party/marketing/social-media-skills/skills/content-repurposer-sms/SKILL.md)
+- [借势热点内容简报](../../third_party/marketing/firecrawl-skills/skills/alexandria/trend-jacking-content-brief/SKILL.md)
+- [基于搜索历史排期季节内容日历](../../third_party/marketing/firecrawl-skills/skills/alexandria/seasonal-content-calendar-from-search-history/SKILL.md)
+- [爆款创作者离群研究](../../third_party/marketing/firecrawl-skills/skills/alexandria/creator-outlier-research/SKILL.md)
+- [折扣码达人招募清单](../../third_party/marketing/firecrawl-skills/skills/alexandria/discount-code-creator-recruiting-list/SKILL.md)
+- [达人外联建联清单](../../third_party/marketing/firecrawl-skills/skills/alexandria/creator-outreach-list/SKILL.md)

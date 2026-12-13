@@ -71,7 +71,8 @@ def integration_health(
     items = []
     for platform in sorted(set(by_platform) | set(accounts_by_platform)):
         requirements = by_platform.get(platform, [])
-        missing = [item["config_key"] for item in requirements if item["is_required"] and not item["is_set"]]
+        required_rows = [item for item in requirements if item["is_required"]]
+        missing = [item["config_key"] for item in required_rows if not item["is_set"]]
         accounts = []
         for account in accounts_by_platform.get(platform, []):
             account_missing = _account_missing_credentials(account)
@@ -111,6 +112,7 @@ def integration_health(
             )
         if accounts:
             missing = [] if any(item["ready"] for item in accounts) else sorted({key for item in accounts for key in item["missing"]})
+        ready = (not missing) if (required_rows or accounts) else any(item["is_set"] for item in requirements)
         latest_sync = None
         if project and platform in syncable:
             row = db.scalar(
@@ -131,7 +133,7 @@ def integration_health(
         items.append(
             {
                 "platform": platform,
-                "ready": not missing,
+                "ready": ready,
                 "sync_supported": platform in syncable,
                 "required": [
                     {

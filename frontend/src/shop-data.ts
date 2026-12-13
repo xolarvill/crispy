@@ -73,6 +73,28 @@ export const platforms: Record<
   },
 };
 export const envPattern = "CRISPY_API_KEY_[A-Za-z0-9_]+";
+export const FIRECRAWL_OAUTH_MCP_URL = "https://mcp.firecrawl.dev/v2/mcp-oauth";
+export const FIRECRAWL_CLI_INIT_CMD = "npx -y firecrawl-cli@latest init -y --browser";
+export function sharedPlatformMeta(
+  platform: string,
+  configKey: string,
+  locale: Locale,
+): { name: string; fieldLabel: string } {
+  if (platform === "firecrawl") {
+    return {
+      name: "Firecrawl",
+      fieldLabel: locale === "zh" ? "API Key（可选）" : "API key (optional)",
+    };
+  }
+  const definition = platforms[platform];
+  return {
+    name: definition?.name || platform,
+    fieldLabel:
+      definition?.accountKey === configKey
+        ? pick(definition.accountLabel, locale)
+        : "Token",
+  };
+}
 export const demoShops: Shop[] = [
   {
     id: "demo-shop-1",
@@ -88,17 +110,28 @@ export const demoShops: Shop[] = [
   },
 ];
 export function demoConfigs(locale: Locale): IntegrationConfig[] {
-  return Object.entries(platforms).flatMap(([platform, definition]) =>
-    [definition.tokenKey, definition.accountKey].map((config_key, i) => ({
-      id: `${platform}-${config_key}`,
-      platform,
-      config_key,
-      label: i === 0 ? "Token" : pick(definition.accountLabel, locale),
-      env_var: `CRISPY_API_KEY_${platform.toUpperCase()}${i === 0 ? "" : "_ACCOUNT"}`,
-      is_required: true,
-      is_set: platform === "shopify" || platform === "meta",
-    })),
-  );
+  return [
+    ...Object.entries(platforms).flatMap(([platform, definition]) =>
+      [definition.tokenKey, definition.accountKey].map((config_key, i) => ({
+        id: `${platform}-${config_key}`,
+        platform,
+        config_key,
+        label: i === 0 ? "Token" : pick(definition.accountLabel, locale),
+        env_var: `CRISPY_API_KEY_${platform.toUpperCase()}${i === 0 ? "" : "_ACCOUNT"}`,
+        is_required: true,
+        is_set: platform === "shopify" || platform === "meta",
+      })),
+    ),
+    {
+      id: "firecrawl-api_key",
+      platform: "firecrawl",
+      config_key: "api_key",
+      label: "API Key (Optional)",
+      env_var: "CRISPY_API_KEY_FIRECRAWL",
+      is_required: false,
+      is_set: false,
+    },
+  ];
 }
 export function demoAccounts(locale: Locale): Record<string, ChannelAccount[]> {
   return {

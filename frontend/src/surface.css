@@ -704,6 +704,57 @@ td:first-child {
   padding: 4px 7px;
   border-radius: 7px;
 }
+.credential-state.optional {
+  background: #f4f3f1;
+  color: var(--muted-foreground);
+  padding: 4px 7px;
+  border-radius: 7px;
+}
+.firecrawl-connect-card {
+  margin-top: 16px;
+  padding: 18px 20px;
+}
+.firecrawl-connect-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.firecrawl-connect-head p {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+}
+.firecrawl-connect-copy {
+  margin: 0 0 8px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--muted-foreground);
+}
+.firecrawl-connect-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+.firecrawl-connect-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.firecrawl-connect-row span {
+  min-width: 72px;
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.firecrawl-connect-row code {
+  font-size: 11px;
+  background: #f4f3f1;
+  padding: 5px 8px;
+  border-radius: 6px;
+}
 .credential-note {
   font-size: 11px;
   margin: 19px 2px;

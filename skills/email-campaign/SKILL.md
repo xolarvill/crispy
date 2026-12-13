@@ -26,3 +26,4 @@ description: 撰写营销邮件、newsletter 或欢迎、购后、召回等序�
 ## 按任务读取
 
 - [单封邮件与序列](../../third_party/marketing/marketingskills/skills/emails/SKILL.md)
+- [客户召回优惠对标](../../third_party/marketing/firecrawl-skills/skills/alexandria/win-back-offer-benchmark/SKILL.md)

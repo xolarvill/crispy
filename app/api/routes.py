@@ -3369,10 +3369,10 @@ def delete_shop(shop_name: str, db: Session = Depends(get_db)):
 
 # ── Shop Analysis ─────────────────────────────────────────────────
 
-def _shop_analysis_tool_status(config: dict) -> dict:
+def _shop_analysis_tool_status(config: dict, db: Session | None = None) -> dict:
     from app.services.shop_analysis import shop_analysis_tool_status
 
-    return shop_analysis_tool_status(config)
+    return shop_analysis_tool_status(config, db=db)
 
 
 @router.get("/shop-analysis/preflight", response_model=ShopAnalysisPreflightResponse)
@@ -3380,7 +3380,7 @@ def shop_analysis_preflight(db: Session = Depends(get_db)) -> dict:
     from app.services.agent_api_configs import resolve_agent_config
 
     config = resolve_agent_config(db, agent_name="shop_analyst", run_provider="", run_model="")
-    tool_status = _shop_analysis_tool_status(config)
+    tool_status = _shop_analysis_tool_status(config, db=db)
     checks = [
         {"key": "shop_analyst.llm", "severity": "ok" if tool_status["llm"]["available"] else "error", **tool_status["llm"]},
         {"key": "shop_analyst.tavily", "severity": "ok" if tool_status["tavily"]["available"] else "warn", **tool_status["tavily"]},

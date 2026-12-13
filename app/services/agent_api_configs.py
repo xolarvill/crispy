@@ -544,7 +544,16 @@ _BUILTIN_INTEGRATION_CONFIGS = [
     {"platform": "notion", "config_key": "database_id", "label": "Content Calendar Database ID", "env_var": "CRISPY_API_KEY_NOTION_DATABASE", "is_required": True},
     {"platform": "tiktok", "config_key": "access_token", "label": "Access Token", "env_var": "CRISPY_API_KEY_TIKTOK", "is_required": True},
     {"platform": "tiktok", "config_key": "advertiser_id", "label": "Advertiser ID", "env_var": "CRISPY_API_KEY_TIKTOK_ADVERTISER", "is_required": True},
+    {"platform": "firecrawl", "config_key": "api_key", "label": "API Key (Optional)", "env_var": "CRISPY_API_KEY_FIRECRAWL", "is_required": False},
 ]
+
+
+def _integration_env_is_set(platform: str, env_var: str | None) -> bool:
+    if env_var and os.getenv(env_var):
+        return True
+    if platform == "firecrawl" and os.getenv("FIRECRAWL_API_KEY"):
+        return True
+    return False
 
 
 def _seed_integration_configs(db: Session) -> None:
@@ -558,9 +567,11 @@ def _seed_integration_configs(db: Session) -> None:
             )
         )
         if existing:
-            # Repair env_var if it was modified away from the built-in default
-            if existing.env_var != item["env_var"]:
+            # Repair legacy non-prefixed defaults while preserving explicit CRISPY_API_KEY_* overrides.
+            if not existing.env_var or not existing.env_var.startswith(API_KEY_ENV_PREFIX):
                 existing.env_var = item["env_var"]
+            if existing.is_required != item["is_required"]:
+                existing.is_required = item["is_required"]
         else:
             db.add(IntConfig(**item))
     db.flush()
@@ -579,7 +590,7 @@ def list_integration_configs(db: Session) -> list[dict]:
             "label": row.label,
             "env_var": row.env_var,
             "is_required": row.is_required,
-            "is_set": bool(os.getenv(row.env_var)),
+            "is_set": _integration_env_is_set(row.platform, row.env_var),
             "updated_at": row.updated_at.isoformat() if row.updated_at else None,
         }
         for row in rows
@@ -614,6 +625,6 @@ def upsert_integration_config(db: Session, platform: str, config_key: str, env_v
         "label": row.label,
         "env_var": row.env_var,
         "is_required": row.is_required,
-        "is_set": bool(os.getenv(row.env_var)),
+        "is_set": _integration_env_is_set(row.platform, row.env_var),
         "updated_at": row.updated_at.isoformat() if row.updated_at else None,
     }

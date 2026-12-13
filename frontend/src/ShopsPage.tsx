@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowUpRight,
   Archive,
+  Copy,
   Globe,
   KeyRound,
   LoaderCircle,
@@ -18,11 +19,14 @@ import { Breadcrumb, Field, IconButton } from "./components/console-controls";
 import { api } from "./data";
 import { go } from "./navigation";
 import {
+  FIRECRAWL_CLI_INIT_CMD,
+  FIRECRAWL_OAUTH_MCP_URL,
   demoAccounts,
   demoConfigs,
   demoShops,
   envPattern,
   platforms,
+  sharedPlatformMeta,
   type ChannelAccount,
   type IntegrationConfig,
   type Shop,
@@ -381,6 +385,15 @@ export default function ShopsPage({
       setBusy(false);
     }
   }
+  const firecrawlConfig = configs.find((c) => c.platform === "firecrawl");
+  async function copyText(text: string) {
+    try {
+      await navigator.clipboard?.writeText(text);
+      notify(t("Copied to clipboard", "已复制到剪贴板"));
+    } catch {
+      notify(t("Copy failed — select and copy manually", "复制失败，请手动复制"));
+    }
+  }
   const editing = newShop || shopEdit || accountEdit || !!globalConfig;
   return (
     <div className="shops-page">
@@ -564,51 +577,56 @@ export default function ShopsPage({
                         </tr>
                       </thead>
                       <tbody>
-                        {configs.map((c) => (
-                          <tr key={c.id}>
-                            <td>
-                              <strong>
-                                {platforms[c.platform]?.name || c.platform}
-                              </strong>
-                              <small>
-                                {platforms[c.platform]?.accountKey ===
-                                c.config_key
-                                  ? pick(
-                                      platforms[c.platform].accountLabel,
-                                      locale,
+                        {configs.map((c) => {
+                          const meta = sharedPlatformMeta(
+                            c.platform,
+                            c.config_key,
+                            locale,
+                          );
+                          return (
+                            <tr key={c.id}>
+                              <td>
+                                <strong>{meta.name}</strong>
+                                <small>{meta.fieldLabel}</small>
+                              </td>
+                              <td>
+                                <code>{c.env_var || t("Unbound", "未绑定")}</code>
+                              </td>
+                              <td>
+                                <span
+                                  className={`credential-state ${
+                                    c.is_set
+                                      ? "ready"
+                                      : c.is_required
+                                        ? "missing"
+                                        : "optional"
+                                  }`}
+                                >
+                                  <span />
+                                  {c.is_set
+                                    ? t("Environment variable set", "环境变量已设置")
+                                    : c.is_required
+                                      ? t("Not set", "未设置")
+                                      : t("Optional", "可选")}
+                                </span>
+                              </td>
+                              <td>
+                                <IconButton
+                                  icon={Pencil}
+                                  label={t(
+                                    `Edit ${c.platform} ${c.config_key}`,
+                                    `编辑 ${c.platform} ${c.config_key}`,
+                                  )}
+                                  onClick={() =>
+                                    go(
+                                      `/shops/shared/${c.platform}/${c.config_key}`,
                                     )
-                                  : "Token"}
-                              </small>
-                            </td>
-                            <td>
-                              <code>{c.env_var || t("Unbound", "未绑定")}</code>
-                            </td>
-                            <td>
-                              <span
-                                className={`credential-state ${c.is_set ? "ready" : "missing"}`}
-                              >
-                                <span />
-                                {c.is_set
-                                  ? t("Environment variable set", "环境变量已设置")
-                                  : t("Not set", "未设置")}
-                              </span>
-                            </td>
-                            <td>
-                              <IconButton
-                                icon={Pencil}
-                                label={t(
-                                  `Edit ${c.platform} ${c.config_key}`,
-                                  `编辑 ${c.platform} ${c.config_key}`,
-                                )}
-                                onClick={() =>
-                                  go(
-                                    `/shops/shared/${c.platform}/${c.config_key}`,
-                                  )
-                                }
-                              />
-                            </td>
-                          </tr>
-                        ))}
+                                  }
+                                />
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
@@ -620,6 +638,60 @@ export default function ShopsPage({
                   )}
                 </section>
               )}
+              <section className="surface firecrawl-connect-card">
+                <div className="firecrawl-connect-head">
+                  <p>
+                    {t(
+                      "Firecrawl & Marketing Skills",
+                      "Firecrawl 与营销技能连接",
+                    )}
+                  </p>
+                  <span
+                    className={`credential-state ${firecrawlConfig?.is_set ? "ready" : "optional"}`}
+                  >
+                    <span />
+                    {firecrawlConfig?.is_set
+                      ? t("Local env detected", "已检测到本地变量")
+                      : t("Use harness or connect below", "优先复用 harness 连接")}
+                  </span>
+                </div>
+                <p className="firecrawl-connect-copy">
+                  {t(
+                    "Mainstream agent harnesses (Claude, ChatGPT/Codex, Cursor, Antigravity / MCP hosts) often connect Firecrawl natively. When running skills/marketing-teardown or Alexandria marketing workflows inside such a harness, reuse that existing Firecrawl connection — no duplicate setup or Crispy key needed.",
+                    "主流 Agent 运行环境（Claude、ChatGPT/Codex、Cursor、Antigravity 等 MCP 宿主）通常已内置或配置 Firecrawl。在这类环境中运行 skills/marketing-teardown 或 Alexandria 营销工作流时，直接复用已有连接即可，无需重复接入或另填 Crispy 密钥。",
+                  )}
+                </p>
+                <p className="firecrawl-connect-copy">
+                  {t(
+                    "If your harness does not have Firecrawl connected yet, connect via OAuth MCP or Firecrawl CLI below, or set CRISPY_API_KEY_FIRECRAWL / FIRECRAWL_API_KEY locally for Crispy's built-in shop research.",
+                    "若当前环境尚未接入 Firecrawl，可使用下方 OAuth MCP 或 Firecrawl CLI 连接；若供 Crispy 后台店铺研究使用，也可在本地设置 CRISPY_API_KEY_FIRECRAWL 或 FIRECRAWL_API_KEY。",
+                  )}
+                </p>
+                <div className="firecrawl-connect-rows">
+                  <div className="firecrawl-connect-row">
+                    <span>OAuth MCP</span>
+                    <code>{FIRECRAWL_OAUTH_MCP_URL}</code>
+                    <Button
+                      variant="outline"
+                      onClick={() => void copyText(FIRECRAWL_OAUTH_MCP_URL)}
+                    >
+                      <Copy size={13} />
+                      {t("Copy", "复制")}
+                    </Button>
+                  </div>
+                  <div className="firecrawl-connect-row">
+                    <span>CLI</span>
+                    <code>{FIRECRAWL_CLI_INIT_CMD}</code>
+                    <Button
+                      variant="outline"
+                      onClick={() => void copyText(FIRECRAWL_CLI_INIT_CMD)}
+                    >
+                      <Copy size={13} />
+                      {t("Copy", "复制")}
+                    </Button>
+                  </div>
+                </div>
+              </section>
             </>
           ) : (
             <>
@@ -1161,7 +1233,7 @@ function GlobalForm({
   busy: boolean;
   save: (config: IntegrationConfig, env: string) => Promise<void>;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [env, setEnv] = useState(config.env_var);
   return (
     <form
@@ -1173,8 +1245,8 @@ function GlobalForm({
     >
       <div className="form-heading">
         <p>
-          {platforms[config.platform]?.name || config.platform} /{" "}
-          {config.config_key}
+          {sharedPlatformMeta(config.platform, config.config_key, locale).name}{" "}
+          / {config.config_key}
         </p>
       </div>
       <div className="form-body">
