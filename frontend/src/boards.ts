@@ -17,6 +17,7 @@ export type BriefSection =
   | "copy"
   | "references"
   | "asset_lock"
+  | "camera_lighting"
   | "brand_vi"
   | "custom";
 
@@ -179,6 +180,22 @@ export type CompiledBoard = {
     ready: boolean;
     ordered_reference_uris: string[];
     warnings: string[];
+    linked_targets: string[];
+    linked_sources: string[];
+  }[];
+  camera_lighting?: {
+    node_id: string;
+    title: string;
+    parent?: string | null;
+    preset: string;
+    lens: string;
+    angle: string;
+    lighting_direction: string;
+    lighting_quality: string;
+    color_temp: string;
+    texture: string;
+    avoid: string;
+    prompt_guidance: string;
     linked_targets: string[];
     linked_sources: string[];
   }[];
