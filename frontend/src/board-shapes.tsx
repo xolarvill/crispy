@@ -8,7 +8,16 @@
  * document nodes when the board is saved.
  */
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowLeftRight, ChevronDown, FolderSearch, Layers, Save, AlertTriangle, X } from "lucide-react";
+import {
+  ArrowLeftRight,
+  ChevronDown,
+  Copy,
+  FolderSearch,
+  Layers,
+  Save,
+  AlertTriangle,
+  X,
+} from "lucide-react";
 import {
   BaseBoxShapeTool,
   BaseBoxShapeUtil,
@@ -56,6 +65,25 @@ import {
   type AssetLockState,
   type DimensionCardStatus,
 } from "./dimension-lock";
+import {
+  AVOID_OPTIONS,
+  ANGLE_OPTIONS,
+  CAMERA_LIGHTING_PRESETS,
+  COLOR_TEMP_OPTIONS,
+  LENS_OPTIONS,
+  LIGHT_DIRECTIONS,
+  LIGHT_QUALITY_OPTIONS,
+  TEXTURE_OPTIONS,
+  compileCameraLightingPrompt,
+  findCameraLightingPresetMatch,
+  formatCameraLightingSummary,
+  mergeCameraLightingIntoFields,
+  parseCameraLightingFromFields,
+  secondaryLightDirection,
+  type AvoidCueKey,
+  type CameraLightingState,
+  type TextureCueKey,
+} from "./camera-lighting";
 import { currentLocale } from "./i18n";
 
 export const ASSET_SHAPE = "board-asset" as const;
@@ -320,6 +348,7 @@ const BRIEF_SECTION_LABELS: Record<BriefSection, { en: string; zh: string }> = {
   copy: { en: "Copy", zh: "文案" },
   references: { en: "References", zh: "参考" },
   asset_lock: { en: "Asset Lock", zh: "资产维度锁" },
+  camera_lighting: { en: "Camera & Light", zh: "镜头与布光" },
   brand_vi: { en: "Brand VI", zh: "品牌 VI" },
   custom: { en: "Brief", zh: "需求" },
 };
@@ -374,13 +403,19 @@ function BriefCardContent({
   const fields = parseBriefFields(fieldsJson);
   const isDeliverables = section === "deliverables";
   const isAssetLock = section === "asset_lock";
+  const isCameraLighting = section === "camera_lighting";
   const parsedOutput = isDeliverables ? parseOutputSpecFromFields(fields) : null;
   const parsedAssetLock = isAssetLock ? parseAssetLockFromFields(fields, zh) : null;
+  const parsedCameraLighting = isCameraLighting
+    ? parseCameraLightingFromFields(fields)
+    : null;
   const displayFields = parsedOutput
     ? parsedOutput.extraFields
     : parsedAssetLock
       ? parsedAssetLock.extraFields
-      : fields;
+      : parsedCameraLighting
+        ? parsedCameraLighting.extraFields
+        : fields;
   const [widthDraft, setWidthDraft] = useState(
     parsedOutput ? String(parsedOutput.spec.width) : "1920",
   );
@@ -414,8 +449,32 @@ function BriefCardContent({
       ? mergeOutputSpecIntoFields(parsedOutput.spec, nextExtra)
       : parsedAssetLock
         ? mergeAssetLockIntoFields(parsedAssetLock.state, nextExtra)
-        : nextExtra;
+        : parsedCameraLighting
+          ? mergeCameraLightingIntoFields(parsedCameraLighting.state, nextExtra, zh)
+          : nextExtra;
     patchProps({ fieldsJson: JSON.stringify(merged) });
+  };
+  const updateCameraLighting = (
+    patch: Partial<Omit<CameraLightingState, "preset">>,
+    overridePreset?: CameraLightingState["preset"],
+  ) => {
+    if (!parsedCameraLighting) return;
+    const mergedState: CameraLightingState = {
+      ...parsedCameraLighting.state,
+      ...patch,
+      preset: "custom",
+    };
+    mergedState.preset =
+      overridePreset ?? findCameraLightingPresetMatch(mergedState);
+    patchProps({
+      fieldsJson: JSON.stringify(
+        mergeCameraLightingIntoFields(
+          mergedState,
+          parsedCameraLighting.extraFields,
+          zh,
+        ),
+      ),
+    });
   };
   const updateAssetLock = (nextState: AssetLockState) => {
     if (!parsedAssetLock) return;
@@ -513,7 +572,7 @@ function BriefCardContent({
     const bodyOverflow = Math.max(0, bodyEl.scrollHeight - bodyEl.clientHeight);
     const overflow = Math.max(notesOverflow, bodyOverflow);
     if (overflow > 2) {
-      const targetH = Math.min(820, Math.ceil(shape.props.h + overflow + 6));
+      const targetH = Math.min(960, Math.ceil(shape.props.h + overflow + 6));
       if (targetH > shape.props.h + 2) {
         editor.updateShape({
           id: shape.id,
@@ -545,6 +604,10 @@ function BriefCardContent({
           ) : parsedAssetLock ? (
             <span className="board-brief-spec-summary">
               {formatAssetLockSummary(parsedAssetLock.state, zh)}
+            </span>
+          ) : parsedCameraLighting ? (
+            <span className="board-brief-spec-summary">
+              {formatCameraLightingSummary(parsedCameraLighting.state, zh)}
             </span>
           ) : null}
           {agent ? <span className="board-brief-agent">A</span> : null}
@@ -984,6 +1047,306 @@ function BriefCardContent({
             </div>
           </div>
         ) : null}
+        {parsedCameraLighting ? (
+          <div className="board-cam-light">
+            <div className="board-preset-select-wrap">
+              <select
+                aria-label={zh ? "画面风格预设" : "Camera & lighting preset"}
+                value={parsedCameraLighting.state.preset}
+                onChange={(event) => {
+                  const key = event.target.value;
+                  const found = CAMERA_LIGHTING_PRESETS.find((item) => item.key === key);
+                  if (found) {
+                    updateCameraLighting(
+                      {
+                        ...found.state,
+                        textures: [...found.state.textures],
+                        avoids: [...found.state.avoids],
+                      },
+                      found.key,
+                    );
+                  } else {
+                    updateCameraLighting({}, "custom");
+                  }
+                }}
+              >
+                {CAMERA_LIGHTING_PRESETS.map((preset) => (
+                  <option key={preset.key} value={preset.key}>
+                    {zh ? preset.labelZh : preset.labelEn}
+                  </option>
+                ))}
+                <option value="custom">
+                  {zh ? "自定义参数" : "Custom camera & lighting"}
+                </option>
+              </select>
+              <ChevronDown size={13} className="board-preset-chevron" aria-hidden="true" />
+            </div>
+
+            {(() => {
+              const st = parsedCameraLighting.state;
+              const activeDir =
+                LIGHT_DIRECTIONS.find((d) => d.key === st.lightDirection) ??
+                LIGHT_DIRECTIONS[0];
+              const fillDir = secondaryLightDirection(st.lightDirection);
+              const compiledPrompt = compileCameraLightingPrompt(st, zh);
+              const toggleTexture = (key: TextureCueKey) => {
+                const next = st.textures.includes(key)
+                  ? st.textures.filter((t) => t !== key)
+                  : [...st.textures, key];
+                updateCameraLighting({ textures: next });
+              };
+              const toggleAvoid = (key: AvoidCueKey) => {
+                const next = st.avoids.includes(key)
+                  ? st.avoids.filter((a) => a !== key)
+                  : [...st.avoids, key];
+                updateCameraLighting({ avoids: next });
+              };
+
+              return (
+                <>
+                  <div className="board-cam-top-grid">
+                    <div className="board-cam-dial-col">
+                      <div
+                        className="board-light-compass"
+                        role="group"
+                        aria-label={zh ? "主光方位盘" : "Key light direction dial"}
+                      >
+                        <svg
+                          viewBox="0 0 108 108"
+                          className="board-light-compass-svg"
+                          aria-hidden="true"
+                        >
+                          <circle
+                            cx="54"
+                            cy="54"
+                            r="36"
+                            className="board-light-ring"
+                          />
+                          {st.secondaryLight ? (
+                            <line
+                              x1={fillDir.cx}
+                              y1={fillDir.cy}
+                              x2="54"
+                              y2="54"
+                              className="board-light-fill-ray"
+                            />
+                          ) : null}
+                          <line
+                            x1={activeDir.cx}
+                            y1={activeDir.cy}
+                            x2="54"
+                            y2="54"
+                            className="board-light-key-ray"
+                          />
+                          <circle
+                            cx="54"
+                            cy="54"
+                            r="9"
+                            className="board-light-subject"
+                          />
+                          <rect
+                            x="47"
+                            y="95"
+                            width="14"
+                            height="7"
+                            rx="2"
+                            className="board-light-camera"
+                          />
+                        </svg>
+                        {LIGHT_DIRECTIONS.map((dir) => {
+                          const isKey = st.lightDirection === dir.key;
+                          const isFill = st.secondaryLight && fillDir.key === dir.key;
+                          return (
+                            <button
+                              key={dir.key}
+                              type="button"
+                              className={`board-light-dot${isKey ? " is-key" : ""}${isFill ? " is-fill" : ""}`}
+                              style={{
+                                left: `${(dir.cx / 108) * 100}%`,
+                                top: `${(dir.cy / 108) * 100}%`,
+                              }}
+                              title={zh ? dir.shortZh : dir.shortEn}
+                              aria-label={zh ? dir.shortZh : dir.shortEn}
+                              aria-pressed={isKey}
+                              onClick={() => updateCameraLighting({ lightDirection: dir.key })}
+                            />
+                          );
+                        })}
+                      </div>
+                      <button
+                        type="button"
+                        className={`board-cam-fill-toggle${st.secondaryLight ? " is-active" : ""}`}
+                        aria-pressed={st.secondaryLight}
+                        onClick={() =>
+                          updateCameraLighting({ secondaryLight: !st.secondaryLight })
+                        }
+                      >
+                        {st.secondaryLight
+                          ? zh
+                            ? "双光源（含辅光）"
+                            : "2-Light (Key+Rim)"
+                          : zh
+                            ? "+ 辅光 / 轮廓"
+                            : "+ Fill / Rim"}
+                      </button>
+                    </div>
+
+                    <div className="board-cam-optics-col">
+                      <div className="board-cam-section">
+                        <span className="board-cam-label">
+                          {zh ? "焦段镜头" : "Lens"}
+                        </span>
+                        <div className="board-cam-chip-row">
+                          {LENS_OPTIONS.map((opt) => (
+                            <button
+                              key={opt.key}
+                              type="button"
+                              className={`board-cam-chip${st.lens === opt.key ? " is-active" : ""}`}
+                              aria-pressed={st.lens === opt.key}
+                              onClick={() => updateCameraLighting({ lens: opt.key })}
+                            >
+                              {zh ? opt.shortZh : opt.shortEn}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="board-cam-section">
+                        <span className="board-cam-label">
+                          {zh ? "机位视角" : "Angle"}
+                        </span>
+                        <div className="board-cam-chip-row">
+                          {ANGLE_OPTIONS.map((opt) => (
+                            <button
+                              key={opt.key}
+                              type="button"
+                              className={`board-cam-chip${st.angle === opt.key ? " is-active" : ""}`}
+                              aria-pressed={st.angle === opt.key}
+                              onClick={() => updateCameraLighting({ angle: opt.key })}
+                            >
+                              {zh ? opt.shortZh : opt.shortEn}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="board-cam-section">
+                    <span className="board-cam-label">
+                      {zh ? "光质与布光" : "Lighting"}
+                    </span>
+                    <div className="board-cam-chip-row">
+                      {LIGHT_QUALITY_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          className={`board-cam-chip${st.lightQuality === opt.key ? " is-active" : ""}`}
+                          aria-pressed={st.lightQuality === opt.key}
+                          onClick={() => updateCameraLighting({ lightQuality: opt.key })}
+                        >
+                          {zh ? opt.shortZh : opt.shortEn}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="board-cam-section">
+                    <span className="board-cam-label">
+                      {zh ? "色温白平衡" : "Color Temp"}
+                    </span>
+                    <div className="board-cam-chip-row">
+                      {COLOR_TEMP_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          className={`board-cam-chip${st.colorTemp === opt.key ? " is-active" : ""}`}
+                          aria-pressed={st.colorTemp === opt.key}
+                          onClick={() => updateCameraLighting({ colorTemp: opt.key })}
+                        >
+                          {zh ? opt.shortZh : opt.shortEn}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="board-cam-section">
+                    <span className="board-cam-label">
+                      {zh ? "质感细节" : "Texture"}
+                    </span>
+                    <div className="board-cam-chip-row">
+                      {TEXTURE_OPTIONS.map((opt) => {
+                        const active = st.textures.includes(opt.key);
+                        return (
+                          <button
+                            key={opt.key}
+                            type="button"
+                            className={`board-cam-chip${active ? " is-active" : ""}`}
+                            aria-pressed={active}
+                            onClick={() => toggleTexture(opt.key)}
+                          >
+                            {zh ? opt.shortZh : opt.shortEn}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="board-cam-section">
+                    <span className="board-cam-label">
+                      {zh ? "画质避坑" : "Avoid"}
+                    </span>
+                    <div className="board-cam-chip-row">
+                      {AVOID_OPTIONS.map((opt) => {
+                        const active = st.avoids.includes(opt.key);
+                        return (
+                          <button
+                            key={opt.key}
+                            type="button"
+                            className={`board-cam-chip is-avoid${active ? " is-active" : ""}`}
+                            aria-pressed={active}
+                            onClick={() => toggleAvoid(opt.key)}
+                          >
+                            {zh ? opt.shortZh : opt.shortEn}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="board-cam-prompt-box">
+                    <div className="board-cam-prompt-head">
+                      <span>{zh ? "提示词引导预览" : "Compiled Guidance"}</span>
+                      <button
+                        type="button"
+                        className="board-cam-copy-btn"
+                        title={zh ? "复制提示词引导" : "Copy prompt guidance"}
+                        onClick={() => {
+                          void navigator.clipboard
+                            ?.writeText(compiledPrompt)
+                            .then(() =>
+                              notify(
+                                zh ? "已复制提示词引导" : "Copied prompt guidance",
+                              ),
+                            )
+                            .catch(() =>
+                              notify(
+                                zh ? "复制失败，请手动复制" : "Copy failed",
+                              ),
+                            );
+                        }}
+                      >
+                        <Copy size={11} />
+                        <span>{zh ? "复制" : "Copy"}</span>
+                      </button>
+                    </div>
+                    <p>{compiledPrompt}</p>
+                  </div>
+                </>
+              );
+            })()}
+          </div>
+        ) : null}
         {displayFields.length > 0 && (
           <div className="board-brief-fields">
             {displayFields.map((field, index) => (
@@ -1054,7 +1417,9 @@ function BriefCardContent({
                 ? mergeOutputSpecIntoFields(parsedOutput.spec, nextExtra)
                 : parsedAssetLock
                   ? mergeAssetLockIntoFields(parsedAssetLock.state, nextExtra)
-                  : nextExtra;
+                  : parsedCameraLighting
+                    ? mergeCameraLightingIntoFields(parsedCameraLighting.state, nextExtra, zh)
+                    : nextExtra;
               patchProps({
                 fieldsJson: JSON.stringify(merged),
                 h: Math.max(h, 230 + merged.length * 32),

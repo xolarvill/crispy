@@ -862,6 +862,9 @@
 .board-section-dot.is-asset_lock {
   background: #175c46;
 }
+.board-section-dot.is-camera_lighting {
+  background: #b45309;
+}
 .board-outline-thumb {
   width: 30px;
   height: 30px;
@@ -1655,6 +1658,10 @@
   background: #e2efe9;
   color: #175c46;
 }
+.board-brief-shape.is-camera_lighting .board-brief-pill {
+  background: #f5ead6;
+  color: #8a4b12;
+}
 .board-brief-agent {
   min-width: 18px;
   height: 18px;
@@ -1891,6 +1898,202 @@
   font-weight: 500;
   color: #78716c;
   padding-left: 2px;
+}
+.board-cam-light {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px;
+  border: 1px solid #e6dfd4;
+  border-radius: 10px;
+  background: #f4f0e8;
+  flex-shrink: 0;
+}
+.board-cam-top-grid {
+  display: grid;
+  grid-template-columns: 106px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+}
+.board-cam-dial-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+.board-light-compass {
+  position: relative;
+  width: 96px;
+  height: 96px;
+  border-radius: 10px;
+  border: 1px solid #dfd8cc;
+  background: #ffffff;
+  flex-shrink: 0;
+}
+.board-light-compass-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.board-light-ring {
+  fill: none;
+  stroke: #e7e1d6;
+  stroke-width: 1.4;
+}
+.board-light-key-ray {
+  stroke: var(--primary);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  opacity: 0.75;
+}
+.board-light-fill-ray {
+  stroke: #d97706;
+  stroke-width: 1.6;
+  stroke-dasharray: 2.5 2.5;
+  stroke-linecap: round;
+  opacity: 0.8;
+}
+.board-light-subject {
+  fill: #e8f2ed;
+  stroke: #175c46;
+  stroke-width: 1.5;
+}
+.board-light-camera {
+  fill: #57534e;
+}
+.board-light-dot {
+  position: absolute;
+  width: 13px;
+  height: 13px;
+  transform: translate(-50%, -50%);
+  border-radius: 999px;
+  border: 1.5px solid #c9c0b1;
+  background: #faf8f4;
+  cursor: pointer;
+  padding: 0;
+}
+.board-light-dot:hover {
+  border-color: var(--primary);
+  background: #e8f2ed;
+}
+.board-light-dot.is-fill {
+  border-color: #d97706;
+  background: #fef3c7;
+}
+.board-light-dot.is-key {
+  width: 15px;
+  height: 15px;
+  border-color: #134e3b;
+  background: var(--primary);
+  box-shadow: 0 0 0 2px rgba(23, 92, 70, 0.2);
+}
+.board-cam-fill-toggle {
+  width: 100%;
+  border: 1px solid #dfd8cc;
+  border-radius: 6px;
+  background: #ffffff;
+  padding: 3px 6px;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: #57534e;
+  cursor: pointer;
+  text-align: center;
+}
+.board-cam-fill-toggle:hover {
+  border-color: #c9c0b1;
+  color: #1c1917;
+}
+.board-cam-fill-toggle.is-active {
+  border-color: #d97706;
+  background: #fef6e6;
+  color: #92400e;
+  font-weight: 600;
+}
+.board-cam-optics-col {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+.board-cam-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.board-cam-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #57534e;
+}
+.board-cam-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.board-cam-chip {
+  border: 1px solid #e2dbd0;
+  border-radius: 6px;
+  background: #ffffff;
+  padding: 3px 7px;
+  font-size: 11px;
+  font-weight: 500;
+  color: #44403c;
+  cursor: pointer;
+  line-height: 1.3;
+}
+.board-cam-chip:hover {
+  border-color: #c9c0b1;
+  background: #faf8f4;
+}
+.board-cam-chip.is-active {
+  border-color: var(--primary);
+  background: #e8f2ed;
+  color: #134e3b;
+  font-weight: 600;
+}
+.board-cam-chip.is-avoid.is-active {
+  border-color: #dc2626;
+  background: #fef2f2;
+  color: #991b1b;
+}
+.board-cam-prompt-box {
+  border: 1px solid #dfd8cc;
+  border-radius: 8px;
+  background: #ffffff;
+  padding: 7px 9px;
+}
+.board-cam-prompt-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #57534e;
+}
+.board-cam-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid #e2dbd0;
+  border-radius: 5px;
+  background: #faf8f4;
+  padding: 2px 6px;
+  font-size: 10.5px;
+  color: #44403c;
+  cursor: pointer;
+}
+.board-cam-copy-btn:hover {
+  border-color: var(--primary);
+  color: #134e3b;
+}
+.board-cam-prompt-box p {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: #1c1917;
+  word-break: break-word;
 }
 .board-brief-fields {
   display: flex;

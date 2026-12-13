@@ -113,6 +113,10 @@ import {
 } from "./board-shapes";
 import { loadScene, readScene } from "./board-mapping";
 import {
+  defaultCameraLightingState,
+  mergeCameraLightingIntoFields,
+} from "./camera-lighting";
+import {
   ASSET_CATEGORY_PROFILES,
   compactMetricSpecText,
   compactSpecialModText,
@@ -1573,6 +1577,14 @@ export function InstructionBoard({
           slots: defaultSlotsForCategory("product_object", t("en", "zh") === "zh"),
         }).map((f) => [f.label, f.value]),
       },
+      camera_lighting: {
+        title: ["Camera Lens & Lighting", "镜头与布光引导"],
+        fields: mergeCameraLightingIntoFields(
+          defaultCameraLightingState("cinematic_editorial"),
+          [],
+          t("en", "zh") === "zh",
+        ).map((f) => [f.label, f.value]),
+      },
       brand_vi: {
         title: ["Brand VI Guidance", "品牌 VI 规范"],
         fields: [
@@ -1608,13 +1620,15 @@ export function InstructionBoard({
     }));
     const cardWidth = BRIEF_CARD_WIDTH;
     const cardHeight =
-      section === "asset_lock"
-        ? 520
-        : section === "deliverables"
-          ? 430
-          : fields.length >= 3
-            ? 290
-            : 250;
+      section === "camera_lighting"
+        ? 600
+        : section === "asset_lock"
+          ? 520
+          : section === "deliverables"
+            ? 430
+            : fields.length >= 3
+              ? 290
+              : 250;
     const existingBriefTitles = existingBriefs.map((shape) =>
       String((shape.props as { title?: string }).title || ""),
     );
@@ -4123,6 +4137,7 @@ function BoardToolbar({
     { section: "goal", en: "Goal & Idea", zh: "核心想法与目标" },
     { section: "deliverables", en: "Output Size & Deliverables", zh: "输出尺寸与交付规格" },
     { section: "asset_lock", en: "Asset Dimensions Lock", zh: "资产维度锁（确定性）" },
+    { section: "camera_lighting", en: "Camera Lens & Lighting", zh: "镜头与布光引导" },
     { section: "channel", en: "Channel & Audience", zh: "渠道与受众" },
     { section: "constraints", en: "Must-Haves & Avoid", zh: "必含与禁忌" },
     { section: "copy", en: "Copy & Tone", zh: "文案与语气" },
