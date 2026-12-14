@@ -20,11 +20,13 @@ from app.services.media_generation import (
     delete_media_profile,
     generate_run_image,
     get_aigc_preferences_overview,
+    get_model_trust_scorecard,
     ingest_run_artifact,
     ingest_run_image,
     list_generation_requests,
     list_media_profiles,
     reassign_generation_request,
+    record_artifact_trust_vote,
     resolve_effective_image_route,
     serialize_engine_preference,
     serialize_generation_request,
@@ -200,6 +202,13 @@ class IngestArtifactRequest(BaseModel):
     board_id: str | None = None
     link_from: str | None = None
     fulfills_request_id: str | None = None
+
+
+class ArtifactTrustVoteRequest(BaseModel):
+    artifact_uri: str = Field(min_length=1)
+    verdict: Literal["approved", "needs_redraw"]
+    artifact_id: str | None = None
+    note: str = ""
 
 
 class GenerationRequestClaim(BaseModel):
@@ -631,3 +640,43 @@ async def upload_run_artifact_route(
     except ValueError as exc:
         db.rollback()
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/runs/{run_id}/artifacts/trust")
+def record_artifact_trust_vote_route(
+    run_id: str,
+    payload: ArtifactTrustVoteRequest,
+    db: Session = Depends(get_db),
+) -> dict:
+    run = _run_or_404(db, run_id)
+    try:
+        result = record_artifact_trust_vote(
+            db,
+            run.id,
+            artifact_uri=payload.artifact_uri,
+            verdict=payload.verdict,
+            artifact_id=payload.artifact_id,
+            note=payload.note,
+        )
+        db.commit()
+        return result
+    except LookupError as exc:
+        db.rollback()
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/aigc/trust-scorecard")
+def get_aigc_trust_scorecard_route(
+    workspace_project_id: str | None = Query(default=None),
+    modality: str | None = Query(default=None),
+    db: Session = Depends(get_db),
+) -> dict:
+    rows = get_model_trust_scorecard(
+        db,
+        workspace_project_id=workspace_project_id,
+        modality=modality,
+    )
+    return {"rows": rows}

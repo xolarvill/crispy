@@ -272,3 +272,73 @@ def test_aigc_preferences_engines_and_multipart_upload_to_fulfill(client, tmp_pa
     # Cleanup engine
     del_resp = client.delete(f"/aigc/engines/{eng['id']}")
     assert del_resp.status_code == 200
+
+
+def test_artifact_trust_voting_and_scorecard_aggregation(client, tmp_path: Path):
+    task = _create_task(client, "Layer 3 Trust Scorecard")
+    run_id = task["id"]
+
+    buf = io.BytesIO()
+    Image.new("RGB", (32, 32), (80, 180, 120)).save(buf, format="PNG")
+    img_bytes = buf.getvalue()
+
+    up1 = client.post(
+        f"/runs/{run_id}/artifacts/upload",
+        data={"modality": "image", "engine": "antigravity-native", "model_label": "Nano Banana Pro"},
+        files={"file": ("shot1.png", img_bytes, "image/png")},
+    )
+    assert up1.status_code == 200, up1.text
+    uri1 = up1.json()["uri"]
+
+    up2 = client.post(
+        f"/runs/{run_id}/artifacts/upload",
+        data={"modality": "image", "engine": "antigravity-native", "model_label": "Nano Banana Pro"},
+        files={"file": ("shot2.png", img_bytes, "image/png")},
+    )
+    assert up2.status_code == 200, up2.text
+    uri2 = up2.json()["uri"]
+
+    # Vote needs_redraw then toggle to approved on shot1, and needs_redraw on shot2
+    v1 = client.post(
+        f"/runs/{run_id}/artifacts/trust",
+        json={"artifact_uri": uri1, "verdict": "needs_redraw"},
+    )
+    assert v1.status_code == 200, v1.text
+    assert v1.json()["verdict"] == "needs_redraw"
+
+    v1_flip = client.post(
+        f"/runs/{run_id}/artifacts/trust",
+        json={"artifact_uri": uri1, "verdict": "approved"},
+    )
+    assert v1_flip.status_code == 200, v1_flip.text
+    assert v1_flip.json()["verdict"] == "approved"
+
+    v2 = client.post(
+        f"/runs/{run_id}/artifacts/trust",
+        json={"artifact_uri": uri2, "verdict": "needs_redraw"},
+    )
+    assert v2.status_code == 200, v2.text
+
+    # Confirm run media gallery exposes trust_status
+    media_resp = client.get(f"/runs/{run_id}/media")
+    assert media_resp.status_code == 200
+    by_uri = {m["uri"]: m for m in media_resp.json()["media_previews"]}
+    assert by_uri[uri1]["trust_status"] == "approved"
+    assert by_uri[uri2]["trust_status"] == "needs_redraw"
+
+    # Check REST scorecard
+    card_resp = client.get("/aigc/trust-scorecard", params={"modality": "image"})
+    assert card_resp.status_code == 200, card_resp.text
+    rows = card_resp.json()["rows"]
+    nano = next(r for r in rows if r["model_label"] == "Nano Banana Pro")
+    assert nano["total_outputs"] >= 2
+    assert nano["approved_count"] >= 1
+    assert nano["needs_redraw_count"] >= 1
+    assert nano["approval_rate"] == 50
+
+    # Check MCP scorecard tool
+    cfg = WorkbenchMcpConfig(actor="antigravity", root=tmp_path)
+    mcp_res = call_tool(cfg, {}, "get_model_trust_scorecard", {"modality": "image"})
+    mcp_payload = json.loads(mcp_res.content[0].text)
+    assert mcp_payload["ok"] is True
+    assert any(r["model_label"] == "Nano Banana Pro" for r in mcp_payload["rows"])

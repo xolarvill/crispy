@@ -14,6 +14,8 @@ import {
   Play,
   Plus,
   RefreshCw,
+  ThumbsDown,
+  ThumbsUp,
   Upload,
   X,
 } from "lucide-react";
@@ -29,6 +31,7 @@ import {
   fetchRunGenerationRequests,
   formatProvenanceLabel,
   reassignGenerationRequest,
+  recordArtifactTrustVote,
   uploadRunArtifact,
   type AigcPreferencesOverview,
   type MediaGenerationRequest,
@@ -266,6 +269,7 @@ export function RunMediaGallery({
   const [redrawCustomModel, setRedrawCustomModel] = useState("");
   const [redrawPrompt, setRedrawPrompt] = useState("");
   const [redrawBusy, setRedrawBusy] = useState(false);
+  const [trustBusy, setTrustBusy] = useState(false);
   const [aigcPrefs, setAigcPrefs] = useState<AigcPreferencesOverview | null>(null);
   const index = Math.max(
       0,
@@ -306,6 +310,32 @@ export function RunMediaGallery({
     };
   }, [demo, redrawOpen]);
   const provenanceLabel = formatProvenanceLabel(active?.provenance, locale);
+  async function handleTrustVote(verdict: "approved" | "needs_redraw") {
+    if (!active || demo || trustBusy) return;
+    setTrustBusy(true);
+    try {
+      await recordArtifactTrustVote(run.id, {
+        artifact_uri: active.uri,
+        verdict,
+        artifact_id: active.asset_id || null,
+      });
+      setItems((prev) =>
+        prev.map((item) =>
+          item.uri === active.uri ? { ...item, trust_status: verdict } : item,
+        ),
+      );
+      onChanged?.();
+      notify?.(
+        verdict === "approved"
+          ? t("Marked approved (added to shop trust scorecard)", "已标记「满意」（计入本店模型信任榜）")
+          : t("Marked needs redraw (recorded on trust scorecard)", "已标记「需重绘」（已记录到信任榜）"),
+      );
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setTrustBusy(false);
+    }
+  }
   async function submitRedraw(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!active || !redrawPrompt.trim()) return;
@@ -418,6 +448,30 @@ export function RunMediaGallery({
               </span>
             </div>
             <div className="gallery-actions">
+              {!demo && active?.source === "generated" && (
+                <div className="aigc-trust-buttons" role="group" aria-label={t("Trust rating", "信任评分")}>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={trustBusy}
+                    className={`aigc-trust-btn${active.trust_status === "approved" ? " active-approve" : ""}`}
+                    onClick={() => void handleTrustVote("approved")}
+                  >
+                    <ThumbsUp size={13} />
+                    {t("Approve", "满意")}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={trustBusy}
+                    className={`aigc-trust-btn${active.trust_status === "needs_redraw" ? " active-redraw" : ""}`}
+                    onClick={() => void handleTrustVote("needs_redraw")}
+                  >
+                    <ThumbsDown size={13} />
+                    {t("Needs Redraw", "需重绘")}
+                  </Button>
+                </div>
+              )}
               {!demo && active && (
                 <Button
                   variant={redrawOpen ? "default" : "outline"}
@@ -803,6 +857,50 @@ export function TaskAssetWidget({
               <span>
                 {`${active.source === "generated" ? t("Generated assets", "生成素材") : t("Reference assets", "参考素材")}${active.kind === "video" ? t(" · Video", " · 视频") : ""}${formatProvenanceLabel(active.provenance, locale) ? ` · ${formatProvenanceLabel(active.provenance, locale)}` : ""}${demo ? t(" · Demo", " · 演示") : ""}`}
               </span>
+              {!demo && active.source === "generated" && (
+                <div className="aigc-trust-buttons" style={{ marginLeft: "auto" }}>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className={`aigc-trust-btn${active.trust_status === "approved" ? " active-approve" : ""}`}
+                    onClick={() => {
+                      void recordArtifactTrustVote(run.id, {
+                        artifact_uri: active.uri,
+                        verdict: "approved",
+                        artifact_id: active.asset_id || null,
+                      }).then(() => {
+                        setItems((prev) =>
+                          prev.map((it) =>
+                            it.uri === active.uri ? { ...it, trust_status: "approved" } : it,
+                          ),
+                        );
+                      });
+                    }}
+                  >
+                    <ThumbsUp size={12} />
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className={`aigc-trust-btn${active.trust_status === "needs_redraw" ? " active-redraw" : ""}`}
+                    onClick={() => {
+                      void recordArtifactTrustVote(run.id, {
+                        artifact_uri: active.uri,
+                        verdict: "needs_redraw",
+                        artifact_id: active.asset_id || null,
+                      }).then(() => {
+                        setItems((prev) =>
+                          prev.map((it) =>
+                            it.uri === active.uri ? { ...it, trust_status: "needs_redraw" } : it,
+                          ),
+                        );
+                      });
+                    }}
+                  >
+                    <ThumbsDown size={12} />
+                  </Button>
+                </div>
+              )}
             </div>
           </div>
         ) : (

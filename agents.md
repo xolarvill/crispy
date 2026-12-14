@@ -19,13 +19,11 @@ Move collaboration out of pure text and onto the shared **hybrid Web Whiteboard 
 
 1. **Read shared state before creating**: When given a task code (e.g. `TSK-042`), call `get_task("TSK-042")` first to read the shop context, structured Brief Cards, board annotations, media references, and rendered board snapshot in one call (or use `create_task` when starting from chat). Inspect `list_generation_requests` before generating new media or copy, and update task status via `update_task` (`in_progress` → `needs_review` → `done`).
 2. **Redraw & claim loop ("whoever produced it redraws it")**: Check `list_generation_requests` for pending redraws assigned to your actor (or unassigned), claim via `claim_generation_request`, produce the revised asset, and submit with `fulfills_request_id`.
-3. **3-Tier Image Generation Policy**:
-   - Always call `get_media_generation_policy` before generating images.
-   - If `effective_mode == "locked_profile"`, call Crispy's `generate_image` directly — never bypass the user-locked model.
-   - If `effective_mode == "auto"`:
-     - **Tier 1 (Harness native)**: Generate natively if your harness supports it, then call `ingest_generated_image` with `generation_tier="harness_native"`.
-     - **Tier 2 (External gateway)**: If an external image MCP/gateway is attached, generate there and call `ingest_generated_image` with `generation_tier="external_gateway"`.
-     - **Tier 3 (Built-in fallback)**: Otherwise call Crispy's `generate_image` tool.
+3. **Execution-Agnostic AIGC Routing & Ingestion (ADR-0001)**:
+   - Call `get_model_preferences` and `get_model_trust_scorecard` (and optionally `register_agent_capabilities`) before selecting an external AIGC model/tool. Consult `skills/aigc-routing/SKILL.md`.
+   - **Step 1 (Explicit Human Choice)**: Honor `preferred_engine` / `preferred_model` when present; if unavailable or web-only, leave the Work Order pending with its compiled `handoff_packet` so the human can run it and drop the file back.
+   - **Step 2 (Auto)**: Pick the best external tool using `skills/aigc-routing/SKILL.md` and the shop's Observed Trust Scorecard.
+   - **Step 3 (Deliver via `ingest_artifact`)**: Submit any modality (`image`, `video`, `audio`, `3d`, `html`, etc.) with freeform `engine`, `model_label`, opaque `recipe` JSON, `derived_from` lineage, and `fulfills_request_id` (`ingest_generated_image` and `get_media_generation_policy`/`generate_image` remain as transitional compatibility aliases).
 4. **Approval & publishing gates**: Respect run approval modes (`manual`, `semi_auto`, `full_auto`). Never publish externally, send campaigns, or overwrite human-approved copy/media without explicit authorization.
 5. **Shared context & memory hygiene**: Reuse shop-scoped research, `GmMemory`, and the Inspiration Library (`list_inspirations`, `save_inspiration`). Keep per-shop local files isolated under `projects/<id>/` (modeled on tracked `projects/example/`; real shop folders are git-ignored) and switch via `list_projects` / `select_project` / `init_project`. Never mix facts across different shops or treat expired/conflicted research as confirmed truth.
 

@@ -12,6 +12,7 @@
 | 写营销邮件、newsletter、欢迎/召回序列 | [email-campaign](email-campaign/SKILL.md) | 邮件内容与序列规则草稿 |
 | 写产品视频、分镜或分析已有视频 | [creative-video](creative-video/SKILL.md) | 脚本、分镜、媒体观察与修改方案 |
 | 用维度卡锁死商品/人物/宠物/装备生图确定性 | [dimension-cards](dimension-cards/SKILL.md) | 纯白底维度卡、比例底稿、2→1 结构融合与按序合图 |
+| 按本店偏好与实测信任榜调度任意 AIGC 模型/工具 | [aigc-routing](aigc-routing/SKILL.md) | 执行解耦的三步路由、多模态 `ingest_artifact` 回执与交接指令包 |
 | 核对具体内容的事实、品牌或渠道交付 | [content-review](content-review/SKILL.md) | 定位到版本和段落的检查意见 |
 | 解释内容、渠道或广告表现变化 | [performance-review](performance-review/SKILL.md) | 可比指标、解释与行动建议 |
 | 检查订阅/询盘/注册/购买路径 | [conversion-review](conversion-review/SKILL.md) | 漏斗诊断与改进任务 |

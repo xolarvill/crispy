@@ -95,6 +95,7 @@ from app.services.media_generation import (  # noqa: E402
     claim_generation_request,
     generate_run_image,
     get_aigc_preferences_overview,
+    get_model_trust_scorecard,
     ingest_run_artifact,
     ingest_run_image,
     list_generation_requests,
@@ -360,6 +361,11 @@ class GetMediaPolicyArgs(_McpArgs):
 
 
 class GetModelPreferencesArgs(_McpArgs):
+    workspace_project_id: str | None = Field(default=None, description="Optional shop project ID filter.")
+    modality: str | None = Field(default=None, description="Optional modality filter (e.g. image, video, audio, 3d).")
+
+
+class GetModelTrustScorecardArgs(_McpArgs):
     workspace_project_id: str | None = Field(default=None, description="Optional shop project ID filter.")
     modality: str | None = Field(default=None, description="Optional modality filter (e.g. image, video, audio, 3d).")
 
@@ -718,6 +724,12 @@ _WORKBENCH_SPECS: list[tuple[str, type[BaseModel], bool, str]] = [
         GetModelPreferencesArgs,
         True,
         "Read user-pinned preferred AIGC tools, per-modality Auto/Preferred defaults, observed workspace models, and the 3-step fallback ladder.",
+    ),
+    (
+        "get_model_trust_scorecard",
+        GetModelTrustScorecardArgs,
+        True,
+        "Read observed per-shop model trust scorecard (outputs, human approvals, needs-redraw votes, and approval rate).",
     ),
     (
         "register_agent_capabilities",
@@ -1275,6 +1287,16 @@ def call_tool(
                 modality=parsed.modality,
             )
             return _ok_result({"ok": True, **overview}, root=config.root)
+
+    if name == "get_model_trust_scorecard":
+        parsed = GetModelTrustScorecardArgs.model_validate(raw_args)
+        with SessionLocal() as db:
+            rows = get_model_trust_scorecard(
+                db,
+                workspace_project_id=parsed.workspace_project_id,
+                modality=parsed.modality,
+            )
+            return _ok_result({"ok": True, "rows": rows}, root=config.root)
 
     if name == "register_agent_capabilities":
         parsed = RegisterAgentCapabilitiesArgs.model_validate(raw_args)

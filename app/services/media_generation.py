@@ -2112,3 +2112,196 @@ def get_aigc_preferences_overview(
             },
         ],
     }
+
+
+def record_artifact_trust_vote(
+    db: Session,
+    run_id: str,
+    *,
+    artifact_uri: str,
+    verdict: str,
+    artifact_id: str | None = None,
+    note: str = "",
+) -> dict[str, Any]:
+    run = db.get(PipelineRun, run_id)
+    if run is None:
+        raise LookupError(f"Run '{run_id}' not found")
+    clean_uri = (artifact_uri or "").strip()
+    if not clean_uri:
+        raise ValueError("artifact_uri is required")
+    clean_verdict = (verdict or "").strip().lower()
+    if clean_verdict not in {"approved", "needs_redraw"}:
+        raise ValueError("verdict must be 'approved' or 'needs_redraw'")
+
+    prov = find_asset_provenance(db, run_id, clean_uri) or {}
+    modality = str(prov.get("modality") or "image").strip().lower() or "image"
+    engine_label = str(
+        prov.get("engine") or prov.get("provider_name") or prov.get("generator_actor") or "unknown"
+    ).strip()
+    model_label = str(
+        prov.get("model_label") or prov.get("model_name") or prov.get("model_profile_name") or engine_label
+    ).strip()
+
+    row = db.scalar(
+        select(ArtifactTrustVote).where(
+            ArtifactTrustVote.run_id == run_id,
+            ArtifactTrustVote.artifact_uri == clean_uri,
+        )
+    )
+    if row is None:
+        row = ArtifactTrustVote(
+            run_id=run_id,
+            workspace_project_id=run.workspace_project_id,
+            artifact_id=artifact_id,
+            artifact_uri=clean_uri,
+            modality=modality,
+            engine_label=engine_label,
+            model_label=model_label,
+            verdict=clean_verdict,
+            note=(note or "").strip(),
+        )
+        db.add(row)
+    else:
+        if artifact_id:
+            row.artifact_id = artifact_id
+        row.modality = modality
+        row.engine_label = engine_label
+        row.model_label = model_label
+        row.verdict = clean_verdict
+        if note:
+            row.note = note.strip()
+    db.flush()
+    return {
+        "id": row.id,
+        "run_id": row.run_id,
+        "workspace_project_id": row.workspace_project_id,
+        "artifact_id": row.artifact_id,
+        "artifact_uri": row.artifact_uri,
+        "modality": row.modality,
+        "engine_label": row.engine_label,
+        "model_label": row.model_label,
+        "verdict": row.verdict,
+        "note": row.note,
+        "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+    }
+
+
+def get_model_trust_scorecard(
+    db: Session,
+    *,
+    workspace_project_id: str | None = None,
+    modality: str | None = None,
+) -> list[dict[str, Any]]:
+    clean_proj = (workspace_project_id or "").strip() or None
+    clean_mod = (modality or "").strip().lower()
+    if clean_mod == "all":
+        clean_mod = ""
+
+    buckets: dict[tuple[str, str, str], dict[str, Any]] = {}
+
+    def ensure_bucket(model_label: str, engine_label: str, mod: str) -> dict[str, Any]:
+        key = (model_label or engine_label or "unknown", engine_label or "", mod or "image")
+        entry = buckets.get(key)
+        if entry is None:
+            entry = {
+                "model_label": key[0],
+                "engine_label": key[1],
+                "modality": key[2],
+                "total_outputs": 0,
+                "approved_count": 0,
+                "needs_redraw_count": 0,
+                "redraw_requests_count": 0,
+                "approval_rate": None,
+                "last_used_at": None,
+            }
+            buckets[key] = entry
+        return entry
+
+    # 1. Count generated artifacts
+    art_stmt = (
+        select(Artifact)
+        .join(PipelineRun, PipelineRun.id == Artifact.run_id)
+        .where(
+            Artifact.artifact_type.in_(
+                ["generated_image", "generated_video", "generated_audio", "generated_artifact", "storyboard_frame"]
+            )
+        )
+    )
+    if clean_proj:
+        art_stmt = art_stmt.where(PipelineRun.workspace_project_id == clean_proj)
+    for row in db.scalars(art_stmt).all():
+        prov = _provenance_from_artifact(row) or {}
+        mod = (prov.get("modality") or "").strip().lower() or (
+            "video" if row.artifact_type == "generated_video"
+            else ("audio" if row.artifact_type == "generated_audio" else "image")
+        )
+        if clean_mod and mod != clean_mod:
+            continue
+        engine_label = str(
+            prov.get("engine") or prov.get("provider_name") or prov.get("generator_actor") or ""
+        ).strip()
+        model_label = str(
+            prov.get("model_label") or prov.get("model_name") or prov.get("model_profile_name") or engine_label
+        ).strip()
+        if not model_label and not engine_label:
+            continue
+        entry = ensure_bucket(model_label, engine_label, mod)
+        entry["total_outputs"] += 1
+        ts = row.created_at.isoformat() if row.created_at else None
+        if ts and (not entry["last_used_at"] or ts > entry["last_used_at"]):
+            entry["last_used_at"] = ts
+
+    # 2. Aggregate trust votes
+    vote_stmt = select(ArtifactTrustVote)
+    if clean_proj:
+        vote_stmt = vote_stmt.where(ArtifactTrustVote.workspace_project_id == clean_proj)
+    if clean_mod:
+        vote_stmt = vote_stmt.where(ArtifactTrustVote.modality == clean_mod)
+    for vote in db.scalars(vote_stmt).all():
+        entry = ensure_bucket(vote.model_label, vote.engine_label, vote.modality)
+        if vote.verdict == "approved":
+            entry["approved_count"] += 1
+        elif vote.verdict == "needs_redraw":
+            entry["needs_redraw_count"] += 1
+        ts = vote.updated_at.isoformat() if vote.updated_at else None
+        if ts and (not entry["last_used_at"] or ts > entry["last_used_at"]):
+            entry["last_used_at"] = ts
+
+    # 3. Count redraw requests originating from a model's output
+    req_stmt = (
+        select(MediaGenerationRequest)
+        .join(PipelineRun, PipelineRun.id == MediaGenerationRequest.run_id)
+        .where(MediaGenerationRequest.request_kind == "redraw")
+    )
+    if clean_proj:
+        req_stmt = req_stmt.where(PipelineRun.workspace_project_id == clean_proj)
+    if clean_mod:
+        req_stmt = req_stmt.where(MediaGenerationRequest.modality == clean_mod)
+    for req in db.scalars(req_stmt).all():
+        meta = req.metadata_json if isinstance(req.metadata_json, dict) else {}
+        origin = meta.get("origin_provenance") if isinstance(meta.get("origin_provenance"), dict) else {}
+        engine_label = str(
+            origin.get("engine") or origin.get("provider_name") or origin.get("generator_actor") or ""
+        ).strip()
+        model_label = str(
+            origin.get("model_label") or origin.get("model_name") or origin.get("model_profile_name") or engine_label
+        ).strip()
+        if not model_label and not engine_label:
+            continue
+        mod = (req.modality or "image").strip().lower() or "image"
+        entry = ensure_bucket(model_label, engine_label, mod)
+        entry["redraw_requests_count"] += 1
+
+    rows = list(buckets.values())
+    for entry in rows:
+        voted = entry["approved_count"] + entry["needs_redraw_count"]
+        if voted > 0:
+            entry["approval_rate"] = round(100 * entry["approved_count"] / voted)
+    rows.sort(
+        key=lambda r: (
+            -(r["approved_count"] * 10 + (r["approval_rate"] or 0)),
+            -r["total_outputs"],
+            r["model_label"].lower(),
+        )
+    )
+    return rows
