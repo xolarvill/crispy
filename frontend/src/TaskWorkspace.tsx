@@ -235,7 +235,7 @@ export function TaskWorkspace({
             onClick={() => setOutputsOpen((open) => !open)}
           >
             <ImageIcon size={14} />
-            {t("Outputs", "成品与重绘")}
+            {t("Outputs & Requests", "成品与请求")}
             {task.media_count > 0 && <span className="task-outputs-count">{task.media_count}</span>}
           </Button>
 

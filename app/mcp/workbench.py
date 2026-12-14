@@ -94,9 +94,11 @@ from app.services.inspirations import (  # noqa: E402
 from app.services.media_generation import (  # noqa: E402
     claim_generation_request,
     generate_run_image,
+    get_aigc_preferences_overview,
     ingest_run_artifact,
     ingest_run_image,
     list_generation_requests,
+    register_agent_capabilities,
     resolve_effective_image_route,
     serialize_generation_request,
 )
@@ -355,6 +357,25 @@ class SelectRunArgs(_McpArgs):
 class GetMediaPolicyArgs(_McpArgs):
     run_id: str | None = Field(default=None, description="Optional run ID (defaults to selected run).")
     modality: Literal["image", "video"] = Field(default="image")
+
+
+class GetModelPreferencesArgs(_McpArgs):
+    workspace_project_id: str | None = Field(default=None, description="Optional shop project ID filter.")
+    modality: str | None = Field(default=None, description="Optional modality filter (e.g. image, video, audio, 3d).")
+
+
+class AgentCapabilityInput(_McpArgs):
+    name: str = Field(min_length=1, max_length=128)
+    modality: str = Field(default="image", max_length=64)
+    channel: str = Field(default="agent_native", max_length=64)
+    engine_hint: str = Field(default="", max_length=128)
+    model_label: str = Field(default="", max_length=128)
+    notes: str = Field(default="", max_length=2000)
+
+
+class RegisterAgentCapabilitiesArgs(_McpArgs):
+    workspace_project_id: str | None = Field(default=None, description="Optional shop project ID scope.")
+    capabilities: list[AgentCapabilityInput] = Field(min_length=1, max_length=50)
 
 
 class ListGenerationRequestsArgs(_McpArgs):
@@ -691,6 +712,18 @@ _WORKBENCH_SPECS: list[tuple[str, type[BaseModel], bool, str]] = [
         GetMediaPolicyArgs,
         True,
         "Read Crispy's active 3-tier image generation routing policy, locked/default profiles, and guidance.",
+    ),
+    (
+        "get_model_preferences",
+        GetModelPreferencesArgs,
+        True,
+        "Read user-pinned preferred AIGC tools, per-modality Auto/Preferred defaults, observed workspace models, and the 3-step fallback ladder.",
+    ),
+    (
+        "register_agent_capabilities",
+        RegisterAgentCapabilitiesArgs,
+        False,
+        "Advertise external AIGC tools/models available in this agent harness so the user can choose them in the Crispy UI.",
     ),
     (
         "list_generation_requests",
@@ -1232,6 +1265,28 @@ def call_tool(
             target_run_id = _resolve_target_run_id(db, state, parsed.run_id)
             route = resolve_effective_image_route(db, run_id=target_run_id, modality=parsed.modality)
             return _ok_result({"ok": True, **route}, root=config.root)
+
+    if name == "get_model_preferences":
+        parsed = GetModelPreferencesArgs.model_validate(raw_args)
+        with SessionLocal() as db:
+            overview = get_aigc_preferences_overview(
+                db,
+                workspace_project_id=parsed.workspace_project_id,
+                modality=parsed.modality,
+            )
+            return _ok_result({"ok": True, **overview}, root=config.root)
+
+    if name == "register_agent_capabilities":
+        parsed = RegisterAgentCapabilitiesArgs.model_validate(raw_args)
+        with SessionLocal() as db:
+            saved = register_agent_capabilities(
+                db,
+                actor=config.actor,
+                capabilities=[c.model_dump() for c in parsed.capabilities],
+                workspace_project_id=parsed.workspace_project_id,
+            )
+            db.commit()
+            return _ok_result({"ok": True, "registered": saved}, root=config.root)
 
     if name == "list_generation_requests":
         parsed = ListGenerationRequestsArgs.model_validate(raw_args)

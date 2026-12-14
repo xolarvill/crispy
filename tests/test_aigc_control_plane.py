@@ -158,3 +158,117 @@ def test_generalized_work_order_compiles_handoff_packet_and_mcp_ingest(client, t
     assert payload["modality"] == "video"
     assert payload["fulfilled_request"]["status"] == "completed"
     assert payload["fulfilled_request"]["result_asset_uri"] == payload["uri"]
+
+
+def test_aigc_preferences_engines_and_multipart_upload_to_fulfill(client, tmp_path: Path):
+    task = _create_task(client, "Layer 2 Upload Handoff")
+    run_id = task["id"]
+
+    # 1. Create zero-key preferred tool
+    eng_resp = client.post(
+        "/aigc/engines",
+        json={
+            "name": "Jimeng / Seedance 2",
+            "modality": "video",
+            "channel": "web_manual",
+            "engine_hint": "human:jimeng-web",
+            "model_label": "Seedance 2",
+            "web_url": "https://jimeng.jianying.com",
+            "notes": "Short e-commerce reels",
+            "is_default": True,
+        },
+    )
+    assert eng_resp.status_code == 200, eng_resp.text
+    eng = eng_resp.json()
+    assert eng["model_label"] == "Seedance 2"
+
+    # 2. Set modality default
+    mod_resp = client.put(
+        "/aigc/modality-preferences/video",
+        json={
+            "mode": "preferred",
+            "preferred_engine": "human:jimeng-web",
+            "preferred_model": "Seedance 2",
+        },
+    )
+    assert mod_resp.status_code == 200, mod_resp.text
+    assert mod_resp.json()["mode"] == "preferred"
+
+    # 3. Advertise agent capabilities via MCP & read preferences
+    cfg = WorkbenchMcpConfig(actor="antigravity", root=tmp_path)
+    reg_res = call_tool(
+        cfg,
+        {},
+        "register_agent_capabilities",
+        {
+            "capabilities": [
+                {
+                    "name": "Nano Banana Pro",
+                    "modality": "image",
+                    "channel": "agent_native",
+                    "model_label": "Nano Banana Pro",
+                    "notes": "Native agent image gen",
+                }
+            ]
+        },
+    )
+    reg_payload = json.loads(reg_res.content[0].text)
+    assert reg_payload["ok"] is True
+    assert len(reg_payload["registered"]) == 1
+
+    pref_res = call_tool(cfg, {}, "get_model_preferences", {})
+    pref_payload = json.loads(pref_res.content[0].text)
+    assert pref_payload["ok"] is True
+    assert any(e["name"] == "Jimeng / Seedance 2" for e in pref_payload["engines"])
+    assert any(e["name"] == "Nano Banana Pro" for e in pref_payload["engines"])
+
+    # 4. Create Work Order via REST & fulfill via multipart upload (PNG, MP4, MP3)
+    req_resp = client.post(
+        f"/runs/{run_id}/generation-requests",
+        json={
+            "prompt": "5s lifestyle studio loop",
+            "modality": "video",
+            "request_kind": "generate",
+            "preferred_engine": "human:jimeng-web",
+            "preferred_model": "Seedance 2",
+        },
+    )
+    assert req_resp.status_code == 200, req_resp.text
+    req_id = req_resp.json()["request"]["id"]
+    assert "Seedance 2" in req_resp.json()["request"]["handoff_packet"]["markdown"]
+
+    up_mp4 = client.post(
+        f"/runs/{run_id}/artifacts/upload",
+        data={
+            "fulfills_request_id": req_id,
+            "modality": "video",
+            "engine": "human:jimeng-web",
+            "model_label": "Seedance 2",
+            "prompt": "5s lifestyle studio loop",
+        },
+        files={"file": ("clip.mp4", b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom", "video/mp4")},
+    )
+    assert up_mp4.status_code == 200, up_mp4.text
+    assert up_mp4.json()["fulfilled_request"]["status"] == "completed"
+
+    buf = io.BytesIO()
+    Image.new("RGB", (32, 32), (200, 80, 40)).save(buf, format="PNG")
+    up_png = client.post(
+        f"/runs/{run_id}/artifacts/upload",
+        data={"modality": "image", "model_label": "Midjourney v7"},
+        files={"file": ("hero.png", buf.getvalue(), "image/png")},
+    )
+    assert up_png.status_code == 200, up_png.text
+    assert up_png.json()["modality"] == "image"
+
+    up_mp3 = client.post(
+        f"/runs/{run_id}/artifacts/upload",
+        data={"modality": "audio", "model_label": "Suno v4.5"},
+        files={"file": ("theme.mp3", b"ID3\x03\x00\x00\x00mock-audio", "audio/mpeg")},
+    )
+    assert up_mp3.status_code == 200, up_mp3.text
+    assert up_mp3.json()["modality"] == "audio"
+
+    # Cleanup engine
+    del_resp = client.delete(f"/aigc/engines/{eng['id']}")
+    assert del_resp.status_code == 200

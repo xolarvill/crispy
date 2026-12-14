@@ -681,7 +681,7 @@ export default function App() {
               onClick={() => navigate("/models")}
             >
               <Sliders size={16} />
-              {t("Media models", "媒体模型")}
+              {t("Models & Trust", "模型与信任")}
             </a>
             <a
               className={`nav-link ${isShops ? "active" : ""}`}
@@ -828,6 +828,7 @@ export default function App() {
             ) : isModels ? (
               <MediaModelsPage
                 demo={false}
+                workspaceProjectId={activeProjectId}
                 notify={setToast}
               />
             ) : isInspirations ? (

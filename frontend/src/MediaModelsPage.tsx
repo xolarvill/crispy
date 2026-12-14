@@ -1,148 +1,130 @@
 import { useEffect, useState, type FormEvent } from "react";
 import {
+  ArrowUpRight,
   Check,
-  Copy,
-  KeyRound,
   LoaderCircle,
   Pencil,
-  PlugZap,
   Plus,
-  Power,
   RefreshCw,
-  Sliders,
+  ShieldCheck,
   Sparkles,
   Star,
-  Terminal,
+  ThumbsDown,
+  ThumbsUp,
   Trash2,
   X,
 } from "lucide-react";
 import { Button } from "./components/ui/button";
 import { Breadcrumb, Field, IconButton } from "./components/console-controls";
 import { AnimatedSelection, PolishedSurface } from "./components/polish";
-import * as Tooltip from "@radix-ui/react-tooltip";
 import { useI18n } from "./i18n";
 import {
-  createMediaModel,
-  deleteMediaModel,
-  demoMediaModels,
-  demoRoutingPolicy,
-  fetchMediaModels,
-  fetchMediaRoutingPolicy,
-  protocolLabels,
-  quickPresets,
-  testMediaModel,
-  updateMediaModel,
-  updateMediaRoutingPolicy,
-  type EffectiveMediaRoute,
-  type MediaModality,
-  type MediaModelProfile,
-  type MediaModelTestResult,
-  type MediaProtocol,
-  type MediaTier,
+  createAigcEngine,
+  deleteAigcEngine,
+  demoAigcPreferences,
+  demoTrustScorecard,
+  fetchAigcPreferences,
+  fetchModelTrustScorecard,
+  starterEnginePresets,
+  updateAigcEngine,
+  updateModalityPreference,
+  type AigcEnginePreference,
+  type AigcPreferencesOverview,
+  type ModelTrustRow,
 } from "./media-models";
 
-type FormState = {
+type ToolFormState = {
   id: string | null;
   name: string;
-  tier: MediaTier;
-  protocol: MediaProtocol;
-  provider_name: string;
-  model_name: string;
-  api_base_url: string;
-  api_key: string;
-  api_key_env: string;
-  clear_api_key: boolean;
-  default_size: string;
-  supports_reference_images: boolean;
-  enabled: boolean;
+  modality: string;
+  customModality: string;
+  channel: string;
+  engine_hint: string;
+  model_label: string;
+  web_url: string;
+  notes: string;
   is_default: boolean;
 };
 
-const emptyForm: FormState = {
+const emptyToolForm: ToolFormState = {
   id: null,
   name: "",
-  tier: "builtin",
-  protocol: "openai_images",
-  provider_name: "openai",
-  model_name: "",
-  api_base_url: "",
-  api_key: "",
-  api_key_env: "",
-  clear_api_key: false,
-  default_size: "1:1",
-  supports_reference_images: true,
-  enabled: true,
+  modality: "image",
+  customModality: "",
+  channel: "web_manual",
+  engine_hint: "",
+  model_label: "",
+  web_url: "",
+  notes: "",
   is_default: false,
 };
 
-function profileToForm(profile: MediaModelProfile): FormState {
+const MODALITY_TABS = ["all", "image", "video", "audio", "3d"] as const;
+
+function engineToForm(engine: AigcEnginePreference): ToolFormState {
+  const known = ["image", "video", "audio", "3d"].includes(engine.modality);
   return {
-    id: profile.id,
-    name: profile.name,
-    tier: profile.tier,
-    protocol: profile.protocol,
-    provider_name: profile.provider_name,
-    model_name: profile.model_name,
-    api_base_url: profile.api_base_url || "",
-    api_key: "",
-    api_key_env: profile.api_key_env || "",
-    clear_api_key: false,
-    default_size: profile.default_size || "1:1",
-    supports_reference_images: profile.supports_reference_images,
-    enabled: profile.enabled,
-    is_default: profile.is_default,
+    id: engine.id,
+    name: engine.name,
+    modality: known ? engine.modality : "custom",
+    customModality: known ? "" : engine.modality,
+    channel: engine.channel || "web_manual",
+    engine_hint: engine.engine_hint || "",
+    model_label: engine.model_label || "",
+    web_url: engine.web_url || "",
+    notes: engine.notes || "",
+    is_default: engine.is_default,
   };
 }
 
 export default function MediaModelsPage({
   demo,
+  workspaceProjectId,
   notify,
 }: {
   demo: boolean;
+  workspaceProjectId?: string;
   notify: (text: string) => void;
 }) {
   const { t, locale } = useI18n();
-  const [modality, setModality] = useState<MediaModality>("image");
-  const [models, setModels] = useState<MediaModelProfile[]>(() =>
-    demo ? demoMediaModels : [],
+  const [modalityFilter, setModalityFilter] = useState<string>("all");
+  const [overview, setOverview] = useState<AigcPreferencesOverview>(() =>
+    demo
+      ? demoAigcPreferences
+      : {
+          workspace_project_id: workspaceProjectId || null,
+          modality_defaults: [],
+          engines: [],
+          observed_models: [],
+          fallback_ladder: [],
+        },
   );
-  const [policy, setPolicy] = useState<EffectiveMediaRoute | null>(() =>
-    demo ? demoRoutingPolicy(demoMediaModels) : null,
+  const [scorecard, setScorecard] = useState<ModelTrustRow[]>(() =>
+    demo ? demoTrustScorecard : [],
   );
   const [loading, setLoading] = useState(!demo);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
-  const [form, setForm] = useState<FormState | null>(null);
-  const [editingSecretStatus, setEditingSecretStatus] =
-    useState<MediaModelProfile["secret_status"] | null>(null);
-  const [testResults, setTestResults] = useState<
-    Record<string, MediaModelTestResult | "testing">
-  >({});
-  const [showMcpGuide, setShowMcpGuide] = useState(false);
+  const [form, setForm] = useState<ToolFormState | null>(null);
+  const [customChoice, setCustomChoice] = useState<Record<string, string>>({});
 
   useEffect(() => {
-    if (demo) {
-      setModels(demoMediaModels);
-      setPolicy(demoRoutingPolicy(demoMediaModels));
-      setLoading(false);
-      return;
-    }
-    if (modality === "video") {
-      setLoading(false);
-      return;
-    }
+    if (demo) return;
     let cancelled = false;
     setLoading(true);
     setError("");
-    Promise.all([fetchMediaModels("image"), fetchMediaRoutingPolicy("image")])
-      .then(([list, route]) => {
+    Promise.all([
+      fetchAigcPreferences(workspaceProjectId),
+      fetchModelTrustScorecard(workspaceProjectId).catch(() => ({ rows: [] })),
+    ])
+      .then(([prefData, trustData]) => {
         if (cancelled) return;
-        setModels(list);
-        setPolicy(route);
+        setOverview(prefData);
+        setScorecard(trustData.rows || []);
       })
-      .catch((err: Error) => {
-        if (!cancelled) setError(err.message);
+      .catch((err) => {
+        if (!cancelled) setError((err as Error).message);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -150,106 +132,88 @@ export default function MediaModelsPage({
     return () => {
       cancelled = true;
     };
-  }, [demo, modality, revision]);
+  }, [demo, workspaceProjectId, revision]);
 
-  const enabledModels = models.filter((m) => m.enabled);
+  function modalityLabel(mod: string): string {
+    switch (mod) {
+      case "all":
+        return t("All", "全部");
+      case "image":
+        return t("Image", "图片");
+      case "video":
+        return t("Video", "视频");
+      case "audio":
+        return t("Audio", "音频");
+      case "3d":
+        return "3D";
+      default:
+        return mod.toUpperCase();
+    }
+  }
 
-  const mcpSnippet = JSON.stringify(
-    {
-      mcpServers: {
-        "crispy-workbench": {
-          command: "uv",
-          args: [
-            "run",
-            "python",
-            "-m",
-            "app.mcp.workbench",
-            "--actor",
-            "antigravity",
-          ],
-        },
-      },
-    },
-    null,
-    2,
+  function channelLabel(channel: string): string {
+    switch (channel) {
+      case "agent_native":
+        return t("Agent Native", "Agent 原生");
+      case "external_mcp":
+        return t("External MCP / CLI", "外部 MCP / CLI");
+      case "local_workflow":
+        return t("Local Workflow", "本地工作流");
+      case "web_manual":
+        return t("Web App (Manual)", "网页工具（手动搬运）");
+      default:
+        return channel;
+    }
+  }
+
+  const visibleEngines = overview.engines.filter(
+    (e) => modalityFilter === "all" || e.modality === modalityFilter,
+  );
+  const visibleDefaults = overview.modality_defaults.filter(
+    (d) => modalityFilter === "all" || d.modality === modalityFilter,
+  );
+  const visibleTrust = scorecard.filter(
+    (row) => modalityFilter === "all" || row.modality === modalityFilter,
   );
 
-  async function savePolicy(patch: Record<string, unknown>) {
-    if (demo) {
-      setPolicy((prev) =>
-        prev
-          ? {
-              ...prev,
-              ...patch,
-              effective_mode:
-                patch.routing_mode === "locked_profile"
-                  ? "locked_profile"
-                  : patch.routing_mode === "auto"
-                    ? "auto"
-                    : prev.effective_mode,
-            }
-          : prev,
-      );
-      notify(t("Updated in demo mode", "已在演示模式更新"));
-      return;
-    }
-    setBusy(true);
-    setError("");
-    try {
-      const updated = await updateMediaRoutingPolicy({
-        modality: "image",
-        ...patch,
-      });
-      setPolicy(updated);
-      notify(t("Routing policy saved", "路由策略已保存"));
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function submitForm(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
+  async function handleSaveTool(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
     if (!form) return;
-    if (!form.name.trim() || !form.model_name.trim()) {
-      setError(t("Name and model ID are required", "请填写名称和模型 ID"));
+    const resolvedModality =
+      form.modality === "custom"
+        ? form.customModality.trim().toLowerCase() || "other"
+        : form.modality;
+    if (!form.name.trim()) {
+      setError(t("Tool name is required", "请填写工具或模型名称"));
       return;
     }
     if (demo) {
-      notify(t("Saved in demo mode", "演示模式下已模拟保存"));
       setForm(null);
+      notify(t("Demo tool saved", "演示工具已保存"));
       return;
     }
     setBusy(true);
     setError("");
     try {
-      const basePayload: Record<string, unknown> = {
+      const payload = {
+        workspace_project_id: workspaceProjectId || null,
         name: form.name.trim(),
-        tier: form.tier,
-        protocol: form.protocol,
-        provider_name: form.provider_name.trim() || "openai",
-        model_name: form.model_name.trim(),
-        api_base_url: form.api_base_url.trim() || null,
-        api_key_env: form.api_key_env.trim() || null,
-        default_size: form.default_size.trim() || null,
-        supports_reference_images: form.supports_reference_images,
-        enabled: form.enabled,
+        modality: resolvedModality,
+        channel: form.channel,
+        engine_hint: form.engine_hint.trim(),
+        model_label: form.model_label.trim() || form.name.trim(),
+        web_url: form.web_url.trim(),
+        notes: form.notes.trim(),
         is_default: form.is_default,
       };
-      if (form.api_key.trim()) {
-        basePayload.api_key = form.api_key.trim();
-      }
       if (form.id) {
-        if (form.clear_api_key) basePayload.clear_api_key = true;
-        await updateMediaModel(form.id, basePayload);
-        notify(t("Model updated", "模型已更新"));
+        await updateAigcEngine(form.id, payload);
+        notify(t("Tool updated", "已更新工具偏好"));
       } else {
-        await createMediaModel({ modality: "image", ...basePayload });
-        notify(t("Model added", "模型已添加"));
+        await createAigcEngine(payload);
+        notify(t("Tool added", "已添加工具偏好"));
       }
       setForm(null);
-      setEditingSecretStatus(null);
       setRevision((r) => r + 1);
     } catch (err) {
       setError((err as Error).message);
@@ -258,49 +222,18 @@ export default function MediaModelsPage({
     }
   }
 
-  async function handleTest(profile: MediaModelProfile) {
+  async function handleDeleteTool(engine: AigcEnginePreference) {
     if (demo) {
-      setTestResults((prev) => ({
+      setOverview((prev) => ({
         ...prev,
-        [profile.id]: {
-          ok: true,
-          status_code: 200,
-          latency_ms: 42,
-          detail: t("Demo mode · connection simulated", "演示模式 · 模拟连通成功"),
-          model_found: true,
-        },
+        engines: prev.engines.filter((item) => item.id !== engine.id),
       }));
-      return;
-    }
-    setTestResults((prev) => ({ ...prev, [profile.id]: "testing" }));
-    try {
-      const result = await testMediaModel(profile.id, false);
-      setTestResults((prev) => ({ ...prev, [profile.id]: result }));
-    } catch (err) {
-      setTestResults((prev) => ({
-        ...prev,
-        [profile.id]: {
-          ok: false,
-          status_code: null,
-          latency_ms: 0,
-          detail: (err as Error).message,
-          model_found: null,
-        },
-      }));
-    }
-  }
-
-  async function handleSetDefault(profile: MediaModelProfile) {
-    if (demo) {
-      setModels((prev) =>
-        prev.map((m) => ({ ...m, is_default: m.id === profile.id })),
-      );
       return;
     }
     setBusy(true);
     try {
-      await updateMediaModel(profile.id, { is_default: true, enabled: true });
-      notify(t(`Default set to ${profile.name}`, `已设为默认模型：${profile.name}`));
+      await deleteAigcEngine(engine.id);
+      notify(t("Tool removed", "已移除工具"));
       setRevision((r) => r + 1);
     } catch (err) {
       setError((err as Error).message);
@@ -309,18 +242,23 @@ export default function MediaModelsPage({
     }
   }
 
-  async function handleToggleEnabled(profile: MediaModelProfile) {
-    if (demo) {
-      setModels((prev) =>
-        prev.map((m) =>
-          m.id === profile.id ? { ...m, enabled: !m.enabled } : m,
+  async function handleSetDefault(engine: AigcEnginePreference) {
+    if (demo) return;
+    setBusy(true);
+    try {
+      await updateAigcEngine(engine.id, { is_default: true, enabled: true });
+      await updateModalityPreference(engine.modality, {
+        workspace_project_id: workspaceProjectId || null,
+        mode: "preferred",
+        preferred_engine: engine.engine_hint || engine.name,
+        preferred_model: engine.model_label || engine.name,
+      });
+      notify(
+        t(
+          `Default ${engine.modality} tool set to ${engine.name}`,
+          `已将 ${modalityLabel(engine.modality)} 默认首选设为 ${engine.name}`,
         ),
       );
-      return;
-    }
-    setBusy(true);
-    try {
-      await updateMediaModel(profile.id, { enabled: !profile.enabled });
       setRevision((r) => r + 1);
     } catch (err) {
       setError((err as Error).message);
@@ -329,15 +267,81 @@ export default function MediaModelsPage({
     }
   }
 
-  async function handleDelete(profile: MediaModelProfile) {
-    if (demo) {
-      setModels((prev) => prev.filter((m) => m.id !== profile.id));
-      return;
+  async function handleChangeModalityDefault(
+    modality: string,
+    value: string,
+  ) {
+    if (demo) return;
+    setBusy(true);
+    setError("");
+    try {
+      if (value === "__auto__") {
+        await updateModalityPreference(modality, {
+          workspace_project_id: workspaceProjectId || null,
+          mode: "auto",
+        });
+        notify(
+          t(
+            `${modalityLabel(modality)} set to Auto`,
+            `${modalityLabel(modality)} 已切换为自动选择`,
+          ),
+        );
+      } else if (value.startsWith("engine:")) {
+        const engId = value.slice(7);
+        const eng = overview.engines.find((item) => item.id === engId);
+        if (eng) {
+          await updateModalityPreference(modality, {
+            workspace_project_id: workspaceProjectId || null,
+            mode: "preferred",
+            preferred_engine: eng.engine_hint || eng.name,
+            preferred_model: eng.model_label || eng.name,
+          });
+          notify(
+            t(
+              `${modalityLabel(modality)} prefers ${eng.name}`,
+              `${modalityLabel(modality)} 首选 ${eng.name}`,
+            ),
+          );
+        }
+      } else if (value.startsWith("observed:")) {
+        const modelLabel = value.slice(9);
+        const obs = overview.observed_models.find(
+          (item) => item.model_label === modelLabel && item.modality === modality,
+        );
+        await updateModalityPreference(modality, {
+          workspace_project_id: workspaceProjectId || null,
+          mode: "preferred",
+          preferred_engine: obs?.engine_label || "",
+          preferred_model: modelLabel,
+        });
+        notify(
+          t(
+            `${modalityLabel(modality)} prefers ${modelLabel}`,
+            `${modalityLabel(modality)} 首选 ${modelLabel}`,
+          ),
+        );
+      }
+      setRevision((r) => r + 1);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
     }
+  }
+
+  async function handleSaveCustomModalityModel(modality: string) {
+    const label = (customChoice[modality] || "").trim();
+    if (!label || demo) return;
     setBusy(true);
     try {
-      await deleteMediaModel(profile.id);
-      notify(t("Model deleted", "模型已删除"));
+      await updateModalityPreference(modality, {
+        workspace_project_id: workspaceProjectId || null,
+        mode: "preferred",
+        preferred_engine: "",
+        preferred_model: label,
+      });
+      setCustomChoice((prev) => ({ ...prev, [modality]: "" }));
+      notify(t(`Saved preferred model: ${label}`, `已保存首选模型：${label}`));
       setRevision((r) => r + 1);
     } catch (err) {
       setError((err as Error).message);
@@ -347,71 +351,73 @@ export default function MediaModelsPage({
   }
 
   function applyPreset(presetId: string) {
-    const preset = quickPresets.find((p) => p.id === presetId);
-    if (!preset || !form) return;
+    const preset = starterEnginePresets.find((p) => p.id === presetId);
+    if (!preset) return;
     setForm({
-      ...form,
-      name: form.name || (locale === "zh" ? preset.label.zh : preset.label.en),
-      tier: preset.tier,
-      protocol: preset.protocol,
-      provider_name: preset.provider_name,
-      model_name: preset.model_name,
-      api_base_url: preset.api_base_url,
-      api_key_env: preset.api_key_env,
-      default_size: preset.default_size,
+      id: null,
+      name: preset.name,
+      modality: preset.modality,
+      customModality: "",
+      channel: preset.channel,
+      engine_hint: preset.engine_hint,
+      model_label: preset.model_label,
+      web_url: preset.web_url,
+      notes: locale === "zh" ? preset.notes.zh : preset.notes.en,
+      is_default: false,
     });
   }
 
   return (
     <>
-      <Breadcrumb items={[{ label: t("Media models", "媒体模型") }]} />
+      <Breadcrumb items={[{ label: t("Models & Trust", "模型偏好与信任") }]} />
       <div className="resource-header">
         <div className="resource-name">
-          <p className="page-title">{t("Media models", "媒体模型")}</p>
+          <p className="page-title">{t("Models & Trust", "模型偏好与信任")}</p>
+          <span className="muted">
+            {t(
+              "Choose your favorite tools without API keys or protocol setup — Crispy delegates execution to your agent or gives you a 1-click handoff packet.",
+              "无需填 API Key 或协议参数，直接选择你信任的生成工具——由已连接的 Agent 执行，或一键复制交接指令包给网页端生成。",
+            )}
+          </span>
         </div>
-        {modality === "image" && (
-          <div className="resource-actions">
-            <IconButton
-              icon={RefreshCw}
-              label={t("Refresh models", "刷新模型")}
-              disabled={loading || busy}
-              onClick={() => setRevision((r) => r + 1)}
-            />
-            <Button
-              disabled={busy}
-              onClick={() => {
-                setEditingSecretStatus(null);
-                setForm({ ...emptyForm, is_default: models.length === 0 });
-              }}
-            >
-              <Plus size={14} />
-              {t("Add image model", "添加生图模型")}
-            </Button>
-          </div>
-        )}
+        <div className="resource-actions">
+          <IconButton
+            icon={RefreshCw}
+            label={t("Refresh", "刷新")}
+            disabled={loading || busy}
+            onClick={() => setRevision((r) => r + 1)}
+          />
+          <Button
+            disabled={busy}
+            onClick={() =>
+              setForm({
+                ...emptyToolForm,
+                modality: modalityFilter === "all" ? "image" : modalityFilter,
+              })
+            }
+          >
+            <Plus size={14} />
+            {t("Add tool", "添加常用工具")}
+          </Button>
+        </div>
       </div>
 
       <div
         className="resource-tabs"
         role="group"
-        aria-label={t("Modality", "媒体类型")}
+        aria-label={t("Modality filter", "输出类型筛选")}
       >
-        <AnimatedSelection active={modality}>
-          {(
-            [
-              ["image", t("Image", "生图")],
-              ["video", t("Video", "视频")],
-            ] as const
-          ).map(([id, label]) => (
+        <AnimatedSelection active={modalityFilter}>
+          {MODALITY_TABS.map((mod) => (
             <button
-              key={id}
+              key={mod}
               type="button"
-              data-selection-id={id}
-              aria-pressed={modality === id}
-              className={modality === id ? "active" : ""}
-              onClick={() => setModality(id)}
+              data-selection-id={mod}
+              aria-pressed={modalityFilter === mod}
+              className={modalityFilter === mod ? "active" : ""}
+              onClick={() => setModalityFilter(mod)}
             >
-              {label}
+              {modalityLabel(mod)}
             </button>
           ))}
         </AnimatedSelection>
@@ -426,634 +432,460 @@ export default function MediaModelsPage({
         </div>
       )}
 
-      {modality === "video" ? (
-        <section className="surface media-empty-panel">
-          <Sliders size={22} />
-          <p>{t("Video model routing is reserved for the next release.", "视频模型路由已预留结构，将在下一阶段接入。")}</p>
-          <span className="muted">
-            {t(
-              "Text reasoning stays inside your coding/marketing agent; Crispy focuses on image & video generation.",
-              "文本推理直接由各 Agent 自身完成；Crispy 专注生图与后续视频生成接入。",
-            )}
-          </span>
-        </section>
-      ) : (
-        <div className="media-models-stack">
-          {policy && (
-            <PolishedSurface className="surface media-policy-card">
-              <div className="section-toolbar">
-                <div>
-                  <p>{t("3-Tier image generation routing", "三级生图路由与降级策略")}</p>
-                  <span className="muted">
-                    {t(
-                      "Harness native (Antigravity / Codex) → External gateway (CC Switch / Magpie) → Built-in OpenAI/Gemini adapter",
-                      "Harness 原生生图 → 外部网关 / 管理器（CC Switch / Magpie）→ 内置 OpenAI/Gemini 接入器",
-                    )}
-                  </span>
-                </div>
-                <Button
-                  variant="outline"
-                  onClick={() => setShowMcpGuide((v) => !v)}
-                >
-                  <Terminal size={14} />
-                  {t("Workbench MCP", "工作台 MCP 接入")}
-                </Button>
+      <div className="media-models-stack">
+        {/* Card 1: 3-Step Execution-Agnostic Fallback + Per-Modality Defaults */}
+        <PolishedSurface className="surface media-policy-card">
+          <div className="section-toolbar">
+            <div>
+              <p>{t("How Crispy picks & runs a model", "Crispy 如何选择并完成生成")}</p>
+              <span className="muted">
+                {t(
+                  "No matter how fast new AIGC models launch, Crispy keeps one timeless 3-step loop.",
+                  "无论新模型迭代多快，Crispy 始终通过这三步完成交接与交付。",
+                )}
+              </span>
+            </div>
+          </div>
+
+          <div className="aigc-ladder-grid">
+            <div className="aigc-ladder-step">
+              <span className="aigc-step-badge">1</span>
+              <div>
+                <strong>{t("Your Explicit Choice", "1. 你的明确指定")}</strong>
+                <p className="muted">
+                  {t(
+                    "Pick a preferred tool per type or per request; your agent uses it if available.",
+                    "为某类媒体或单次请求指定工具，Agent 会优先按你的选择执行。",
+                  )}
+                </p>
               </div>
+            </div>
+            <div className="aigc-ladder-step">
+              <span className="aigc-step-badge">2</span>
+              <div>
+                <strong>{t("Auto (Agent + Playbook)", "2. Auto（Agent + 经验手册）")}</strong>
+                <p className="muted">
+                  {t(
+                    "On Auto, the agent picks the best external tool using Markdown playbooks and this shop's trust scorecard.",
+                    "设为 Auto 时，Agent 结合经验手册和本店实测信任榜自动挑模型。",
+                  )}
+                </p>
+              </div>
+            </div>
+            <div className="aigc-ladder-step">
+              <span className="aigc-step-badge">3</span>
+              <div>
+                <strong>{t("Handoff Packet & Drop Result", "3. 交接包 + 拖回成品")}</strong>
+                <p className="muted">
+                  {t(
+                    "Using Midjourney, Jimeng, Kling, or Suno in a browser? Copy the Handoff Packet and drag the result back onto the task.",
+                    "用网页版工具？一键复制交接指令包去生成，再把成品直接拖回任务。",
+                  )}
+                </p>
+              </div>
+            </div>
+          </div>
 
-              <div className="media-policy-controls">
-                <Field label={t("Routing mode", "路由模式")}>
-                  <select
-                    value={policy.routing_mode}
-                    disabled={busy}
-                    onChange={(e) => {
-                      const nextMode = e.target.value;
-                      if (nextMode === "locked_profile") {
-                        const fallbackId =
-                          policy.locked_profile?.id ||
-                          policy.backend_selected_profile?.id ||
-                          enabledModels[0]?.id;
-                        if (!fallbackId) {
-                          setError(
-                            t(
-                              "Add and enable at least one model before locking.",
-                              "请先添加并启用至少一个模型再锁定。",
-                            ),
-                          );
-                          return;
-                        }
-                        void savePolicy({
-                          routing_mode: "locked_profile",
-                          locked_profile_id: fallbackId,
-                        });
-                      } else {
-                        void savePolicy({
-                          routing_mode: "auto",
-                          clear_locked_profile: true,
-                        });
-                      }
-                    }}
-                  >
-                    <option value="auto">
-                      {t("Auto 3-tier fallback (recommended)", "自动三级降级（推荐）")}
-                    </option>
-                    <option value="locked_profile" disabled={!enabledModels.length}>
-                      {t("Lock to specific model / gateway", "锁定指定自定义模型 / 网关")}
-                    </option>
-                  </select>
-                </Field>
+          <div className="aigc-modality-defaults">
+            {visibleDefaults.map((pref) => {
+              const modEngines = overview.engines.filter(
+                (e) => e.enabled && e.modality === pref.modality,
+              );
+              const modObserved = overview.observed_models.filter(
+                (o) => o.modality === pref.modality,
+              );
+              const matchedEngine = modEngines.find(
+                (e) =>
+                  (e.model_label && e.model_label === pref.preferred_model) ||
+                  e.name === pref.preferred_model,
+              );
+              const selectValue =
+                pref.mode === "auto"
+                  ? "__auto__"
+                  : matchedEngine
+                    ? `engine:${matchedEngine.id}`
+                    : modObserved.some((o) => o.model_label === pref.preferred_model)
+                      ? `observed:${pref.preferred_model}`
+                      : "__custom__";
 
-                {policy.routing_mode === "locked_profile" && (
-                  <Field label={t("Locked model", "锁定模型")}>
+              return (
+                <div key={pref.modality} className="aigc-modality-row">
+                  <div className="aigc-modality-title">
+                    <Sparkles size={14} />
+                    <strong>{modalityLabel(pref.modality)}</strong>
+                    <span className="media-badge">
+                      {pref.mode === "auto"
+                        ? t("Auto", "自动")
+                        : pref.preferred_model || pref.preferred_engine}
+                    </span>
+                  </div>
+                  <div className="aigc-modality-controls">
                     <select
-                      value={policy.locked_profile?.id || ""}
+                      aria-label={t(
+                        `Default tool for ${pref.modality}`,
+                        `${modalityLabel(pref.modality)} 默认工具`,
+                      )}
+                      value={selectValue}
                       disabled={busy}
-                      onChange={(e) =>
-                        void savePolicy({
-                          routing_mode: "locked_profile",
-                          locked_profile_id: e.target.value,
-                        })
-                      }
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (val !== "__custom__") {
+                          void handleChangeModalityDefault(pref.modality, val);
+                        }
+                      }}
                     >
-                      {enabledModels.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.name} ({m.model_name})
+                      <option value="__auto__">
+                        {t("Auto (Agent decides)", "Auto（由 Agent 自动选择）")}
+                      </option>
+                      {modEngines.map((eng) => (
+                        <option key={eng.id} value={`engine:${eng.id}`}>
+                          {eng.name}
+                          {eng.model_label && eng.model_label !== eng.name
+                            ? ` (${eng.model_label})`
+                            : ""}
                         </option>
                       ))}
-                    </select>
-                  </Field>
-                )}
-
-                {policy.routing_mode === "auto" && (
-                  <div className="field">
-                    <label>{t("Fallback preferences", "降级偏好")}</label>
-                    <div className="media-policy-toggles">
-                      <label>
-                        <input
-                          type="checkbox"
-                          checked={policy.prefer_harness_native}
-                          disabled={busy}
-                          onChange={(e) =>
-                            void savePolicy({
-                              prefer_harness_native: e.target.checked,
-                            })
-                          }
-                        />
-                        {t(
-                          "Tier 1: Prefer Harness native image generation when collaborating via MCP",
-                          "优先层：MCP 协作时优先使用 Harness 原生生图",
-                        )}
-                      </label>
-                      <label>
-                        <input
-                          type="checkbox"
-                          checked={policy.prefer_external_gateway}
-                          disabled={busy}
-                          onChange={(e) =>
-                            void savePolicy({
-                              prefer_external_gateway: e.target.checked,
-                            })
-                          }
-                        />
-                        {t(
-                          "Tier 2: Prefer external gateway (CC Switch / proxy) before built-in fallback",
-                          "中间层：内置兜底前优先使用外部网关 / 管理器",
-                        )}
-                      </label>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              <div className="media-tiers-row">
-                <div className={`media-tier-pill ${policy.tiers.harness_native.enabled ? "active" : "muted"}`}>
-                  <strong>{t("Tier 1 · Harness native", "优先层 · Harness 原生")}</strong>
-                  <span>
-                    {policy.tiers.harness_native.enabled
-                      ? t("Ready via Workbench MCP", "通过工作台 MCP 协作接入")
-                      : t("Bypassed (locked model)", "已绕过（当前锁定了模型）")}
-                  </span>
-                </div>
-                <div className={`media-tier-pill ${policy.tiers.external_gateway.ready ? "active" : ""}`}>
-                  <strong>{t("Tier 2 · External gateway", "中间层 · 外部网关")}</strong>
-                  <span>
-                    {policy.tiers.external_gateway.ready
-                      ? policy.tiers.external_gateway.profile_name
-                      : policy.tiers.external_gateway.configured
-                        ? t("Key missing", "缺少密钥")
-                        : t("Not configured", "未配置")}
-                  </span>
-                </div>
-                <div className={`media-tier-pill ${policy.tiers.builtin.ready ? "active" : ""}`}>
-                  <strong>{t("Tier 3 · Built-in adapter", "兜底层 · 内置通用接入")}</strong>
-                  <span>
-                    {policy.tiers.builtin.ready
-                      ? policy.tiers.builtin.profile_name
-                      : policy.tiers.builtin.configured
-                        ? t("Key missing", "缺少密钥")
-                        : t("Not configured", "未配置")}
-                  </span>
-                </div>
-              </div>
-
-              {showMcpGuide && (
-                <div className="media-mcp-guide">
-                  <div className="media-mcp-guide-head">
-                    <span>
-                      {t(
-                        "Configure once in Antigravity / Codex / Claude Code so agents can inspect this policy, pin generated images to boards, and claim redraws:",
-                        "在 Antigravity / Codex / Claude Code 中配置一次，即可跨任务读取策略、直接把生成的图贴到白板，并认领重绘请求：",
-                      )}
-                    </span>
-                    <Button
-                      variant="outline"
-                      onClick={() =>
-                        void navigator.clipboard.writeText(mcpSnippet).then(
-                          () => notify(t("MCP config copied", "已复制 MCP 配置")),
-                          () => notify(t("Copy failed", "复制失败")),
+                      {modObserved
+                        .filter(
+                          (o) =>
+                            !modEngines.some(
+                              (e) =>
+                                e.model_label === o.model_label || e.name === o.model_label,
+                            ),
                         )
+                        .map((obs) => (
+                          <option
+                            key={`${obs.modality}-${obs.model_label}`}
+                            value={`observed:${obs.model_label}`}
+                          >
+                            {obs.model_label} ({t("Observed", "历史用过")})
+                          </option>
+                        ))}
+                      {selectValue === "__custom__" && (
+                        <option value="__custom__">{pref.preferred_model}</option>
+                      )}
+                    </select>
+                    <input
+                      type="text"
+                      value={customChoice[pref.modality] ?? ""}
+                      placeholder={t(
+                        "Or type any new model name…",
+                        "或直接输入任意新模型名…",
+                      )}
+                      onChange={(e) =>
+                        setCustomChoice((prev) => ({
+                          ...prev,
+                          [pref.modality]: e.target.value,
+                        }))
                       }
-                    >
-                      <Copy size={13} />
-                      {t("Copy JSON", "复制配置")}
-                    </Button>
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          void handleSaveCustomModalityModel(pref.modality);
+                        }
+                      }}
+                    />
+                    {(customChoice[pref.modality] || "").trim() && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() => void handleSaveCustomModalityModel(pref.modality)}
+                      >
+                        <Check size={13} />
+                        {t("Use", "设为首选")}
+                      </Button>
+                    )}
                   </div>
-                  <pre>{mcpSnippet}</pre>
                 </div>
-              )}
-            </PolishedSurface>
-          )}
+              );
+            })}
+          </div>
+        </PolishedSurface>
+
+        {/* Card 2: Pinned Tools & Web Apps */}
+        <section className="surface aigc-tools-card">
+          <div className="section-toolbar">
+            <div>
+              <p>{t("Your Preferred Tools & Web Apps", "常用生成工具与网页端")}</p>
+              <span className="muted">
+                {t(
+                  "Save any agent tool, local ComfyUI workflow, or web app you use. Zero API keys required.",
+                  "保存你常用的 Agent 工具、本地 ComfyUI 或网页版工具。完全不需要填密钥。",
+                )}
+              </span>
+            </div>
+            <div className="aigc-preset-row">
+              {starterEnginePresets.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  className="aigc-preset-chip"
+                  onClick={() => applyPreset(preset.id)}
+                >
+                  <Plus size={11} />
+                  {locale === "zh" ? preset.label.zh : preset.label.en}
+                </button>
+              ))}
+            </div>
+          </div>
 
           {form && (
-            <form className="surface media-model-form" onSubmit={submitForm}>
-              <div className="section-toolbar">
-                <p>
+            <form className="aigc-tool-form" onSubmit={handleSaveTool}>
+              <div className="aigc-tool-form-head">
+                <strong>
                   {form.id
-                    ? t("Edit image model", "编辑生图模型")
-                    : t("New image model", "添加生图模型")}
-                </p>
+                    ? t("Edit tool preference", "编辑工具偏好")
+                    : t("Add preferred tool or web app", "添加常用工具 / 网页端")}
+                </strong>
                 <IconButton
                   icon={X}
                   label={t("Close form", "关闭表单")}
-                  onClick={() => {
-                    setForm(null);
-                    setEditingSecretStatus(null);
-                  }}
+                  onClick={() => setForm(null)}
                 />
               </div>
-
-              {!form.id && (
-                <div className="media-presets-row">
-                  <span className="muted">{t("Quick fill:", "快速模板：")}</span>
-                  {quickPresets.map((preset) => (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      className="media-preset-chip"
-                      onClick={() => applyPreset(preset.id)}
-                    >
-                      <Sparkles size={12} />
-                      {locale === "zh" ? preset.label.zh : preset.label.en}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              <div className="media-form-grid">
-                <Field label={t("Display name", "名称")}>
+              <div className="aigc-tool-form-grid">
+                <Field label={t("Display Name", "工具名称")}>
                   <input
                     required
                     value={form.name}
-                    placeholder={t("e.g. CC Switch GPT-Image", "例如 CC Switch 生图")}
+                    placeholder={t("e.g. Midjourney Web / Seedance 2", "例如：即梦 Seedance 2 / Midjourney")}
                     onChange={(e) => setForm({ ...form, name: e.target.value })}
                   />
                 </Field>
-                <Field label={t("Routing tier", "所属层级")}>
+                <Field label={t("Output Type", "适用类型")}>
                   <select
-                    value={form.tier}
-                    onChange={(e) =>
-                      setForm({ ...form, tier: e.target.value as MediaTier })
-                    }
+                    value={form.modality}
+                    onChange={(e) => setForm({ ...form, modality: e.target.value })}
                   >
-                    <option value="builtin">
-                      {t("Built-in adapter (Tier 3)", "内置通用接入器（兜底层）")}
-                    </option>
-                    <option value="external_gateway">
-                      {t("External gateway / manager (Tier 2)", "外部网关 / 管理器（中间层）")}
-                    </option>
+                    <option value="image">{t("Image", "图片")}</option>
+                    <option value="video">{t("Video", "视频")}</option>
+                    <option value="audio">{t("Audio", "音频")}</option>
+                    <option value="3d">3D</option>
+                    <option value="custom">{t("Custom…", "自定义类型…")}</option>
                   </select>
                 </Field>
-                <Field label={t("Protocol", "接口协议")}>
+                {form.modality === "custom" && (
+                  <Field label={t("Custom Type", "自定义类型名")}>
+                    <input
+                      required
+                      value={form.customModality}
+                      placeholder="e.g. html, interactive, copy"
+                      onChange={(e) =>
+                        setForm({ ...form, customModality: e.target.value })
+                      }
+                    />
+                  </Field>
+                )}
+                <Field label={t("How it runs", "运行方式")}>
                   <select
-                    value={form.protocol}
-                    onChange={(e) =>
-                      setForm({
-                        ...form,
-                        protocol: e.target.value as MediaProtocol,
-                      })
-                    }
+                    value={form.channel}
+                    onChange={(e) => setForm({ ...form, channel: e.target.value })}
                   >
-                    {(Object.keys(protocolLabels) as MediaProtocol[]).map((proto) => (
-                      <option key={proto} value={proto}>
-                        {locale === "zh"
-                          ? protocolLabels[proto].zh
-                          : protocolLabels[proto].en}
-                      </option>
-                    ))}
+                    <option value="web_manual">{t("Web App (Copy packet & drop result)", "网页端（复制指令包 + 拖回成品）")}</option>
+                    <option value="agent_native">{t("Agent Native (Antigravity / Codex)", "Agent 原生能力")}</option>
+                    <option value="external_mcp">{t("External MCP / CLI", "外部 MCP / 命令行")}</option>
+                    <option value="local_workflow">{t("Local Workflow (ComfyUI / Script)", "本地工作流（ComfyUI 等）")}</option>
                   </select>
                 </Field>
-                <Field label={t("Model ID", "模型 ID")}>
+                <Field label={t("Model Label (optional)", "模型标签（可选）")}>
                   <input
-                    required
-                    value={form.model_name}
-                    placeholder="gpt-image-1 / gemini-2.5-flash-image"
-                    onChange={(e) =>
-                      setForm({ ...form, model_name: e.target.value })
-                    }
+                    value={form.model_label}
+                    placeholder={t("e.g. Seedance 2, Flux.2, Suno v4.5", "例如：Seedance 2、Flux.2、Suno v4.5")}
+                    onChange={(e) => setForm({ ...form, model_label: e.target.value })}
                   />
                 </Field>
-                <Field label={t("API Base URL", "接口地址 (Base URL)")}>
+                <Field label={t("Web Link (optional)", "网页快捷链接（可选）")}>
                   <input
-                    value={form.api_base_url}
-                    placeholder={
-                      form.protocol === "gemini_native"
-                        ? "https://generativelanguage.googleapis.com/v1beta"
-                        : "https://api.openai.com/v1"
-                    }
-                    onChange={(e) =>
-                      setForm({ ...form, api_base_url: e.target.value })
-                    }
+                    value={form.web_url}
+                    placeholder="https://..."
+                    onChange={(e) => setForm({ ...form, web_url: e.target.value })}
                   />
                 </Field>
-                <Field label={t("Provider label", "服务商标识")}>
+                <Field label={t("Best for / Notes", "适用场景与备注")}>
                   <input
-                    value={form.provider_name}
-                    placeholder="openai / google / cc-switch"
-                    onChange={(e) =>
-                      setForm({ ...form, provider_name: e.target.value })
-                    }
-                  />
-                </Field>
-                <Field label={t("API Key (stored locally, gitignored)", "API Key（仅存本地受控文件，不进 Git）")}>
-                  <input
-                    type="password"
-                    autoComplete="new-password"
-                    value={form.api_key}
-                    placeholder={
-                      editingSecretStatus?.source === "local_secret" &&
-                      editingSecretStatus.masked &&
-                      !form.clear_api_key
-                        ? t(
-                            `Saved (${editingSecretStatus.masked}) — enter to replace`,
-                            `已保存 (${editingSecretStatus.masked}) — 输入新值可覆盖`,
-                          )
-                        : t("Paste API key or leave blank to use env var", "填写 API Key，或留空改用下方环境变量")
-                    }
-                    onChange={(e) =>
-                      setForm({
-                        ...form,
-                        api_key: e.target.value,
-                        clear_api_key: false,
-                      })
-                    }
-                  />
-                </Field>
-                <Field label={t("Or env var (CRISPY_API_KEY_*)", "或引用环境变量（CRISPY_API_KEY_*）")}>
-                  <input
-                    value={form.api_key_env}
-                    placeholder="CRISPY_API_KEY_OPENAI"
-                    onChange={(e) =>
-                      setForm({ ...form, api_key_env: e.target.value })
-                    }
-                  />
-                </Field>
-                <Field label={t("Default aspect / size", "默认尺寸 / 比例")}>
-                  <input
-                    value={form.default_size}
-                    placeholder="1:1 / 3:4 / 1024x1024"
-                    onChange={(e) =>
-                      setForm({ ...form, default_size: e.target.value })
-                    }
+                    value={form.notes}
+                    placeholder={t("e.g. Great for apparel lookbooks & natural lighting", "例如：适合服装质感、自然光主图")}
+                    onChange={(e) => setForm({ ...form, notes: e.target.value })}
                   />
                 </Field>
               </div>
-
-              <div className="media-form-checks">
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={form.supports_reference_images}
-                    onChange={(e) =>
-                      setForm({
-                        ...form,
-                        supports_reference_images: e.target.checked,
-                      })
-                    }
-                  />
-                  {t("Supports reference images / redraw input", "支持参考图 / 垫图重绘")}
-                </label>
-                <label>
+              <div className="aigc-tool-form-actions">
+                <label className="aigc-checkbox">
                   <input
                     type="checkbox"
                     checked={form.is_default}
-                    onChange={(e) =>
-                      setForm({ ...form, is_default: e.target.checked })
-                    }
+                    onChange={(e) => setForm({ ...form, is_default: e.target.checked })}
                   />
-                  {t("Set as global default image model", "设为全局默认生图模型")}
+                  <span>{t("Mark as default for this type", "设为该类型的默认首选")}</span>
                 </label>
-                {form.id && editingSecretStatus?.source === "local_secret" && (
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={form.clear_api_key}
-                      onChange={(e) =>
-                        setForm({
-                          ...form,
-                          clear_api_key: e.target.checked,
-                          api_key: "",
-                        })
-                      }
-                    />
-                    {t("Clear saved local API key", "清除已保存的本地密钥")}
-                  </label>
-                )}
-              </div>
-
-              <div className="media-form-actions">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => {
-                    setForm(null);
-                    setEditingSecretStatus(null);
-                  }}
-                >
-                  {t("Cancel", "取消")}
-                </Button>
-                <Button type="submit" disabled={busy}>
-                  {busy ? (
-                    <LoaderCircle size={14} className="spin" />
-                  ) : (
-                    <Check size={14} />
-                  )}
-                  {form.id ? t("Save changes", "保存修改") : t("Create model", "创建模型")}
-                </Button>
+                <div className="aigc-tool-form-buttons">
+                  <Button type="button" variant="outline" onClick={() => setForm(null)}>
+                    {t("Cancel", "取消")}
+                  </Button>
+                  <Button type="submit" disabled={busy}>
+                    {busy && <LoaderCircle size={13} className="spin" />}
+                    {t("Save tool", "保存工具")}
+                  </Button>
+                </div>
               </div>
             </form>
           )}
 
-          <section className="surface channel-surface">
-            <div className="section-toolbar">
+          {loading ? (
+            <div className="media-empty-panel">
+              <LoaderCircle size={20} className="spin" />
+              <span>{t("Loading preferred tools…", "正在加载工具偏好…")}</span>
+            </div>
+          ) : visibleEngines.length === 0 ? (
+            <div className="media-empty-panel">
+              <Sparkles size={20} />
+              <p>{t("No saved tools yet — click a starter preset above or add your own.", "还没有保存的工具——点击上方快捷预设，或手动添加一个常用工具。")}</p>
+            </div>
+          ) : (
+            <div className="aigc-tools-grid">
+              {visibleEngines.map((eng) => (
+                <div key={eng.id} className="aigc-tool-card">
+                  <div className="aigc-tool-card-head">
+                    <div>
+                      <strong>{eng.name}</strong>
+                      <div className="aigc-tool-badges">
+                        <span className="media-badge">{modalityLabel(eng.modality)}</span>
+                        <span className="media-badge">{channelLabel(eng.channel)}</span>
+                        {eng.is_default && (
+                          <span className="media-badge primary">
+                            <Star size={11} />
+                            {t("Default", "默认")}
+                          </span>
+                        )}
+                        {eng.source === "agent_advertised" && (
+                          <span className="media-badge">{t("Agent advertised", "Agent 上报")}</span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="aigc-tool-actions">
+                      {eng.web_url && (
+                        <a
+                          className="aigc-open-link"
+                          href={eng.web_url}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          {t("Open", "打开")}
+                          <ArrowUpRight size={12} />
+                        </a>
+                      )}
+                      {!eng.is_default && (
+                        <IconButton
+                          icon={Star}
+                          label={t("Set as default", "设为默认")}
+                          onClick={() => void handleSetDefault(eng)}
+                        />
+                      )}
+                      <IconButton
+                        icon={Pencil}
+                        label={t("Edit tool", "编辑工具")}
+                        onClick={() => setForm(engineToForm(eng))}
+                      />
+                      <IconButton
+                        icon={Trash2}
+                        label={t("Remove tool", "移除工具")}
+                        onClick={() => void handleDeleteTool(eng)}
+                      />
+                    </div>
+                  </div>
+                  {eng.notes && <p className="muted aigc-tool-notes">{eng.notes}</p>}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* Card 3: Observed Trust Scorecard */}
+        <section className="surface aigc-trust-card">
+          <div className="section-toolbar">
+            <div>
+              <p className="aigc-trust-title">
+                <ShieldCheck size={16} />
+                {t("Observed Trust Scorecard", "本店实测信任榜单")}
+              </p>
+              <span className="muted">
+                {t(
+                  "Built automatically from your Approve / Needs Redraw feedback — see which models actually earn trust for this shop.",
+                  "根据你在成品预览中的「满意 / 需重绘」反馈自动统计，直观看出哪个模型在这家店表现最稳。",
+                )}
+              </span>
+            </div>
+          </div>
+
+          {visibleTrust.length === 0 ? (
+            <div className="media-empty-panel">
+              <ThumbsUp size={18} />
               <p>
-                {t("Configured image models", "已配置生图模型")}{" "}
-                <span className="muted">{models.length}</span>
+                {t(
+                  "No model outcomes scored yet. Open any task output and click Approve or Needs Redraw to build this shop's scorecard.",
+                  "暂无评分记录。打开任意任务成品并点击「满意」或「需重绘」，即可自动积累本店模型信任数据。",
+                )}
               </p>
             </div>
-            {loading ? (
-              <div className="media-empty-panel">
-                <LoaderCircle size={20} className="spin" />
-                <span>{t("Loading models", "正在加载模型")}</span>
-              </div>
-            ) : !models.length ? (
-              <div className="media-empty-panel">
-                <Sparkles size={22} />
-                <p>{t("No custom image models yet", "尚未配置自定义生图模型")}</p>
-                <span className="muted">
-                  {t(
-                    "Add an OpenAI, Gemini, or CC Switch profile as Tier 2/3 fallback, or collaborate directly from Antigravity/Codex via Workbench MCP.",
-                    "可添加 OpenAI、Gemini 或 CC Switch 模型作为兜底/网关，也可以直接通过工作台 MCP 由外部 Harness 生图上板。",
-                  )}
-                </span>
-              </div>
-            ) : (
-              <div className="table-scroll">
-                <table className="accounts-table media-models-table">
-                  <thead>
-                    <tr>
-                      <th>{t("Model", "模型")}</th>
-                      <th>{t("Tier & protocol", "层级与协议")}</th>
-                      <th>{t("Credentials", "凭证状态")}</th>
-                      <th>
-                        <span className="sr-only">{t("Actions", "操作")}</span>
-                      </th>
+          ) : (
+            <div className="aigc-trust-table-wrap">
+              <table className="aigc-trust-table">
+                <thead>
+                  <tr>
+                    <th>{t("Model / Tool", "模型 / 工具")}</th>
+                    <th>{t("Type", "类型")}</th>
+                    <th>{t("Outputs", "成品数")}</th>
+                    <th>{t("Approved", "满意")}</th>
+                    <th>{t("Needs Redraw", "重绘反馈")}</th>
+                    <th>{t("Trust Rate", "信任率")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {visibleTrust.map((row) => (
+                    <tr key={`${row.modality}-${row.model_label}-${row.engine_label}`}>
+                      <td>
+                        <strong>{row.model_label || row.engine_label}</strong>
+                        {row.engine_label && row.engine_label !== row.model_label && (
+                          <div className="muted">{row.engine_label}</div>
+                        )}
+                      </td>
+                      <td>
+                        <span className="media-badge">{modalityLabel(row.modality)}</span>
+                      </td>
+                      <td>{row.total_outputs}</td>
+                      <td>
+                        <span className="aigc-vote-count ok">
+                          <ThumbsUp size={12} />
+                          {row.approved_count}
+                        </span>
+                      </td>
+                      <td>
+                        <span className="aigc-vote-count warn">
+                          <ThumbsDown size={12} />
+                          {row.needs_redraw_count + row.redraw_requests_count}
+                        </span>
+                      </td>
+                      <td>
+                        {row.approval_rate !== null ? (
+                          <div className="aigc-rate-cell">
+                            <div className="aigc-rate-bar">
+                              <span style={{ width: `${row.approval_rate}%` }} />
+                            </div>
+                            <span>{row.approval_rate}%</span>
+                          </div>
+                        ) : (
+                          <span className="muted">—</span>
+                        )}
+                      </td>
                     </tr>
-                  </thead>
-                  <tbody>
-                    {models.map((m) => {
-                      const testState = testResults[m.id];
-                      return (
-                        <tr
-                          key={m.id}
-                          className={!m.enabled ? "is-disabled" : ""}
-                        >
-                          <td>
-                            <div className="media-model-cell">
-                              <div className="media-model-title-row">
-                                <strong>{m.name}</strong>
-                                {m.is_default && (
-                                  <span className="media-badge primary">
-                                    <Star size={11} fill="currentColor" />
-                                    {t("Default", "默认")}
-                                  </span>
-                                )}
-                              </div>
-                              <div className="media-model-subline">
-                                <code>{m.model_name}</code>
-                                <span>
-                                  {m.api_base_url ||
-                                    t("Default endpoint", "默认端点")}
-                                </span>
-                              </div>
-                              {testState && (
-                                <div
-                                  className={`media-test-result ${
-                                    testState === "testing"
-                                      ? "testing"
-                                      : testState.ok
-                                        ? "ok"
-                                        : "fail"
-                                  }`}
-                                >
-                                  {testState === "testing" ? (
-                                    <>
-                                      <LoaderCircle
-                                        size={12}
-                                        className="spin"
-                                      />
-                                      <span>
-                                        {t(
-                                          "Testing connection…",
-                                          "正在测试连通性…",
-                                        )}
-                                      </span>
-                                    </>
-                                  ) : (
-                                    <span>
-                                      {testState.ok ? "✓ " : "✕ "}
-                                      {testState.detail} ({testState.latency_ms}{" "}
-                                      ms)
-                                    </span>
-                                  )}
-                                </div>
-                              )}
-                            </div>
-                          </td>
-                          <td>
-                            <div className="media-tier-cell">
-                              <span className="media-badge">
-                                {m.tier === "external_gateway"
-                                  ? t("Tier 2 · Gateway", "中间层 · 网关")
-                                  : t("Tier 3 · Built-in", "兜底层 · 内置")}
-                              </span>
-                              <span className="muted">
-                                {locale === "zh"
-                                  ? protocolLabels[m.protocol]?.zh || m.protocol
-                                  : protocolLabels[m.protocol]?.en || m.protocol}
-                              </span>
-                            </div>
-                          </td>
-                          <td>
-                            <span
-                              className={`credential-state ${
-                                m.secret_status.configured ? "ready" : "missing"
-                              }`}
-                            >
-                              <span />
-                              <KeyRound size={11} />
-                              {m.secret_status.configured
-                                ? m.secret_status.source === "local_secret"
-                                  ? t(
-                                      `Local key (${m.secret_status.masked})`,
-                                      `本地密钥 (${m.secret_status.masked})`,
-                                    )
-                                  : `${m.api_key_env} (${m.secret_status.masked})`
-                                : m.api_key_env
-                                  ? t(
-                                      `Missing env ${m.api_key_env}`,
-                                      `缺少环境变量 ${m.api_key_env}`,
-                                    )
-                                  : t("No key configured", "未配置密钥")}
-                            </span>
-                          </td>
-                          <td>
-                            <div className="row-actions media-row-actions">
-                              <IconButton
-                                icon={PlugZap}
-                                label={t("Test connection", "测试连通性")}
-                                disabled={busy || testState === "testing"}
-                                onClick={() => void handleTest(m)}
-                              />
-                              {m.is_default ? (
-                                <Tooltip.Root>
-                                  <Tooltip.Trigger asChild>
-                                    <Button
-                                      size="icon"
-                                      variant="ghost"
-                                      className="media-default-star"
-                                      disabled
-                                      aria-label={t(
-                                        "Current default model",
-                                        "当前默认模型",
-                                      )}
-                                    >
-                                      <Star size={16} fill="currentColor" />
-                                    </Button>
-                                  </Tooltip.Trigger>
-                                  <Tooltip.Portal>
-                                    <Tooltip.Content
-                                      className="tooltip"
-                                      sideOffset={6}
-                                    >
-                                      {t("Current default model", "当前默认模型")}
-                                      <Tooltip.Arrow />
-                                    </Tooltip.Content>
-                                  </Tooltip.Portal>
-                                </Tooltip.Root>
-                              ) : (
-                                <IconButton
-                                  icon={Star}
-                                  label={t("Set as default", "设为默认")}
-                                  disabled={busy}
-                                  onClick={() => void handleSetDefault(m)}
-                                />
-                              )}
-                              <IconButton
-                                icon={Power}
-                                label={
-                                  m.enabled
-                                    ? t("Disable model", "停用模型")
-                                    : t("Enable model", "启用模型")
-                                }
-                                disabled={busy}
-                                onClick={() => void handleToggleEnabled(m)}
-                              />
-                              <IconButton
-                                icon={Pencil}
-                                label={t("Edit model", "编辑模型")}
-                                disabled={busy}
-                                onClick={() => {
-                                  setEditingSecretStatus(m.secret_status);
-                                  setForm(profileToForm(m));
-                                }}
-                              />
-                              <IconButton
-                                icon={Trash2}
-                                label={t("Delete model", "删除模型")}
-                                disabled={busy}
-                                onClick={() => void handleDelete(m)}
-                              />
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
-        </div>
-      )}
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      </div>
     </>
   );
 }

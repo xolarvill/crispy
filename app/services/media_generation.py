@@ -1709,3 +1709,406 @@ def cancel_generation_request(db: Session, request_id: str) -> MediaGenerationRe
     req.status = "cancelled"
     db.flush()
     return req
+
+
+def serialize_engine_preference(row: AigcEnginePreference) -> dict[str, Any]:
+    return {
+        "id": row.id,
+        "workspace_project_id": row.workspace_project_id,
+        "name": row.name,
+        "modality": row.modality,
+        "channel": row.channel,
+        "engine_hint": row.engine_hint,
+        "model_label": row.model_label,
+        "web_url": row.web_url,
+        "notes": row.notes,
+        "source": row.source,
+        "enabled": bool(row.enabled),
+        "is_default": bool(row.is_default),
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+        "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+    }
+
+
+def list_engine_preferences(
+    db: Session,
+    *,
+    workspace_project_id: str | None = None,
+    modality: str | None = None,
+    enabled_only: bool = False,
+) -> list[AigcEnginePreference]:
+    stmt = select(AigcEnginePreference).order_by(
+        desc(AigcEnginePreference.is_default),
+        AigcEnginePreference.created_at.asc(),
+    )
+    if workspace_project_id:
+        clean_proj = workspace_project_id.strip()
+        stmt = stmt.where(
+            or_(
+                AigcEnginePreference.workspace_project_id == clean_proj,
+                AigcEnginePreference.workspace_project_id.is_(None),
+                AigcEnginePreference.workspace_project_id == "",
+            )
+        )
+    if modality and modality.strip().lower() not in {"", "all"}:
+        stmt = stmt.where(AigcEnginePreference.modality == modality.strip().lower())
+    if enabled_only:
+        stmt = stmt.where(AigcEnginePreference.enabled.is_(True))
+    return list(db.scalars(stmt).all())
+
+
+def _unset_other_engine_defaults(
+    db: Session,
+    *,
+    modality: str,
+    workspace_project_id: str | None,
+    exclude_id: str | None = None,
+) -> None:
+    stmt = select(AigcEnginePreference).where(
+        AigcEnginePreference.modality == modality,
+        AigcEnginePreference.is_default.is_(True),
+    )
+    if workspace_project_id:
+        stmt = stmt.where(AigcEnginePreference.workspace_project_id == workspace_project_id)
+    for item in db.scalars(stmt).all():
+        if exclude_id and item.id == exclude_id:
+            continue
+        item.is_default = False
+
+
+def create_engine_preference(
+    db: Session,
+    *,
+    name: str,
+    modality: str = "image",
+    channel: str = "web_manual",
+    engine_hint: str = "",
+    model_label: str = "",
+    web_url: str = "",
+    notes: str = "",
+    source: str = "human",
+    workspace_project_id: str | None = None,
+    enabled: bool = True,
+    is_default: bool = False,
+) -> AigcEnginePreference:
+    clean_name = (name or "").strip()
+    if not clean_name:
+        raise ValueError("Tool name is required")
+    clean_modality = (modality or "image").strip().lower() or "image"
+    clean_proj = (workspace_project_id or "").strip() or None
+    if is_default:
+        _unset_other_engine_defaults(db, modality=clean_modality, workspace_project_id=clean_proj)
+    row = AigcEnginePreference(
+        workspace_project_id=clean_proj,
+        name=clean_name,
+        modality=clean_modality,
+        channel=(channel or "web_manual").strip() or "web_manual",
+        engine_hint=(engine_hint or "").strip(),
+        model_label=(model_label or clean_name).strip(),
+        web_url=(web_url or "").strip(),
+        notes=(notes or "").strip(),
+        source=(source or "human").strip() or "human",
+        enabled=bool(enabled),
+        is_default=bool(is_default),
+    )
+    db.add(row)
+    db.flush()
+    return row
+
+
+def update_engine_preference(
+    db: Session,
+    engine_id: str,
+    *,
+    name: str | None = None,
+    modality: str | None = None,
+    channel: str | None = None,
+    engine_hint: str | None = None,
+    model_label: str | None = None,
+    web_url: str | None = None,
+    notes: str | None = None,
+    enabled: bool | None = None,
+    is_default: bool | None = None,
+) -> AigcEnginePreference:
+    row = db.get(AigcEnginePreference, engine_id)
+    if row is None:
+        raise LookupError("Engine preference not found")
+    if name is not None:
+        clean_name = name.strip()
+        if not clean_name:
+            raise ValueError("Tool name cannot be empty")
+        row.name = clean_name
+    if modality is not None:
+        row.modality = modality.strip().lower() or "image"
+    if channel is not None:
+        row.channel = channel.strip() or "web_manual"
+    if engine_hint is not None:
+        row.engine_hint = engine_hint.strip()
+    if model_label is not None:
+        row.model_label = model_label.strip()
+    if web_url is not None:
+        row.web_url = web_url.strip()
+    if notes is not None:
+        row.notes = notes.strip()
+    if enabled is not None:
+        row.enabled = bool(enabled)
+    if is_default is not None:
+        if is_default:
+            _unset_other_engine_defaults(
+                db,
+                modality=row.modality,
+                workspace_project_id=row.workspace_project_id,
+                exclude_id=row.id,
+            )
+        row.is_default = bool(is_default)
+    db.flush()
+    return row
+
+
+def delete_engine_preference(db: Session, engine_id: str) -> None:
+    row = db.get(AigcEnginePreference, engine_id)
+    if row is None:
+        raise LookupError("Engine preference not found")
+    db.delete(row)
+    db.flush()
+
+
+def serialize_modality_preference(row: AigcModalityPreference) -> dict[str, Any]:
+    return {
+        "id": row.id,
+        "workspace_project_id": row.workspace_project_id or None,
+        "modality": row.modality,
+        "mode": row.mode,
+        "preferred_engine": row.preferred_engine,
+        "preferred_model": row.preferred_model,
+        "notes": row.notes,
+        "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+    }
+
+
+def get_modality_preferences(
+    db: Session,
+    *,
+    workspace_project_id: str | None = None,
+) -> list[dict[str, Any]]:
+    clean_proj = (workspace_project_id or "").strip()
+    rows = db.scalars(
+        select(AigcModalityPreference).where(
+            or_(
+                AigcModalityPreference.workspace_project_id == clean_proj,
+                AigcModalityPreference.workspace_project_id == "",
+            )
+        )
+    ).all()
+    by_mod: dict[str, AigcModalityPreference] = {}
+    for row in rows:
+        existing = by_mod.get(row.modality)
+        if existing is None or (clean_proj and row.workspace_project_id == clean_proj):
+            by_mod[row.modality] = row
+    result: list[dict[str, Any]] = []
+    for mod in ("image", "video", "audio", "3d"):
+        if mod in by_mod:
+            result.append(serialize_modality_preference(by_mod[mod]))
+        else:
+            result.append(
+                {
+                    "id": None,
+                    "workspace_project_id": clean_proj or None,
+                    "modality": mod,
+                    "mode": "auto",
+                    "preferred_engine": None,
+                    "preferred_model": None,
+                    "notes": "",
+                    "updated_at": None,
+                }
+            )
+    for mod, row in sorted(by_mod.items()):
+        if mod not in {"image", "video", "audio", "3d"}:
+            result.append(serialize_modality_preference(row))
+    return result
+
+
+def set_modality_preference(
+    db: Session,
+    modality: str,
+    *,
+    workspace_project_id: str | None = None,
+    mode: str = "auto",
+    preferred_engine: str | None = None,
+    preferred_model: str | None = None,
+    notes: str | None = None,
+) -> AigcModalityPreference:
+    clean_mod = (modality or "image").strip().lower() or "image"
+    clean_proj = (workspace_project_id or "").strip()
+    clean_mode = "preferred" if (mode or "").strip().lower() == "preferred" else "auto"
+    clean_engine = (preferred_engine or "").strip() or None
+    clean_model = (preferred_model or "").strip() or None
+    if clean_mode == "preferred" and not (clean_engine or clean_model):
+        raise ValueError("Choose a preferred engine or model when mode is 'preferred'")
+    row = db.scalar(
+        select(AigcModalityPreference).where(
+            AigcModalityPreference.workspace_project_id == clean_proj,
+            AigcModalityPreference.modality == clean_mod,
+        )
+    )
+    if row is None:
+        row = AigcModalityPreference(
+            workspace_project_id=clean_proj,
+            modality=clean_mod,
+        )
+        db.add(row)
+    row.mode = clean_mode
+    row.preferred_engine = None if clean_mode == "auto" else clean_engine
+    row.preferred_model = None if clean_mode == "auto" else clean_model
+    if notes is not None:
+        row.notes = notes.strip()
+    db.flush()
+    return row
+
+
+def list_observed_models(
+    db: Session,
+    *,
+    workspace_project_id: str | None = None,
+    modality: str | None = None,
+) -> list[dict[str, Any]]:
+    stmt = (
+        select(Artifact, PipelineRun.workspace_project_id)
+        .join(PipelineRun, PipelineRun.id == Artifact.run_id)
+        .where(
+            Artifact.artifact_type.in_(
+                ["generated_image", "generated_video", "generated_audio", "generated_artifact", "storyboard_frame"]
+            )
+        )
+        .order_by(desc(Artifact.created_at))
+    )
+    if workspace_project_id:
+        stmt = stmt.where(PipelineRun.workspace_project_id == workspace_project_id.strip())
+    clean_mod_filter = (modality or "").strip().lower()
+    buckets: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for row, _proj_id in db.execute(stmt).all():
+        prov = _provenance_from_artifact(row) or {}
+        mod = (prov.get("modality") or "").strip().lower() or (
+            "video" if row.artifact_type == "generated_video"
+            else ("audio" if row.artifact_type == "generated_audio" else "image")
+        )
+        if clean_mod_filter and clean_mod_filter != "all" and mod != clean_mod_filter:
+            continue
+        model_label = str(
+            prov.get("model_label") or prov.get("model_name") or prov.get("model_profile_name") or ""
+        ).strip()
+        engine_label = str(
+            prov.get("engine") or prov.get("provider_name") or prov.get("generator_actor") or ""
+        ).strip()
+        if not model_label and not engine_label:
+            continue
+        key = (model_label or engine_label, engine_label, mod)
+        entry = buckets.get(key)
+        ts = row.created_at.isoformat() if row.created_at else None
+        if entry is None:
+            buckets[key] = {
+                "model_label": model_label or engine_label,
+                "engine_label": engine_label,
+                "modality": mod,
+                "output_count": 1,
+                "last_used_at": ts,
+            }
+        else:
+            entry["output_count"] += 1
+            if ts and (not entry["last_used_at"] or ts > entry["last_used_at"]):
+                entry["last_used_at"] = ts
+    return sorted(buckets.values(), key=lambda x: (-x["output_count"], x["model_label"].lower()))
+
+
+def register_agent_capabilities(
+    db: Session,
+    *,
+    actor: str,
+    capabilities: list[dict[str, Any]],
+    workspace_project_id: str | None = None,
+) -> list[dict[str, Any]]:
+    clean_actor = (actor or "").strip().removeprefix("agent:") or "external_agent"
+    clean_proj = (workspace_project_id or "").strip() or None
+    saved: list[dict[str, Any]] = []
+    for item in capabilities:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or item.get("model_label") or "").strip()
+        if not name:
+            continue
+        modality = str(item.get("modality") or "image").strip().lower() or "image"
+        channel = str(item.get("channel") or "agent_native").strip() or "agent_native"
+        engine_hint = str(item.get("engine_hint") or item.get("engine") or clean_actor).strip()
+        model_label = str(item.get("model_label") or name).strip()
+        notes = str(item.get("notes") or "").strip()
+        existing = db.scalar(
+            select(AigcEnginePreference).where(
+                AigcEnginePreference.source == "agent_advertised",
+                AigcEnginePreference.engine_hint == engine_hint,
+                AigcEnginePreference.model_label == model_label,
+                AigcEnginePreference.modality == modality,
+            )
+        )
+        if existing is None:
+            existing = AigcEnginePreference(
+                workspace_project_id=clean_proj,
+                name=name,
+                modality=modality,
+                channel=channel,
+                engine_hint=engine_hint,
+                model_label=model_label,
+                notes=notes,
+                source="agent_advertised",
+                enabled=True,
+                is_default=False,
+            )
+            db.add(existing)
+        else:
+            existing.name = name
+            existing.channel = channel
+            if notes:
+                existing.notes = notes
+            existing.enabled = True
+        db.flush()
+        saved.append(serialize_engine_preference(existing))
+    return saved
+
+
+def get_aigc_preferences_overview(
+    db: Session,
+    *,
+    workspace_project_id: str | None = None,
+    modality: str | None = None,
+) -> dict[str, Any]:
+    engines = [
+        serialize_engine_preference(row)
+        for row in list_engine_preferences(db, workspace_project_id=workspace_project_id, modality=modality)
+    ]
+    modality_defaults = get_modality_preferences(db, workspace_project_id=workspace_project_id)
+    observed = list_observed_models(db, workspace_project_id=workspace_project_id, modality=modality)
+    return {
+        "workspace_project_id": (workspace_project_id or "").strip() or None,
+        "modality_defaults": modality_defaults,
+        "engines": engines,
+        "observed_models": observed,
+        "fallback_ladder": [
+            {
+                "step": 1,
+                "key": "explicit_choice",
+                "title": "Your Explicit Choice",
+                "description": "If you select a preferred tool or model on a task/request, the agent uses it externally or pauses with a handoff packet.",
+            },
+            {
+                "step": 2,
+                "key": "auto_playbook",
+                "title": "Auto (Agent + Shop Playbook)",
+                "description": "When set to Auto, the attached agent picks the best available tool using Markdown routing playbooks and this shop's observed trust scorecard.",
+            },
+            {
+                "step": 3,
+                "key": "portable_handoff",
+                "title": "Copy Handoff Packet & Drop Result",
+                "description": "For web-only tools (Midjourney, Jimeng, Kling, Suno) or offline workflows, copy the compiled work order and drop the output file back onto the request.",
+            },
+        ],
+    }

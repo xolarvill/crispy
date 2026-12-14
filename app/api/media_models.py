@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -13,18 +13,26 @@ from app.providers.media_gen import MediaGenerationError
 from app.services.media_generation import (
     cancel_generation_request,
     claim_generation_request,
+    create_engine_preference,
     create_generation_request,
     create_media_profile,
+    delete_engine_preference,
     delete_media_profile,
     generate_run_image,
+    get_aigc_preferences_overview,
+    ingest_run_artifact,
     ingest_run_image,
     list_generation_requests,
     list_media_profiles,
     reassign_generation_request,
     resolve_effective_image_route,
+    serialize_engine_preference,
     serialize_generation_request,
     serialize_media_profile,
+    serialize_modality_preference,
+    set_modality_preference,
     test_media_profile,
+    update_engine_preference,
     update_media_profile,
     update_routing_policy,
 )
@@ -120,6 +128,7 @@ class GenerateRunImageRequest(BaseModel):
 
 class GenerationRequestCreate(BaseModel):
     prompt: str = Field(min_length=1)
+    modality: str = Field(default="image", max_length=64)
     request_kind: Literal["redraw", "generate"] = "redraw"
     source_asset_uri: str | None = None
     source_asset_id: str | None = None
@@ -127,11 +136,70 @@ class GenerationRequestCreate(BaseModel):
     size: str | None = None
     reference_uris: list[str] = Field(default_factory=list)
     preferred_actor: str | None = None
+    preferred_engine: str | None = None
+    preferred_model: str | None = None
     allow_any_actor: bool = False
     target_profile_id: str | None = None
     pin_to_board: bool = True
     link_from: str | None = None
     metadata: dict = Field(default_factory=dict)
+
+
+class AigcEngineCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=128)
+    modality: str = Field(default="image", max_length=64)
+    channel: str = Field(default="web_manual", max_length=64)
+    engine_hint: str = Field(default="", max_length=128)
+    model_label: str = Field(default="", max_length=128)
+    web_url: str = Field(default="", max_length=512)
+    notes: str = Field(default="", max_length=2000)
+    workspace_project_id: str | None = Field(default=None, max_length=64)
+    enabled: bool = True
+    is_default: bool = False
+
+
+class AigcEngineUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, max_length=128)
+    modality: str | None = Field(default=None, max_length=64)
+    channel: str | None = Field(default=None, max_length=64)
+    engine_hint: str | None = Field(default=None, max_length=128)
+    model_label: str | None = Field(default=None, max_length=128)
+    web_url: str | None = Field(default=None, max_length=512)
+    notes: str | None = Field(default=None, max_length=2000)
+    enabled: bool | None = None
+    is_default: bool | None = None
+
+
+class AigcModalityPreferenceUpdateRequest(BaseModel):
+    workspace_project_id: str | None = Field(default=None, max_length=64)
+    mode: Literal["auto", "preferred"] = "auto"
+    preferred_engine: str | None = Field(default=None, max_length=128)
+    preferred_model: str | None = Field(default=None, max_length=128)
+    notes: str | None = Field(default=None, max_length=2000)
+
+
+class IngestArtifactRequest(BaseModel):
+    local_path: str | None = None
+    data_uri: str | None = None
+    source_url: str | None = None
+    mime_type: str | None = None
+    modality: str | None = None
+    filename_hint: str | None = None
+    prompt: str = ""
+    engine: str | None = None
+    model_label: str | None = None
+    recipe: dict = Field(default_factory=dict)
+    derived_from: list[str] = Field(default_factory=list)
+    generation_tier: Literal["harness_native", "external_gateway", "builtin", "unknown"] = "harness_native"
+    generator_actor: str = "external_agent"
+    reference_uris: list[str] = Field(default_factory=list)
+    source_asset_uri: str | None = None
+    caption: str | None = None
+    role: str = "output"
+    pin_to_board: bool = True
+    board_id: str | None = None
+    link_from: str | None = None
+    fulfills_request_id: str | None = None
 
 
 class GenerationRequestClaim(BaseModel):
@@ -406,6 +474,157 @@ def cancel_generation_request_route(
         db.commit()
         db.refresh(row)
         return serialize_generation_request(row)
+    except LookupError as exc:
+        db.rollback()
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/aigc/preferences")
+def get_aigc_preferences_route(
+    workspace_project_id: str | None = Query(default=None),
+    modality: str | None = Query(default=None),
+    db: Session = Depends(get_db),
+) -> dict:
+    return get_aigc_preferences_overview(
+        db,
+        workspace_project_id=workspace_project_id,
+        modality=modality,
+    )
+
+
+@router.post("/aigc/engines")
+def create_aigc_engine_route(
+    payload: AigcEngineCreateRequest,
+    db: Session = Depends(get_db),
+) -> dict:
+    try:
+        row = create_engine_preference(db, **payload.model_dump())
+        db.commit()
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    db.refresh(row)
+    return serialize_engine_preference(row)
+
+
+@router.patch("/aigc/engines/{engine_id}")
+def update_aigc_engine_route(
+    engine_id: str,
+    payload: AigcEngineUpdateRequest,
+    db: Session = Depends(get_db),
+) -> dict:
+    try:
+        row = update_engine_preference(db, engine_id, **payload.model_dump(exclude_unset=True))
+        db.commit()
+    except LookupError as exc:
+        db.rollback()
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    db.refresh(row)
+    return serialize_engine_preference(row)
+
+
+@router.delete("/aigc/engines/{engine_id}")
+def delete_aigc_engine_route(engine_id: str, db: Session = Depends(get_db)) -> dict:
+    try:
+        delete_engine_preference(db, engine_id)
+        db.commit()
+    except LookupError as exc:
+        db.rollback()
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {"ok": True, "id": engine_id}
+
+
+@router.put("/aigc/modality-preferences/{modality}")
+def update_aigc_modality_preference_route(
+    modality: str,
+    payload: AigcModalityPreferenceUpdateRequest,
+    db: Session = Depends(get_db),
+) -> dict:
+    try:
+        row = set_modality_preference(
+            db,
+            modality,
+            workspace_project_id=payload.workspace_project_id,
+            mode=payload.mode,
+            preferred_engine=payload.preferred_engine,
+            preferred_model=payload.preferred_model,
+            notes=payload.notes,
+        )
+        db.commit()
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    db.refresh(row)
+    return serialize_modality_preference(row)
+
+
+@router.post("/runs/{run_id}/artifacts/ingest")
+def ingest_run_artifact_route(
+    run_id: str,
+    payload: IngestArtifactRequest,
+    db: Session = Depends(get_db),
+) -> dict:
+    run = _run_or_404(db, run_id)
+    try:
+        result = ingest_run_artifact(db, run.id, **payload.model_dump())
+        db.commit()
+        return result
+    except LookupError as exc:
+        db.rollback()
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/runs/{run_id}/artifacts/upload")
+async def upload_run_artifact_route(
+    run_id: str,
+    file: UploadFile = File(...),
+    fulfills_request_id: str | None = Form(default=None),
+    source_asset_uri: str | None = Form(default=None),
+    modality: str | None = Form(default=None),
+    engine: str = Form(default="human:handoff"),
+    model_label: str | None = Form(default=None),
+    prompt: str = Form(default=""),
+    caption: str | None = Form(default=None),
+    role: str = Form(default="output"),
+    pin_to_board: bool = Form(default=True),
+    board_id: str | None = Form(default=None),
+    link_from: str | None = Form(default=None),
+    db: Session = Depends(get_db),
+) -> dict:
+    run = _run_or_404(db, run_id)
+    raw = await file.read()
+    try:
+        result = ingest_run_artifact(
+            db,
+            run.id,
+            raw_bytes=raw,
+            mime_type=file.content_type,
+            modality=modality,
+            filename_hint=file.filename or "upload.bin",
+            prompt=prompt,
+            engine=engine,
+            model_label=model_label,
+            generation_tier="unknown",
+            generator_actor="human",
+            source_asset_uri=source_asset_uri,
+            caption=caption,
+            role=role,
+            pin_to_board=pin_to_board,
+            board_id=board_id,
+            link_from=link_from,
+            fulfills_request_id=fulfills_request_id,
+        )
+        db.commit()
+        return result
     except LookupError as exc:
         db.rollback()
         raise HTTPException(status_code=404, detail=str(exc)) from exc
