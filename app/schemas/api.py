@@ -141,9 +141,12 @@ class RunView(BaseModel):
 
 class RunMediaPreview(BaseModel):
     uri: str
-    kind: Literal["image", "video"]
+    kind: Literal["image", "video", "audio", "file"]
     source: Literal["generated", "input"]
     asset_id: str | None = None
+    mime_type: str | None = None
+    modality: str | None = None
+    trust_status: Literal["approved", "needs_redraw"] | None = None
     provenance: dict | None = None
 
 

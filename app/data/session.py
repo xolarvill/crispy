@@ -218,6 +218,9 @@ def apply_runtime_migrations(target_engine) -> None:
     _add_column_if_missing(target_engine, "content_schedule", "publish_error", "ALTER TABLE content_schedule ADD COLUMN publish_error TEXT")
     _add_column_if_missing(target_engine, "content_schedule", "published_at", "ALTER TABLE content_schedule ADD COLUMN published_at DATETIME")
     _add_column_if_missing(target_engine, "inspiration_item", "media_items", "ALTER TABLE inspiration_item ADD COLUMN media_items JSON")
+    _add_column_if_missing(target_engine, "media_generation_request", "preferred_engine", "ALTER TABLE media_generation_request ADD COLUMN preferred_engine VARCHAR(128)")
+    _add_column_if_missing(target_engine, "media_generation_request", "preferred_model", "ALTER TABLE media_generation_request ADD COLUMN preferred_model VARCHAR(128)")
+    _add_column_if_missing(target_engine, "media_generation_request", "handoff_packet", "ALTER TABLE media_generation_request ADD COLUMN handoff_packet JSON")
 
     with target_engine.begin() as conn:
         conn.execute(
@@ -483,6 +486,62 @@ def apply_runtime_migrations(target_engine) -> None:
         conn.execute(text("UPDATE stage_task SET priority = 2 WHERE priority IS NULL"))
         conn.execute(text("UPDATE stage_task SET max_retries = 4 WHERE max_retries IS NULL OR max_retries < 4"))
         conn.execute(text("UPDATE pipeline_run SET approval_mode = 'manual' WHERE approval_mode IS NULL OR approval_mode = ''"))
+        conn.execute(
+            text(
+                "CREATE TABLE IF NOT EXISTS aigc_engine_preference ("
+                "id VARCHAR(36) PRIMARY KEY, "
+                "workspace_project_id VARCHAR(64), "
+                "name VARCHAR(128) NOT NULL, "
+                "modality VARCHAR(64) DEFAULT 'image', "
+                "channel VARCHAR(64) DEFAULT 'web_manual', "
+                "engine_hint VARCHAR(128) DEFAULT '', "
+                "model_label VARCHAR(128) DEFAULT '', "
+                "web_url VARCHAR(512) DEFAULT '', "
+                "notes TEXT DEFAULT '', "
+                "source VARCHAR(32) DEFAULT 'human', "
+                "enabled BOOLEAN DEFAULT 1, "
+                "is_default BOOLEAN DEFAULT 0, "
+                "created_at DATETIME, "
+                "updated_at DATETIME"
+                ")"
+            )
+        )
+        conn.execute(
+            text(
+                "CREATE TABLE IF NOT EXISTS aigc_modality_preference ("
+                "id VARCHAR(36) PRIMARY KEY, "
+                "workspace_project_id VARCHAR(64) DEFAULT '', "
+                "modality VARCHAR(64) DEFAULT 'image', "
+                "mode VARCHAR(32) DEFAULT 'auto', "
+                "preferred_engine VARCHAR(128), "
+                "preferred_model VARCHAR(128), "
+                "notes TEXT DEFAULT '', "
+                "updated_at DATETIME"
+                ")"
+            )
+        )
+        conn.execute(
+            text(
+                "CREATE TABLE IF NOT EXISTS artifact_trust_vote ("
+                "id VARCHAR(36) PRIMARY KEY, "
+                "run_id VARCHAR(36) NOT NULL, "
+                "workspace_project_id VARCHAR(64), "
+                "artifact_id VARCHAR(64), "
+                "artifact_uri VARCHAR(512) NOT NULL, "
+                "modality VARCHAR(64) DEFAULT 'image', "
+                "engine_label VARCHAR(128) DEFAULT '', "
+                "model_label VARCHAR(128) DEFAULT '', "
+                "verdict VARCHAR(24) NOT NULL, "
+                "note TEXT DEFAULT '', "
+                "created_at DATETIME, "
+                "updated_at DATETIME"
+                ")"
+            )
+        )
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_aigc_engine_pref_proj_mod ON aigc_engine_preference(workspace_project_id, modality)"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_aigc_mod_pref_proj_mod ON aigc_modality_preference(workspace_project_id, modality)"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_artifact_trust_run_uri ON artifact_trust_vote(run_id, artifact_uri)"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_artifact_trust_proj ON artifact_trust_vote(workspace_project_id, modality)"))
 
 
 def get_db() -> Generator[Session, None, None]:

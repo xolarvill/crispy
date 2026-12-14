@@ -24,7 +24,10 @@ from app.core.secrets import (
     validate_api_key_env,
 )
 from app.data.models import (
+    AigcEnginePreference,
+    AigcModalityPreference,
     Artifact,
+    ArtifactTrustVote,
     MediaGenerationRequest,
     MediaModelProfile,
     MediaRoutingPolicy,
@@ -48,6 +51,7 @@ ROUTING_MODES = ("auto", "locked_profile")
 GENERATION_TIERS = ("harness_native", "external_gateway", "builtin", "unknown")
 
 _DATA_URI_RE = re.compile(r"^data:(image/[a-zA-Z0-9.+-]+);base64,(.+)$", re.DOTALL)
+_ANY_DATA_URI_RE = re.compile(r"^data:([a-zA-Z0-9.+/-]+)(?:;[^,]+)?;base64,(.+)$", re.DOTALL)
 _IMAGE_FORMAT_TO_EXT = {
     "PNG": "png",
     "JPEG": "jpg",
@@ -61,6 +65,50 @@ _EXT_TO_MIME = {
     "jpeg": "image/jpeg",
     "webp": "image/webp",
     "gif": "image/gif",
+    "svg": "image/svg+xml",
+    "mp4": "video/mp4",
+    "mov": "video/quicktime",
+    "m4v": "video/x-m4v",
+    "webm": "video/webm",
+    "mp3": "audio/mpeg",
+    "wav": "audio/wav",
+    "m4a": "audio/mp4",
+    "ogg": "audio/ogg",
+    "flac": "audio/flac",
+    "aac": "audio/aac",
+    "glb": "model/gltf-binary",
+    "gltf": "model/gltf+json",
+    "usdz": "model/vnd.usdz+zip",
+    "html": "text/html",
+    "pdf": "application/pdf",
+    "json": "application/json",
+    "txt": "text/plain",
+}
+_MIME_TO_EXT = {
+    "image/png": "png",
+    "image/jpeg": "jpg",
+    "image/webp": "webp",
+    "image/gif": "gif",
+    "image/svg+xml": "svg",
+    "video/mp4": "mp4",
+    "video/quicktime": "mov",
+    "video/x-m4v": "m4v",
+    "video/webm": "webm",
+    "audio/mpeg": "mp3",
+    "audio/mp3": "mp3",
+    "audio/wav": "wav",
+    "audio/x-wav": "wav",
+    "audio/mp4": "m4a",
+    "audio/ogg": "ogg",
+    "audio/flac": "flac",
+    "audio/aac": "aac",
+    "model/gltf-binary": "glb",
+    "model/gltf+json": "gltf",
+    "model/vnd.usdz+zip": "usdz",
+    "text/html": "html",
+    "application/pdf": "pdf",
+    "application/json": "json",
+    "text/plain": "txt",
 }
 
 
@@ -544,6 +592,12 @@ def normalize_provenance(
     provider_name: str | None = None,
     provider_protocol: str | None = None,
     model_name: str | None = None,
+    modality: str | None = None,
+    mime_type: str | None = None,
+    engine: str | None = None,
+    model_label: str | None = None,
+    recipe: dict[str, Any] | None = None,
+    derived_from: list[str] | None = None,
     prompt: str = "",
     reference_uris: list[str] | None = None,
     source_asset_uri: str | None = None,
@@ -556,15 +610,24 @@ def normalize_provenance(
     actor = (generator_actor or "unknown").strip() or "unknown"
     if actor.startswith("agent:"):
         actor = actor.removeprefix("agent:")
+    clean_model_label = (model_label or model_name or model_profile_name or "").strip() or None
+    clean_engine = (engine or provider_name or (tier if tier != "unknown" else "") or actor).strip() or None
+    clean_derived = list(derived_from or ([source_asset_uri] if source_asset_uri else []))
     return {
         "generation_tier": tier,
         "generator_actor": actor,
+        "engine": clean_engine,
+        "model_label": clean_model_label,
+        "modality": (modality or "").strip().lower() or None,
+        "mime_type": (mime_type or "").strip().lower() or None,
         "model_profile_id": model_profile_id,
         "model_profile_name": model_profile_name,
         "provider_name": provider_name,
         "provider_protocol": provider_protocol,
-        "model_name": model_name,
+        "model_name": model_name or clean_model_label,
         "prompt": prompt,
+        "recipe": dict(recipe or {}),
+        "derived_from": clean_derived,
         "reference_uris": list(reference_uris or []),
         "source_asset_uri": source_asset_uri,
         "dimension_card_refs": list(dimension_card_refs or []),
@@ -577,12 +640,18 @@ def _provenance_from_artifact(row: Artifact) -> dict[str, Any] | None:
     prov = payload.get("provenance")
     if isinstance(prov, dict) and prov:
         return dict(prov)
-    if row.artifact_type in {"generated_image", "storyboard_frame"}:
+    if row.artifact_type in {"generated_image", "generated_video", "generated_audio", "generated_artifact", "storyboard_frame"}:
+        inferred_mod = payload.get("modality") or (
+            "video" if row.artifact_type == "generated_video"
+            else ("audio" if row.artifact_type == "generated_audio" else "image")
+        )
         return normalize_provenance(
             generation_tier="builtin" if payload.get("image_provider") else "unknown",
             generator_actor=str(payload.get("generator_actor") or "pipeline"),
             provider_name=payload.get("image_provider"),
             model_name=payload.get("image_model"),
+            modality=str(inferred_mod),
+            mime_type=payload.get("mime_type"),
             prompt=str(payload.get("prompt") or ""),
             created_at=row.created_at.isoformat() if row.created_at else None,
         )
@@ -739,6 +808,319 @@ def _resolve_board_link_from(session: BoardToolSession, link_from: str | None) -
     return None
 
 
+def _normalize_modality_label(modality: str | None, mime_type: str | None = None) -> str:
+    clean = (modality or "").strip().lower()
+    if clean:
+        return clean
+    mime = (mime_type or "").strip().lower()
+    if mime.startswith("image/"):
+        return "image"
+    if mime.startswith("video/"):
+        return "video"
+    if mime.startswith("audio/"):
+        return "audio"
+    if mime.startswith("model/") or mime in {"application/octet-stream"}:
+        return "3d"
+    if mime == "text/html":
+        return "html"
+    if mime:
+        return "document"
+    return "image"
+
+
+def _load_artifact_bytes(
+    *,
+    local_path: str | None = None,
+    raw_bytes: bytes | None = None,
+    data_uri: str | None = None,
+    source_url: str | None = None,
+    mime_type: str | None = None,
+    filename_hint: str | None = None,
+    root: Path | None = None,
+) -> tuple[bytes, str, str, str]:
+    raw: bytes | None = None
+    inferred_mime = (mime_type or "").strip().lower() or None
+    inferred_name = (filename_hint or "").strip() or None
+
+    if raw_bytes is not None:
+        raw = raw_bytes
+    elif data_uri:
+        match = _ANY_DATA_URI_RE.match(data_uri.strip())
+        if not match:
+            raise ValueError("Invalid data_uri artifact payload")
+        inferred_mime = inferred_mime or match.group(1).lower()
+        raw = base64.b64decode(re.sub(r"\s+", "", match.group(2)))
+    elif local_path:
+        resolved = _resolve_local_file(local_path, root=root)
+        if resolved is None:
+            raise ValueError(f"Local artifact file not found: {local_path}")
+        raw = resolved.read_bytes()
+        inferred_name = inferred_name or resolved.name
+        if not inferred_mime:
+            ext = resolved.suffix.lower().lstrip(".")
+            inferred_mime = _EXT_TO_MIME.get(ext) or mimetypes.guess_type(resolved.name)[0]
+    elif source_url:
+        clean_url = source_url.strip()
+        if not clean_url.lower().startswith(("http://", "https://")):
+            raise ValueError("source_url must start with http:// or https://")
+        with httpx.Client(timeout=60.0, follow_redirects=True) as client:
+            resp = client.get(clean_url)
+            resp.raise_for_status()
+            raw = resp.content
+            header_mime = (resp.headers.get("content-type") or "").split(";")[0].strip().lower()
+            if header_mime and header_mime != "application/octet-stream":
+                inferred_mime = inferred_mime or header_mime
+            inferred_name = inferred_name or Path(clean_url.split("?")[0]).name or None
+    else:
+        raise ValueError("Provide one of: local_path, data_uri, source_url, or raw_bytes")
+
+    if not raw:
+        raise ValueError("Artifact payload is empty")
+
+    ext_from_name = Path(inferred_name).suffix.lower().lstrip(".") if inferred_name else ""
+    if not inferred_mime and ext_from_name:
+        inferred_mime = _EXT_TO_MIME.get(ext_from_name) or mimetypes.guess_type(inferred_name or "")[0]
+
+    # Validate images with PIL when possible and refine mime/ext
+    if not inferred_mime or inferred_mime.startswith("image/"):
+        try:
+            with Image.open(io.BytesIO(raw)) as img:
+                fmt = (img.format or "PNG").upper()
+                img_ext = _IMAGE_FORMAT_TO_EXT.get(fmt, "png")
+                inferred_mime = _EXT_TO_MIME.get(img_ext, "image/png")
+                ext = img_ext
+        except Exception:
+            if inferred_mime and inferred_mime.startswith("image/") and ext_from_name not in {"svg"}:
+                raise ValueError("Payload is not a valid image")
+            ext = ext_from_name or _MIME_TO_EXT.get(inferred_mime or "", "bin")
+            inferred_mime = inferred_mime or _EXT_TO_MIME.get(ext, "application/octet-stream")
+    else:
+        ext = _MIME_TO_EXT.get(inferred_mime, ext_from_name or "bin")
+
+    return raw, ext, inferred_mime or "application/octet-stream", inferred_name or f"artifact.{ext}"
+
+
+def _extract_media_meta(raw: bytes, mime_type: str) -> dict[str, Any]:
+    meta: dict[str, Any] = {"byte_size": len(raw), "mime_type": mime_type}
+    if mime_type.startswith("image/") and mime_type != "image/svg+xml":
+        try:
+            with Image.open(io.BytesIO(raw)) as img:
+                meta["width"] = int(img.width)
+                meta["height"] = int(img.height)
+        except Exception:
+            pass
+    return meta
+
+
+def ingest_run_artifact(
+    db: Session,
+    run_id: str,
+    *,
+    local_path: str | None = None,
+    raw_bytes: bytes | None = None,
+    data_uri: str | None = None,
+    source_url: str | None = None,
+    mime_type: str | None = None,
+    modality: str | None = None,
+    filename_hint: str | None = None,
+    prompt: str = "",
+    engine: str | None = None,
+    model_label: str | None = None,
+    generation_tier: str = "harness_native",
+    generator_actor: str = "external_agent",
+    model_profile_id: str | None = None,
+    model_profile_name: str | None = None,
+    provider_name: str | None = None,
+    provider_protocol: str | None = None,
+    model_name: str | None = None,
+    recipe: dict[str, Any] | None = None,
+    derived_from: list[str] | None = None,
+    reference_uris: list[str] | None = None,
+    source_asset_uri: str | None = None,
+    dimension_card_refs: list[dict[str, Any]] | None = None,
+    caption: str | None = None,
+    role: str = "output",
+    pin_to_board: bool = True,
+    board_id: str | None = None,
+    link_from: str | None = None,
+    fulfills_request_id: str | None = None,
+    root: Path | None = None,
+) -> dict[str, Any]:
+    run = db.get(PipelineRun, run_id)
+    if run is None:
+        raise LookupError(f"Run '{run_id}' not found")
+
+    raw, ext, detected_mime, resolved_name = _load_artifact_bytes(
+        local_path=local_path,
+        raw_bytes=raw_bytes,
+        data_uri=data_uri,
+        source_url=source_url,
+        mime_type=mime_type,
+        filename_hint=filename_hint,
+        root=root,
+    )
+    resolved_modality = _normalize_modality_label(modality, detected_mime)
+    media_meta = _extract_media_meta(raw, detected_mime)
+
+    stamp = _utcnow().strftime("%Y%m%d_%H%M%S")
+    short_id = uuid.uuid4().hex[:8]
+    safe_stem = (
+        re.sub(r"[^a-zA-Z0-9_-]+", "_", Path(filename_hint or resolved_name or "artifact").stem).strip("_")[:32]
+        or "artifact"
+    )
+    rel_dir = get_settings().assets_dir / run_id / "generated"
+    rel_dir.mkdir(parents=True, exist_ok=True)
+    target_path = rel_dir / f"{stamp}_{safe_stem}_{short_id}.{ext}"
+    target_path.write_bytes(raw)
+    stored_uri = str(target_path)
+
+    provenance = normalize_provenance(
+        generation_tier=generation_tier,
+        generator_actor=generator_actor,
+        model_profile_id=model_profile_id,
+        model_profile_name=model_profile_name,
+        provider_name=provider_name,
+        provider_protocol=provider_protocol,
+        model_name=model_name,
+        modality=resolved_modality,
+        mime_type=detected_mime,
+        engine=engine,
+        model_label=model_label,
+        recipe=recipe,
+        derived_from=derived_from,
+        prompt=prompt,
+        reference_uris=reference_uris,
+        source_asset_uri=source_asset_uri,
+        dimension_card_refs=dimension_card_refs,
+    )
+
+    if detected_mime.startswith("image/"):
+        artifact_type = "generated_image"
+        stage_name = "copy_image_generation"
+    elif detected_mime.startswith("video/"):
+        artifact_type = "generated_video"
+        stage_name = "video_generation"
+    elif detected_mime.startswith("audio/"):
+        artifact_type = "generated_audio"
+        stage_name = "audio_generation"
+    else:
+        artifact_type = "generated_artifact"
+        stage_name = f"{resolved_modality}_generation"[:32]
+
+    artifact = Artifact(
+        run_id=run_id,
+        stage_name=stage_name,
+        artifact_type=artifact_type,
+        uri=stored_uri,
+        payload={
+            "provenance": provenance,
+            "caption": (caption or "").strip(),
+            "role": role,
+            "prompt": prompt,
+            "mime_type": detected_mime,
+            "modality": resolved_modality,
+            "media_meta": media_meta,
+            "filename": resolved_name,
+            "image_provider": provider_name or provenance.get("engine"),
+            "image_model": provenance.get("model_label") or model_name,
+            "generator_actor": provenance["generator_actor"],
+        },
+    )
+    db.add(artifact)
+    db.flush()
+
+    board_node_id: str | None = None
+    pinned_board_id: str | None = None
+    board_revision: int | None = None
+
+    if pin_to_board:
+        actor_name = provenance["generator_actor"] or "external_agent"
+        session = BoardToolSession(
+            db,
+            run,
+            board_id=board_id,
+            actor=actor_name,
+            stage_task_id=f"media-{short_id}",
+        )
+        resolved_link = _resolve_board_link_from(session, link_from or source_asset_uri)
+        board_role = role if role in {"source", "reference", "style", "output"} else "output"
+        label_str = (
+            (caption or "").strip()[:120]
+            or f"{provenance['generator_actor']} · {provenance.get('model_label') or provenance.get('engine') or resolved_modality}"
+        )
+        if detected_mime.startswith("image/") or detected_mime.startswith("video/"):
+            place_args: dict[str, Any] = {
+                "items": [
+                    {
+                        "asset_id": artifact.id,
+                        "caption": label_str,
+                        "role": board_role,
+                    }
+                ],
+                "layout": "row",
+            }
+            if resolved_link:
+                place_args["link_from"] = resolved_link
+            result = session.execute("place_assets", place_args)
+            if not result.ok:
+                raise ValueError(f"Failed to pin artifact to board: {result.error}")
+            placed_nodes = result.data.get("nodes") or []
+            if placed_nodes and isinstance(placed_nodes[0], dict):
+                board_node_id = placed_nodes[0].get("node_id") or placed_nodes[0].get("id")
+        else:
+            note_lines = [
+                f"[{resolved_modality.upper()}] {resolved_name}",
+                f"Model: {provenance.get('model_label') or provenance.get('engine') or actor_name}",
+            ]
+            if caption:
+                note_lines.append(caption.strip()[:160])
+            note_lines.append(f"URI: {stored_uri}")
+            note_args: dict[str, Any] = {
+                "text": "\n".join(note_lines),
+                "intent": "finding",
+            }
+            if resolved_link:
+                note_args["near"] = resolved_link
+            result = session.execute("create_note", note_args)
+            if not result.ok:
+                raise ValueError(f"Failed to pin artifact note to board: {result.error}")
+            board_node_id = result.data.get("node_id")
+        board = session.commit(summary=f"ingest {resolved_modality} ({provenance['generator_actor']})")
+        pinned_board_id = board.id if board is not None else session.board_id
+        board_revision = int(board.revision) if board is not None else None
+
+    completed_request: dict[str, Any] | None = None
+    if fulfills_request_id:
+        req = db.get(MediaGenerationRequest, fulfills_request_id)
+        if req is None:
+            raise LookupError(f"Generation request '{fulfills_request_id}' not found")
+        if req.run_id != run_id:
+            raise ValueError("Generation request does not belong to this run")
+        req.status = "completed"
+        req.claimed_by = req.claimed_by or provenance["generator_actor"]
+        req.claimed_at = req.claimed_at or _utcnow()
+        req.result_asset_uri = stored_uri
+        req.result_asset_id = artifact.id
+        req.result_board_node_id = board_node_id
+        req.result_provenance = provenance
+        req.completed_at = _utcnow()
+        db.flush()
+        completed_request = serialize_generation_request(req)
+
+    return {
+        "asset_id": artifact.id,
+        "uri": stored_uri,
+        "modality": resolved_modality,
+        "mime_type": detected_mime,
+        "media_meta": media_meta,
+        "provenance": provenance,
+        "board_id": pinned_board_id,
+        "board_revision": board_revision,
+        "board_node_id": board_node_id,
+        "fulfilled_request": completed_request,
+    }
+
+
 def ingest_run_image(
     db: Session,
     run_id: str,
@@ -778,16 +1160,14 @@ def ingest_run_image(
         image_url=image_url,
         root=root,
     )
-    stamp = _utcnow().strftime("%Y%m%d_%H%M%S")
-    short_id = uuid.uuid4().hex[:8]
-    safe_stem = re.sub(r"[^a-zA-Z0-9_-]+", "_", Path(filename_hint or "image").stem).strip("_")[:32] or "image"
-    rel_dir = get_settings().assets_dir / run_id / "generated"
-    rel_dir.mkdir(parents=True, exist_ok=True)
-    target_path = rel_dir / f"{stamp}_{safe_stem}_{short_id}.{ext}"
-    target_path.write_bytes(raw)
-    stored_uri = str(target_path)
-
-    provenance = normalize_provenance(
+    return ingest_run_artifact(
+        db,
+        run_id,
+        raw_bytes=raw,
+        mime_type=_EXT_TO_MIME.get(ext, "image/png"),
+        modality="image",
+        filename_hint=filename_hint or f"image.{ext}",
+        prompt=prompt,
         generation_tier=generation_tier,
         generator_actor=generator_actor,
         model_profile_id=model_profile_id,
@@ -795,95 +1175,17 @@ def ingest_run_image(
         provider_name=provider_name,
         provider_protocol=provider_protocol,
         model_name=model_name,
-        prompt=prompt,
         reference_uris=reference_uris,
         source_asset_uri=source_asset_uri,
         dimension_card_refs=dimension_card_refs,
+        caption=caption,
+        role=role,
+        pin_to_board=pin_to_board,
+        board_id=board_id,
+        link_from=link_from,
+        fulfills_request_id=fulfills_request_id,
+        root=root,
     )
-
-    artifact = Artifact(
-        run_id=run_id,
-        stage_name="copy_image_generation",
-        artifact_type="generated_image",
-        uri=stored_uri,
-        payload={
-            "provenance": provenance,
-            "caption": (caption or "").strip(),
-            "role": role,
-            "prompt": prompt,
-            "image_provider": provider_name,
-            "image_model": model_name,
-            "generator_actor": provenance["generator_actor"],
-        },
-    )
-    db.add(artifact)
-    db.flush()
-
-    board_node_id: str | None = None
-    pinned_board_id: str | None = None
-    board_revision: int | None = None
-
-    if pin_to_board:
-        actor_name = provenance["generator_actor"] or "external_agent"
-        session = BoardToolSession(
-            db,
-            run,
-            board_id=board_id,
-            actor=actor_name,
-            stage_task_id=f"media-{short_id}",
-        )
-        resolved_link = _resolve_board_link_from(session, link_from or source_asset_uri)
-        board_role = role if role in {"source", "reference", "style", "output"} else "output"
-        place_args: dict[str, Any] = {
-            "items": [
-                {
-                    "asset_id": artifact.id,
-                    "caption": (caption or "").strip()[:120]
-                    or f"{provenance['generator_actor']} · {provenance['model_name'] or provenance['generation_tier']}",
-                    "role": board_role,
-                }
-            ],
-            "layout": "row",
-        }
-        if resolved_link:
-            place_args["link_from"] = resolved_link
-        result = session.execute("place_assets", place_args)
-        if not result.ok:
-            raise ValueError(f"Failed to pin image to board: {result.error}")
-        placed_nodes = result.data.get("nodes") or []
-        if placed_nodes and isinstance(placed_nodes[0], dict):
-            board_node_id = placed_nodes[0].get("node_id") or placed_nodes[0].get("id")
-        board = session.commit(summary=f"ingest image ({provenance['generator_actor']})")
-        pinned_board_id = board.id if board is not None else session.board_id
-        board_revision = int(board.revision) if board is not None else None
-
-    completed_request: dict[str, Any] | None = None
-    if fulfills_request_id:
-        req = db.get(MediaGenerationRequest, fulfills_request_id)
-        if req is None:
-            raise LookupError(f"Generation request '{fulfills_request_id}' not found")
-        if req.run_id != run_id:
-            raise ValueError("Generation request does not belong to this run")
-        req.status = "completed"
-        req.claimed_by = req.claimed_by or provenance["generator_actor"]
-        req.claimed_at = req.claimed_at or _utcnow()
-        req.result_asset_uri = stored_uri
-        req.result_asset_id = artifact.id
-        req.result_board_node_id = board_node_id
-        req.result_provenance = provenance
-        req.completed_at = _utcnow()
-        db.flush()
-        completed_request = serialize_generation_request(req)
-
-    return {
-        "asset_id": artifact.id,
-        "uri": stored_uri,
-        "provenance": provenance,
-        "board_id": pinned_board_id,
-        "board_revision": board_revision,
-        "board_node_id": board_node_id,
-        "fulfilled_request": completed_request,
-    }
 
 
 def _load_reference_inputs(
@@ -1050,6 +1352,66 @@ def generate_run_image(
     )
 
 
+def compile_handoff_packet(
+    db: Session,
+    run: PipelineRun,
+    row: MediaGenerationRequest,
+) -> dict[str, Any]:
+    board_ctx = board_context_for_run(db, run) or {}
+    output_specs = list(board_ctx.get("output_specs") or [])
+    dimension_locks = list(board_ctx.get("dimension_locks") or [])
+    task_label = run.task_code or run.id
+    task_title = (run.title or run.product_code or "").strip()
+    target_model = row.preferred_model or row.preferred_engine or "Auto"
+
+    lines = [
+        f"# Crispy Work Order · {task_label}" + (f" ({task_title})" if task_title else ""),
+        f"- Request ID: `{row.id}`",
+        f"- Modality: `{row.modality}` | Kind: `{row.request_kind}`",
+        f"- Preferred Engine / Model: `{target_model}`",
+    ]
+    if row.size:
+        lines.append(f"- Target Size / Ratio: `{row.size}`")
+    if row.source_asset_uri:
+        lines.append(f"- Source Asset: `{row.source_asset_uri}`")
+    if row.reference_uris:
+        lines.append("- Reference Assets:")
+        for ref in row.reference_uris:
+            lines.append(f"  - `{ref}`")
+    if output_specs:
+        lines.append("- Board Output Specs:")
+        for spec in output_specs:
+            ratio = spec.get("aspect_ratio") or ""
+            dims = f"{spec.get('width')}x{spec.get('height')}" if spec.get("width") and spec.get("height") else ""
+            channel = spec.get("channel") or spec.get("label") or "spec"
+            lines.append(f"  - {channel}: {ratio} {dims}".strip())
+    if dimension_locks:
+        lines.append("- Locked Dimension Cards:")
+        for lock in dimension_locks:
+            asset_name = lock.get("asset_name") or lock.get("asset_id") or "Asset"
+            axis = lock.get("axis") or ""
+            card_uri = lock.get("uri") or ""
+            lines.append(f"  - {asset_name} ({axis}): {card_uri}".strip())
+    lines.extend(["", "## Creative Prompt / Direction", row.prompt])
+
+    return {
+        "task_code": task_label,
+        "task_title": task_title,
+        "request_id": row.id,
+        "modality": row.modality,
+        "request_kind": row.request_kind,
+        "preferred_engine": row.preferred_engine,
+        "preferred_model": row.preferred_model,
+        "size": row.size,
+        "source_asset_uri": row.source_asset_uri,
+        "reference_uris": list(row.reference_uris or []),
+        "output_specs": output_specs,
+        "dimension_locks": dimension_locks,
+        "prompt": row.prompt,
+        "markdown": "\n".join(lines),
+    }
+
+
 def serialize_generation_request(row: MediaGenerationRequest) -> dict[str, Any]:
     return {
         "id": row.id,
@@ -1064,6 +1426,9 @@ def serialize_generation_request(row: MediaGenerationRequest) -> dict[str, Any]:
         "reference_uris": list(row.reference_uris or []),
         "size": row.size,
         "preferred_actor": row.preferred_actor,
+        "preferred_engine": row.preferred_engine,
+        "preferred_model": row.preferred_model,
+        "handoff_packet": dict(row.handoff_packet or {}),
         "allow_any_actor": bool(row.allow_any_actor),
         "claimed_by": row.claimed_by,
         "claimed_at": row.claimed_at.isoformat() if row.claimed_at else None,
@@ -1098,6 +1463,7 @@ def create_generation_request(
     run_id: str,
     *,
     prompt: str,
+    modality: str = "image",
     request_kind: str = "redraw",
     source_asset_uri: str | None = None,
     source_asset_id: str | None = None,
@@ -1105,6 +1471,8 @@ def create_generation_request(
     size: str | None = None,
     reference_uris: list[str] | None = None,
     preferred_actor: str | None = None,
+    preferred_engine: str | None = None,
+    preferred_model: str | None = None,
     allow_any_actor: bool = False,
     target_profile_id: str | None = None,
     pin_to_board: bool = True,
@@ -1117,9 +1485,12 @@ def create_generation_request(
     clean_prompt = (prompt or "").strip()
     if not clean_prompt:
         raise ValueError("prompt is required")
+    clean_modality = (modality or "image").strip().lower() or "image"
     clean_kind = "generate" if request_kind == "generate" else "redraw"
     clean_source_uri = (source_asset_uri or "").strip() or None
     clean_preferred = (preferred_actor or "").strip() or None
+    clean_pref_engine = (preferred_engine or "").strip() or None
+    clean_pref_model = (preferred_model or "").strip() or None
     refs = list(reference_uris or [])
     if clean_source_uri and clean_source_uri not in refs:
         refs.insert(0, clean_source_uri)
@@ -1134,6 +1505,11 @@ def create_generation_request(
 
     if chosen_profile_id:
         execute_now = True
+    elif clean_modality != "image" or clean_pref_engine or clean_pref_model:
+        # Portable Work Order: executed by external agent or human handoff packet
+        execute_now = False
+        if not resolved_preferred:
+            resolved_allow_any = True
     elif clean_preferred or allow_any_actor:
         execute_now = False
     else:
@@ -1161,7 +1537,7 @@ def create_generation_request(
     req = MediaGenerationRequest(
         run_id=run_id,
         board_id=board_id,
-        modality="image",
+        modality=clean_modality,
         request_kind=clean_kind,
         status="pending",
         source_asset_uri=clean_source_uri,
@@ -1170,6 +1546,8 @@ def create_generation_request(
         reference_uris=refs,
         size=(size or "").strip() or None,
         preferred_actor=resolved_preferred,
+        preferred_engine=clean_pref_engine,
+        preferred_model=clean_pref_model,
         allow_any_actor=resolved_allow_any,
         target_profile_id=chosen_profile_id,
         metadata_json={
@@ -1180,6 +1558,8 @@ def create_generation_request(
         },
     )
     db.add(req)
+    db.flush()
+    req.handoff_packet = compile_handoff_packet(db, run, req)
     db.flush()
 
     generated: dict[str, Any] | None = None

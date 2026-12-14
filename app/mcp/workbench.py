@@ -94,6 +94,7 @@ from app.services.inspirations import (  # noqa: E402
 from app.services.media_generation import (  # noqa: E402
     claim_generation_request,
     generate_run_image,
+    ingest_run_artifact,
     ingest_run_image,
     list_generation_requests,
     resolve_effective_image_route,
@@ -374,6 +375,40 @@ class ClaimGenerationRequestArgs(_McpArgs):
     force: bool = Field(
         default=False,
         description="Set true only to take over a request assigned to another specific actor.",
+    )
+
+
+class IngestArtifactArgs(_McpArgs):
+    run_id: str | None = Field(default=None, description="Run ID or TSK-xxx code (defaults to selected run or request's run).")
+    local_path: str | None = Field(default=None, description="Local file path to the generated artifact (image, video, audio, 3D GLB, HTML, etc.).")
+    data_uri: str | None = Field(default=None, description="Base64 data URI (data:<mime>;base64,...).")
+    source_url: str | None = Field(default=None, description="HTTP(S) URL of the generated artifact.")
+    mime_type: str | None = Field(default=None, description="Explicit MIME type (optional; inferred from path/data URI if omitted).")
+    modality: str | None = Field(default=None, description="Freeform modality label (e.g. image, video, audio, 3d, html, document).")
+    filename_hint: str | None = Field(default=None, description="Optional filename hint for storage.")
+    prompt: str = Field(default="", description="Prompt or creative direction used to produce this artifact.")
+    engine: str | None = Field(default=None, description="Freeform engine/channel label (e.g. antigravity-native, fal-mcp, comfyui, human:jimeng-web).")
+    model_label: str | None = Field(default=None, description="Freeform model label (e.g. Nano Banana Pro, Seedance 2, Flux.2, Suno v4.5).")
+    recipe: dict[str, Any] = Field(default_factory=dict, description="Opaque model/workflow recipe JSON (seed, steps, workflow graph, parameters, etc.).")
+    derived_from: list[str] = Field(default_factory=list, description="Parent artifact/reference URIs this output was derived from.")
+    generation_tier: Literal["harness_native", "external_gateway", "builtin", "unknown"] = Field(
+        default="harness_native",
+        description="Origin tier (defaults to harness_native).",
+    )
+    caption: str | None = Field(default=None, description="Short caption shown on the instruction board.")
+    role: Literal["source", "reference", "style", "output"] = Field(default="output")
+    pin_to_board: bool = Field(default=True, description="Automatically pin onto the task's instruction board.")
+    board_id: str | None = Field(default=None, description="Target board tab ID.")
+    link_from: str | None = Field(default=None, description="Optional source node ID, mark, or asset URI to link from.")
+    reference_uris: list[str] = Field(default_factory=list)
+    source_asset_uri: str | None = Field(default=None, description="Source asset URI when iterating/redrawing.")
+    dimension_card_refs: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="Optional Dimension Card provenance records [{asset_id, card_id, axis, uri, status}].",
+    )
+    fulfills_request_id: str | None = Field(
+        default=None,
+        description="Pending generation/redraw request ID completed by this artifact.",
     )
 
 
@@ -668,6 +703,12 @@ _WORKBENCH_SPECS: list[tuple[str, type[BaseModel], bool, str]] = [
         ClaimGenerationRequestArgs,
         False,
         "Claim a pending redraw/generation request before fulfilling it.",
+    ),
+    (
+        "ingest_artifact",
+        IngestArtifactArgs,
+        False,
+        "Save any modality artifact (image, video, audio, 3D, HTML, doc) with opaque provenance recipe & lineage, pin it to the board, and optionally fulfill a Work Order.",
     ),
     (
         "ingest_generated_image",
@@ -1225,6 +1266,60 @@ def call_tool(
                 db.refresh(row)
                 return _ok_result({"ok": True, "request": serialize_generation_request(row)}, root=config.root)
             except (LookupError, ValueError) as exc:
+                db.rollback()
+                return _error_result(str(exc))
+
+    if name == "ingest_artifact":
+        parsed = IngestArtifactArgs.model_validate(raw_args)
+        with SessionLocal() as db:
+            target_run_id = _resolve_target_run_id(
+                db,
+                state,
+                parsed.run_id,
+                fulfills_request_id=parsed.fulfills_request_id,
+            )
+            if not target_run_id:
+                return _error_result("run_id is required (pass run_id or call select_run first)")
+            target_board_id = parsed.board_id or (
+                state.get("board_id") if target_run_id == state.get("run_id") else None
+            )
+            try:
+                result = ingest_run_artifact(
+                    db,
+                    target_run_id,
+                    local_path=parsed.local_path,
+                    data_uri=parsed.data_uri,
+                    source_url=parsed.source_url,
+                    mime_type=parsed.mime_type,
+                    modality=parsed.modality,
+                    filename_hint=parsed.filename_hint,
+                    prompt=parsed.prompt,
+                    engine=parsed.engine,
+                    model_label=parsed.model_label,
+                    recipe=parsed.recipe,
+                    derived_from=parsed.derived_from,
+                    generation_tier=parsed.generation_tier,
+                    generator_actor=config.actor,
+                    model_name=parsed.model_label,
+                    provider_name=parsed.engine,
+                    reference_uris=parsed.reference_uris,
+                    source_asset_uri=parsed.source_asset_uri,
+                    dimension_card_refs=parsed.dimension_card_refs,
+                    caption=parsed.caption,
+                    role=parsed.role,
+                    pin_to_board=parsed.pin_to_board,
+                    board_id=target_board_id,
+                    link_from=parsed.link_from,
+                    fulfills_request_id=parsed.fulfills_request_id,
+                    root=config.root,
+                )
+                db.commit()
+                state["run_id"] = target_run_id
+                if result.get("board_id"):
+                    state["board_id"] = result["board_id"]
+                imgs = [result["uri"]] if str(result.get("mime_type") or "").startswith("image/") else None
+                return _ok_result({"ok": True, **result}, images=imgs, root=config.root)
+            except (LookupError, ValueError, BoardError, BoardToolError, BoardConflict) as exc:
                 db.rollback()
                 return _error_result(str(exc))
 

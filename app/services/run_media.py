@@ -2,7 +2,31 @@
 from sqlalchemy import case, exists, func, literal, or_, select, union_all
 from sqlalchemy.orm import Session
 
-from app.data.models import Artifact, VariantAsset
+from app.data.models import Artifact, ArtifactTrustVote, VariantAsset
+
+
+def _infer_media_kind(artifact_type: str, uri: str, mime_type: str | None = None) -> str:
+    lower_uri = (uri or "").lower()
+    lower_mime = (mime_type or "").lower()
+    if (
+        artifact_type in ("generated_video", "reference_video")
+        or lower_mime.startswith("video/")
+        or lower_uri.endswith((".mp4", ".mov", ".m4v", ".webm"))
+    ):
+        return "video"
+    if (
+        artifact_type in ("generated_audio", "reference_audio")
+        or lower_mime.startswith("audio/")
+        or lower_uri.endswith((".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac"))
+    ):
+        return "audio"
+    if (
+        artifact_type in ("generated_image", "reference_image", "storyboard_frame")
+        or lower_mime.startswith("image/")
+        or lower_uri.endswith((".png", ".jpg", ".jpeg", ".webp", ".gif", ".avif", ".svg"))
+    ):
+        return "image"
+    return "file"
 
 
 def run_media_summaries(
@@ -16,7 +40,8 @@ def run_media_summaries(
         return {}
     input_uri = func.lower(Artifact.uri)
     video_input = or_(*(input_uri.like(f"%.{ext}") for ext in ("mp4", "mov", "m4v", "webm")))
-    image_input = or_(*(input_uri.like(f"%.{ext}") for ext in ("png", "jpg", "jpeg", "webp", "gif", "avif")))
+    audio_input = or_(*(input_uri.like(f"%.{ext}") for ext in ("mp3", "wav", "m4a", "ogg", "flac", "aac")))
+    image_input = or_(*(input_uri.like(f"%.{ext}") for ext in ("png", "jpg", "jpeg", "webp", "gif", "avif", "svg")))
     generated = select(
         VariantAsset.run_id.label("run_id"), VariantAsset.uri.label("uri"),
         case((VariantAsset.asset_type == "video", "video"), else_="image").label("kind"),
@@ -35,12 +60,30 @@ def run_media_summaries(
     )
     inputs = select(
         Artifact.run_id.label("run_id"), Artifact.uri.label("uri"),
-        case((or_(video_input, Artifact.artifact_type.in_(["generated_video", "reference_video"])), "video"), else_="image").label("kind"),
-        case((Artifact.artifact_type.in_(["input_file", "reference_image", "reference_video"]), 1), else_=0).label("source_rank"), Artifact.created_at.label("created_at"),
+        case(
+            (or_(video_input, Artifact.artifact_type.in_(["generated_video", "reference_video"])), "video"),
+            (or_(audio_input, Artifact.artifact_type.in_(["generated_audio", "reference_audio"])), "audio"),
+            (or_(image_input, Artifact.artifact_type.in_(["generated_image", "reference_image", "storyboard_frame"])), "image"),
+            else_="file",
+        ).label("kind"),
+        case((Artifact.artifact_type.in_(["input_file", "reference_image", "reference_video", "reference_audio"]), 1), else_=0).label("source_rank"),
+        Artifact.created_at.label("created_at"),
     ).where(
         Artifact.run_id.in_(run_ids),
-        Artifact.artifact_type.in_(["input_file", "reference_image", "reference_video", "generated_image", "generated_video", "storyboard_frame"]),
-        or_(Artifact.artifact_type != "input_file", image_input, video_input),
+        Artifact.artifact_type.in_(
+            [
+                "input_file",
+                "reference_image",
+                "reference_video",
+                "reference_audio",
+                "generated_image",
+                "generated_video",
+                "generated_audio",
+                "generated_artifact",
+                "storyboard_frame",
+            ]
+        ),
+        or_(Artifact.artifact_type != "input_file", image_input, video_input, audio_input),
         func.trim(Artifact.uri) != "", ~Artifact.uri.contains("_generation_error."),
         ~failed_variant_asset,
     )
@@ -74,6 +117,13 @@ def run_media_summaries(
             if not uris:
                 continue
             prov_map = provenance_map_for_uris(db, r_id, uris)
+            votes = db.scalars(
+                select(ArtifactTrustVote).where(
+                    ArtifactTrustVote.run_id == r_id,
+                    ArtifactTrustVote.artifact_uri.in_(uris),
+                )
+            ).all()
+            vote_by_uri = {v.artifact_uri: v.verdict for v in votes}
             for item in summary["media_previews"]:
                 matched = prov_map.get(item["uri"])
                 if matched:
@@ -82,4 +132,10 @@ def run_media_summaries(
                         item["asset_id"] = asset_id
                     if provenance:
                         item["provenance"] = provenance
+                        if provenance.get("mime_type"):
+                            item["mime_type"] = provenance["mime_type"]
+                        if provenance.get("modality"):
+                            item["modality"] = provenance["modality"]
+                if item["uri"] in vote_by_uri and vote_by_uri[item["uri"]] in ("approved", "needs_redraw"):
+                    item["trust_status"] = vote_by_uri[item["uri"]]
     return result
