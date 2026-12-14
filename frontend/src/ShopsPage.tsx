@@ -122,7 +122,7 @@ export default function ShopsPage({
   }, [demo, locale]);
   useEffect(() => {
     const frame = requestAnimationFrame(() =>
-      document.querySelector<HTMLElement>(".page-title")?.focus(),
+      document.querySelector<HTMLElement>(".breadcrumb")?.focus(),
     );
     return () => cancelAnimationFrame(frame);
   }, [path]);
@@ -421,13 +421,10 @@ export default function ShopsPage({
                 { label: t("Shops & credentials", "店铺与凭证") },
               ]
         }
-      />
-      <div className="resource-header">
-        <div className="resource-name">
-          {editing && (
-            <IconButton
-              icon={ArrowLeft}
-              label={t("Back to shop credentials", "返回店铺凭证")}
+        actions={
+          editing ? (
+            <Button
+              variant="outline"
               onClick={() =>
                 go(
                   shared
@@ -437,29 +434,18 @@ export default function ShopsPage({
                       : "/shops",
                 )
               }
-            />
-          )}
-          <p className="page-title" tabIndex={-1}>
-            {newShop
-              ? t("Add shop", "添加店铺")
-              : shopEdit
-                ? t("Edit shop", "编辑店铺")
-                : accountEdit
-                  ? accountId === "new"
-                    ? t("Add channel account", "添加渠道账号")
-                    : t("Edit account credentials", "编辑账号凭证")
-                  : globalConfig
-                    ? t("Edit shared mapping", "编辑共享映射")
-                    : t("Shops & credentials", "店铺与凭证")}
-          </p>
-        </div>
-        {!editing && (
-          <Button onClick={() => go("/shops/new")}>
-            <Plus size={15} />
-            {t("Add shop", "添加店铺")}
-          </Button>
-        )}
-      </div>
+            >
+              <ArrowLeft size={14} />
+              {t("Back", "返回")}
+            </Button>
+          ) : (
+            <Button onClick={() => go("/shops/new")}>
+              <Plus size={15} />
+              {t("Add shop", "添加店铺")}
+            </Button>
+          )
+        }
+      />
       {error && (
         <div className="alert" role="alert">
           <span>{error}</span>

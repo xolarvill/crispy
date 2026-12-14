@@ -418,11 +418,14 @@ body {
   max-width: 1240px;
   margin: 0;
 }
+.page-top-bar {
+  margin-bottom: 16px;
+}
 .breadcrumb {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--muted-foreground);
-  margin-bottom: 25px;
-  gap: 9px;
+  margin-bottom: 0;
+  gap: 8px;
 }
 .resource-header {
   margin-bottom: 25px;

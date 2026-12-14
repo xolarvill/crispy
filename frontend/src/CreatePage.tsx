@@ -325,15 +325,12 @@ export default function CreatePage({
   ];
   return (
     <>
-      <div className="resource-header">
-        <div className="resource-name">
-          <IconButton
-            icon={ArrowLeft}
-            label={t("Back to tasks", "返回任务列表")}
-            onClick={() => go("/tasks")}
-          />
-          <p className="page-title">{t("New task", "新建任务")}</p>
-        </div>
+      <div className="page-top-bar">
+        <IconButton
+          icon={ArrowLeft}
+          label={t("Back to tasks", "返回任务列表")}
+          onClick={() => go("/tasks")}
+        />
         <span className="muted">
           {demo
             ? t("Demo · no generation runs", "演示 · 不执行生成")

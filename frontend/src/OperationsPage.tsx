@@ -318,17 +318,16 @@ export default function OperationsPage({
   }
   return (
     <div className="operations-page">
-      <Breadcrumb items={breadcrumbItems} />
-      <div className="resource-header">
-        <p className="page-title" tabIndex={-1}>
-          {pick(titles[section], locale)}
-        </p>
-        <IconButton
-          icon={RefreshCw}
-          label={t("Refresh", "刷新")}
-          onClick={() => setRevision((v) => v + 1)}
-        />
-      </div>
+      <Breadcrumb
+        items={breadcrumbItems}
+        actions={
+          <IconButton
+            icon={RefreshCw}
+            label={t("Refresh", "刷新")}
+            onClick={() => setRevision((v) => v + 1)}
+          />
+        }
+      />
       <div className="operations-toolbar">
         {section !== "memory" && (
           <label>

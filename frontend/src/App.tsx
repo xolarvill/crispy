@@ -365,7 +365,7 @@ export default function App() {
   }, []);
   useEffect(() => {
     const frame = requestAnimationFrame(() =>
-      document.querySelector<HTMLElement>(".page-title")?.focus(),
+      document.querySelector<HTMLElement>(".breadcrumb")?.focus(),
     );
     return () => cancelAnimationFrame(frame);
   }, [path]);
@@ -681,7 +681,7 @@ export default function App() {
               onClick={() => navigate("/models")}
             >
               <Sliders size={16} />
-              {t("Models & Trust", "模型与信任")}
+              {t("Models", "模型")}
             </a>
             <a
               className={`nav-link ${isShops ? "active" : ""}`}
@@ -797,6 +797,40 @@ export default function App() {
                         },
                       ]
                 }
+                actions={
+                  !isNew && !isInspirations ? (
+                    <>
+                      {isAssets ? (
+                        <div className="assets-mode-switch" role="group" aria-label={t("Assets view", "素材视图")}>
+                          <AnimatedSelection active={assetsSubTab}>
+                            <button
+                              type="button"
+                              data-selection-id="kb"
+                              aria-pressed={assetsSubTab === "kb"}
+                              className={assetsSubTab === "kb" ? "active" : ""}
+                              onClick={() => setAssetsSubTab("kb")}
+                            >
+                              {t("Asset Cards KB", "资产维度库")}
+                            </button>
+                            <button
+                              type="button"
+                              data-selection-id="media"
+                              aria-pressed={assetsSubTab === "media"}
+                              className={assetsSubTab === "media" ? "active" : ""}
+                              onClick={() => setAssetsSubTab("media")}
+                            >
+                              {t("Task Media", "任务素材")}
+                            </button>
+                          </AnimatedSelection>
+                        </div>
+                      ) : null}
+                      <Button onClick={() => go("/new")}>
+                        <Plus size={15} />
+                        {t("New task", "新建任务")}
+                      </Button>
+                    </>
+                  ) : undefined
+                }
               />
             )}
             {error && !isShops && !isModels && !isInspirations && !isBrandVi && (
@@ -836,24 +870,12 @@ export default function App() {
                 notify={setToast}
               />
             ) : isBrandVi ? (
-              <>
-                <Breadcrumb
-                  items={[
-                    {
-                      label: t("Insights & operations", "洞察与运营"),
-                      href: "#/product-research",
-                      onClick: () => navigate("/product-research"),
-                    },
-                    { label: t("Brand VI", "品牌 VI") },
-                  ]}
-                />
-                <BrandViPage
-                  activeProjectId={activeProjectId}
-                  activeProjectName={activeProject?.name || activeProjectId}
-                  notify={setToast}
-                  onOpenTask={(code) => go(`/tasks/${code}`)}
-                />
-              </>
+              <BrandViPage
+                activeProjectId={activeProjectId}
+                activeProjectName={activeProject?.name || activeProjectId}
+                notify={setToast}
+                onOpenTask={(code) => go(`/tasks/${code}`)}
+              />
             ) : isNew ? (
               <NewTaskModal
                 demo={false}
@@ -910,41 +932,6 @@ export default function App() {
               )
             ) : (
               <>
-                <div className="resource-header">
-                  <p className="page-title" tabIndex={-1}>
-                    {isAssets ? t("Product assets", "产品素材") : t("Tasks", "任务")}
-                  </p>
-                  <div className="resource-header-actions">
-                    {isAssets ? (
-                      <div className="assets-mode-switch" role="group" aria-label={t("Assets view", "素材视图")}>
-                        <AnimatedSelection active={assetsSubTab}>
-                          <button
-                            type="button"
-                            data-selection-id="kb"
-                            aria-pressed={assetsSubTab === "kb"}
-                            className={assetsSubTab === "kb" ? "active" : ""}
-                            onClick={() => setAssetsSubTab("kb")}
-                          >
-                            {t("Asset Cards KB", "资产维度库")}
-                          </button>
-                          <button
-                            type="button"
-                            data-selection-id="media"
-                            aria-pressed={assetsSubTab === "media"}
-                            className={assetsSubTab === "media" ? "active" : ""}
-                            onClick={() => setAssetsSubTab("media")}
-                          >
-                            {t("Task Media", "任务素材")}
-                          </button>
-                        </AnimatedSelection>
-                      </div>
-                    ) : null}
-                    <Button onClick={() => go("/new")}>
-                      <Plus size={15} />
-                      {t("New task", "新建任务")}
-                    </Button>
-                  </div>
-                </div>
                 {isAssets && assetsSubTab === "kb" ? (
                   <ReusableAssetsPage
                     activeProjectId={activeProjectId}

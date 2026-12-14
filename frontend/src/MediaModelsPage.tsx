@@ -6,7 +6,6 @@ import {
   Pencil,
   Plus,
   RefreshCw,
-  ShieldCheck,
   Sparkles,
   Star,
   ThumbsDown,
@@ -107,6 +106,7 @@ export default function MediaModelsPage({
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
   const [form, setForm] = useState<ToolFormState | null>(null);
+  const [customEditing, setCustomEditing] = useState<Record<string, boolean>>({});
   const [customChoice, setCustomChoice] = useState<Record<string, string>>({});
 
   useEffect(() => {
@@ -154,13 +154,13 @@ export default function MediaModelsPage({
   function channelLabel(channel: string): string {
     switch (channel) {
       case "agent_native":
-        return t("Agent Native", "Agent 原生");
+        return t("Agent", "Agent");
       case "external_mcp":
-        return t("External MCP / CLI", "外部 MCP / CLI");
+        return "MCP / CLI";
       case "local_workflow":
-        return t("Local Workflow", "本地工作流");
+        return t("Local", "本地");
       case "web_manual":
-        return t("Web App (Manual)", "网页工具（手动搬运）");
+        return t("Web", "网页");
       default:
         return channel;
     }
@@ -172,7 +172,7 @@ export default function MediaModelsPage({
   const visibleDefaults = overview.modality_defaults.filter(
     (d) => modalityFilter === "all" || d.modality === modalityFilter,
   );
-  const visibleTrust = scorecard.filter(
+  const visibleRatings = scorecard.filter(
     (row) => modalityFilter === "all" || row.modality === modalityFilter,
   );
 
@@ -184,12 +184,12 @@ export default function MediaModelsPage({
         ? form.customModality.trim().toLowerCase() || "other"
         : form.modality;
     if (!form.name.trim()) {
-      setError(t("Tool name is required", "请填写工具或模型名称"));
+      setError(t("Tool name is required", "请填写名称"));
       return;
     }
     if (demo) {
       setForm(null);
-      notify(t("Demo tool saved", "演示工具已保存"));
+      notify(t("Saved", "已保存"));
       return;
     }
     setBusy(true);
@@ -208,10 +208,10 @@ export default function MediaModelsPage({
       };
       if (form.id) {
         await updateAigcEngine(form.id, payload);
-        notify(t("Tool updated", "已更新工具偏好"));
+        notify(t("Updated", "已更新"));
       } else {
         await createAigcEngine(payload);
-        notify(t("Tool added", "已添加工具偏好"));
+        notify(t("Added", "已添加"));
       }
       setForm(null);
       setRevision((r) => r + 1);
@@ -233,7 +233,7 @@ export default function MediaModelsPage({
     setBusy(true);
     try {
       await deleteAigcEngine(engine.id);
-      notify(t("Tool removed", "已移除工具"));
+      notify(t("Removed", "已移除"));
       setRevision((r) => r + 1);
     } catch (err) {
       setError((err as Error).message);
@@ -253,12 +253,7 @@ export default function MediaModelsPage({
         preferred_engine: engine.engine_hint || engine.name,
         preferred_model: engine.model_label || engine.name,
       });
-      notify(
-        t(
-          `Default ${engine.modality} tool set to ${engine.name}`,
-          `已将 ${modalityLabel(engine.modality)} 默认首选设为 ${engine.name}`,
-        ),
-      );
+      notify(t(`Default: ${engine.name}`, `默认：${engine.name}`));
       setRevision((r) => r + 1);
     } catch (err) {
       setError((err as Error).message);
@@ -267,10 +262,12 @@ export default function MediaModelsPage({
     }
   }
 
-  async function handleChangeModalityDefault(
-    modality: string,
-    value: string,
-  ) {
+  async function handleChangeModalityDefault(modality: string, value: string) {
+    if (value === "__enter_custom__") {
+      setCustomEditing((prev) => ({ ...prev, [modality]: true }));
+      return;
+    }
+    setCustomEditing((prev) => ({ ...prev, [modality]: false }));
     if (demo) return;
     setBusy(true);
     setError("");
@@ -280,15 +277,9 @@ export default function MediaModelsPage({
           workspace_project_id: workspaceProjectId || null,
           mode: "auto",
         });
-        notify(
-          t(
-            `${modalityLabel(modality)} set to Auto`,
-            `${modalityLabel(modality)} 已切换为自动选择`,
-          ),
-        );
+        notify(t(`${modalityLabel(modality)}: Auto`, `${modalityLabel(modality)}：Auto`));
       } else if (value.startsWith("engine:")) {
-        const engId = value.slice(7);
-        const eng = overview.engines.find((item) => item.id === engId);
+        const eng = overview.engines.find((item) => item.id === value.slice(7));
         if (eng) {
           await updateModalityPreference(modality, {
             workspace_project_id: workspaceProjectId || null,
@@ -296,12 +287,7 @@ export default function MediaModelsPage({
             preferred_engine: eng.engine_hint || eng.name,
             preferred_model: eng.model_label || eng.name,
           });
-          notify(
-            t(
-              `${modalityLabel(modality)} prefers ${eng.name}`,
-              `${modalityLabel(modality)} 首选 ${eng.name}`,
-            ),
-          );
+          notify(t(`${modalityLabel(modality)}: ${eng.name}`, `${modalityLabel(modality)}：${eng.name}`));
         }
       } else if (value.startsWith("observed:")) {
         const modelLabel = value.slice(9);
@@ -314,12 +300,7 @@ export default function MediaModelsPage({
           preferred_engine: obs?.engine_label || "",
           preferred_model: modelLabel,
         });
-        notify(
-          t(
-            `${modalityLabel(modality)} prefers ${modelLabel}`,
-            `${modalityLabel(modality)} 首选 ${modelLabel}`,
-          ),
-        );
+        notify(t(`${modalityLabel(modality)}: ${modelLabel}`, `${modalityLabel(modality)}：${modelLabel}`));
       }
       setRevision((r) => r + 1);
     } catch (err) {
@@ -341,7 +322,8 @@ export default function MediaModelsPage({
         preferred_model: label,
       });
       setCustomChoice((prev) => ({ ...prev, [modality]: "" }));
-      notify(t(`Saved preferred model: ${label}`, `已保存首选模型：${label}`));
+      setCustomEditing((prev) => ({ ...prev, [modality]: false }));
+      notify(t(`Saved: ${label}`, `已保存：${label}`));
       setRevision((r) => r + 1);
     } catch (err) {
       setError((err as Error).message);
@@ -369,43 +351,36 @@ export default function MediaModelsPage({
 
   return (
     <>
-      <Breadcrumb items={[{ label: t("Models & Trust", "模型偏好与信任") }]} />
-      <div className="resource-header">
-        <div className="resource-name">
-          <p className="page-title">{t("Models & Trust", "模型偏好与信任")}</p>
-          <span className="muted">
-            {t(
-              "Choose your favorite tools without API keys or protocol setup — Crispy delegates execution to your agent or gives you a 1-click handoff packet.",
-              "无需填 API Key 或协议参数，直接选择你信任的生成工具——由已连接的 Agent 执行，或一键复制交接指令包给网页端生成。",
-            )}
-          </span>
-        </div>
-        <div className="resource-actions">
-          <IconButton
-            icon={RefreshCw}
-            label={t("Refresh", "刷新")}
-            disabled={loading || busy}
-            onClick={() => setRevision((r) => r + 1)}
-          />
-          <Button
-            disabled={busy}
-            onClick={() =>
-              setForm({
-                ...emptyToolForm,
-                modality: modalityFilter === "all" ? "image" : modalityFilter,
-              })
-            }
-          >
-            <Plus size={14} />
-            {t("Add tool", "添加常用工具")}
-          </Button>
-        </div>
-      </div>
+      <Breadcrumb
+        items={[{ label: t("Models", "模型") }]}
+        actions={
+          <>
+            <IconButton
+              icon={RefreshCw}
+              label={t("Refresh", "刷新")}
+              disabled={loading || busy}
+              onClick={() => setRevision((r) => r + 1)}
+            />
+            <Button
+              disabled={busy}
+              onClick={() =>
+                setForm({
+                  ...emptyToolForm,
+                  modality: modalityFilter === "all" ? "image" : modalityFilter,
+                })
+              }
+            >
+              <Plus size={14} />
+              {t("Add tool", "添加工具")}
+            </Button>
+          </>
+        }
+      />
 
       <div
         className="resource-tabs"
         role="group"
-        aria-label={t("Modality filter", "输出类型筛选")}
+        aria-label={t("Type filter", "类型筛选")}
       >
         <AnimatedSelection active={modalityFilter}>
           {MODALITY_TABS.map((mod) => (
@@ -433,59 +408,11 @@ export default function MediaModelsPage({
       )}
 
       <div className="media-models-stack">
-        {/* Card 1: 3-Step Execution-Agnostic Fallback + Per-Modality Defaults */}
+        {/* Defaults by type */}
         <PolishedSurface className="surface media-policy-card">
           <div className="section-toolbar">
-            <div>
-              <p>{t("How Crispy picks & runs a model", "Crispy 如何选择并完成生成")}</p>
-              <span className="muted">
-                {t(
-                  "No matter how fast new AIGC models launch, Crispy keeps one timeless 3-step loop.",
-                  "无论新模型迭代多快，Crispy 始终通过这三步完成交接与交付。",
-                )}
-              </span>
-            </div>
+            <p>{t("Defaults", "默认偏好")}</p>
           </div>
-
-          <div className="aigc-ladder-grid">
-            <div className="aigc-ladder-step">
-              <span className="aigc-step-badge">1</span>
-              <div>
-                <strong>{t("Your Explicit Choice", "1. 你的明确指定")}</strong>
-                <p className="muted">
-                  {t(
-                    "Pick a preferred tool per type or per request; your agent uses it if available.",
-                    "为某类媒体或单次请求指定工具，Agent 会优先按你的选择执行。",
-                  )}
-                </p>
-              </div>
-            </div>
-            <div className="aigc-ladder-step">
-              <span className="aigc-step-badge">2</span>
-              <div>
-                <strong>{t("Auto (Agent + Playbook)", "2. Auto（Agent + 经验手册）")}</strong>
-                <p className="muted">
-                  {t(
-                    "On Auto, the agent picks the best external tool using Markdown playbooks and this shop's trust scorecard.",
-                    "设为 Auto 时，Agent 结合经验手册和本店实测信任榜自动挑模型。",
-                  )}
-                </p>
-              </div>
-            </div>
-            <div className="aigc-ladder-step">
-              <span className="aigc-step-badge">3</span>
-              <div>
-                <strong>{t("Handoff Packet & Drop Result", "3. 交接包 + 拖回成品")}</strong>
-                <p className="muted">
-                  {t(
-                    "Using Midjourney, Jimeng, Kling, or Suno in a browser? Copy the Handoff Packet and drag the result back onto the task.",
-                    "用网页版工具？一键复制交接指令包去生成，再把成品直接拖回任务。",
-                  )}
-                </p>
-              </div>
-            </div>
-          </div>
-
           <div className="aigc-modality-defaults">
             {visibleDefaults.map((pref) => {
               const modEngines = overview.engines.filter(
@@ -499,50 +426,41 @@ export default function MediaModelsPage({
                   (e.model_label && e.model_label === pref.preferred_model) ||
                   e.name === pref.preferred_model,
               );
-              const selectValue =
-                pref.mode === "auto"
+              const selectValue = customEditing[pref.modality]
+                ? "__enter_custom__"
+                : pref.mode === "auto"
                   ? "__auto__"
                   : matchedEngine
                     ? `engine:${matchedEngine.id}`
                     : modObserved.some((o) => o.model_label === pref.preferred_model)
                       ? `observed:${pref.preferred_model}`
-                      : "__custom__";
+                      : "__custom_saved__";
 
               return (
                 <div key={pref.modality} className="aigc-modality-row">
                   <div className="aigc-modality-title">
                     <Sparkles size={14} />
                     <strong>{modalityLabel(pref.modality)}</strong>
-                    <span className="media-badge">
-                      {pref.mode === "auto"
-                        ? t("Auto", "自动")
-                        : pref.preferred_model || pref.preferred_engine}
-                    </span>
                   </div>
                   <div className="aigc-modality-controls">
                     <select
                       aria-label={t(
-                        `Default tool for ${pref.modality}`,
-                        `${modalityLabel(pref.modality)} 默认工具`,
+                        `Default for ${pref.modality}`,
+                        `${modalityLabel(pref.modality)} 默认`,
                       )}
                       value={selectValue}
                       disabled={busy}
                       onChange={(e) => {
                         const val = e.target.value;
-                        if (val !== "__custom__") {
+                        if (val !== "__custom_saved__") {
                           void handleChangeModalityDefault(pref.modality, val);
                         }
                       }}
                     >
-                      <option value="__auto__">
-                        {t("Auto (Agent decides)", "Auto（由 Agent 自动选择）")}
-                      </option>
+                      <option value="__auto__">Auto</option>
                       {modEngines.map((eng) => (
                         <option key={eng.id} value={`engine:${eng.id}`}>
                           {eng.name}
-                          {eng.model_label && eng.model_label !== eng.name
-                            ? ` (${eng.model_label})`
-                            : ""}
                         </option>
                       ))}
                       {modObserved
@@ -558,43 +476,55 @@ export default function MediaModelsPage({
                             key={`${obs.modality}-${obs.model_label}`}
                             value={`observed:${obs.model_label}`}
                           >
-                            {obs.model_label} ({t("Observed", "历史用过")})
+                            {obs.model_label}
                           </option>
                         ))}
-                      {selectValue === "__custom__" && (
-                        <option value="__custom__">{pref.preferred_model}</option>
+                      {selectValue === "__custom_saved__" && pref.preferred_model && (
+                        <option value="__custom_saved__">{pref.preferred_model}</option>
                       )}
+                      <option value="__enter_custom__">
+                        {t("Custom…", "自定义…")}
+                      </option>
                     </select>
-                    <input
-                      type="text"
-                      value={customChoice[pref.modality] ?? ""}
-                      placeholder={t(
-                        "Or type any new model name…",
-                        "或直接输入任意新模型名…",
-                      )}
-                      onChange={(e) =>
-                        setCustomChoice((prev) => ({
-                          ...prev,
-                          [pref.modality]: e.target.value,
-                        }))
-                      }
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          e.preventDefault();
-                          void handleSaveCustomModalityModel(pref.modality);
-                        }
-                      }}
-                    />
-                    {(customChoice[pref.modality] || "").trim() && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        disabled={busy}
-                        onClick={() => void handleSaveCustomModalityModel(pref.modality)}
-                      >
-                        <Check size={13} />
-                        {t("Use", "设为首选")}
-                      </Button>
+                    {customEditing[pref.modality] && (
+                      <div className="aigc-inline-custom">
+                        <input
+                          type="text"
+                          autoFocus
+                          value={customChoice[pref.modality] ?? ""}
+                          placeholder={t("Model name", "模型名")}
+                          onChange={(e) =>
+                            setCustomChoice((prev) => ({
+                              ...prev,
+                              [pref.modality]: e.target.value,
+                            }))
+                          }
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              void handleSaveCustomModalityModel(pref.modality);
+                            }
+                            if (e.key === "Escape") {
+                              setCustomEditing((prev) => ({ ...prev, [pref.modality]: false }));
+                            }
+                          }}
+                        />
+                        <Button
+                          type="button"
+                          variant="outline"
+                          disabled={busy || !(customChoice[pref.modality] || "").trim()}
+                          onClick={() => void handleSaveCustomModalityModel(pref.modality)}
+                        >
+                          <Check size={13} />
+                        </Button>
+                        <IconButton
+                          icon={X}
+                          label={t("Cancel", "取消")}
+                          onClick={() =>
+                            setCustomEditing((prev) => ({ ...prev, [pref.modality]: false }))
+                          }
+                        />
+                      </div>
                     )}
                   </div>
                 </div>
@@ -603,18 +533,10 @@ export default function MediaModelsPage({
           </div>
         </PolishedSurface>
 
-        {/* Card 2: Pinned Tools & Web Apps */}
+        {/* Pinned Tools */}
         <section className="surface aigc-tools-card">
           <div className="section-toolbar">
-            <div>
-              <p>{t("Your Preferred Tools & Web Apps", "常用生成工具与网页端")}</p>
-              <span className="muted">
-                {t(
-                  "Save any agent tool, local ComfyUI workflow, or web app you use. Zero API keys required.",
-                  "保存你常用的 Agent 工具、本地 ComfyUI 或网页版工具。完全不需要填密钥。",
-                )}
-              </span>
-            </div>
+            <p>{t("Saved tools", "常用工具")}</p>
             <div className="aigc-preset-row">
               {starterEnginePresets.map((preset) => (
                 <button
@@ -633,27 +555,23 @@ export default function MediaModelsPage({
           {form && (
             <form className="aigc-tool-form" onSubmit={handleSaveTool}>
               <div className="aigc-tool-form-head">
-                <strong>
-                  {form.id
-                    ? t("Edit tool preference", "编辑工具偏好")
-                    : t("Add preferred tool or web app", "添加常用工具 / 网页端")}
-                </strong>
+                <strong>{form.id ? t("Edit tool", "编辑工具") : t("Add tool", "添加工具")}</strong>
                 <IconButton
                   icon={X}
-                  label={t("Close form", "关闭表单")}
+                  label={t("Close", "关闭")}
                   onClick={() => setForm(null)}
                 />
               </div>
               <div className="aigc-tool-form-grid">
-                <Field label={t("Display Name", "工具名称")}>
+                <Field label={t("Name", "名称")}>
                   <input
                     required
                     value={form.name}
-                    placeholder={t("e.g. Midjourney Web / Seedance 2", "例如：即梦 Seedance 2 / Midjourney")}
+                    placeholder="Midjourney / Seedance 2"
                     onChange={(e) => setForm({ ...form, name: e.target.value })}
                   />
                 </Field>
-                <Field label={t("Output Type", "适用类型")}>
+                <Field label={t("Type", "类型")}>
                   <select
                     value={form.modality}
                     onChange={(e) => setForm({ ...form, modality: e.target.value })}
@@ -662,50 +580,50 @@ export default function MediaModelsPage({
                     <option value="video">{t("Video", "视频")}</option>
                     <option value="audio">{t("Audio", "音频")}</option>
                     <option value="3d">3D</option>
-                    <option value="custom">{t("Custom…", "自定义类型…")}</option>
+                    <option value="custom">{t("Custom…", "自定义…")}</option>
                   </select>
                 </Field>
                 {form.modality === "custom" && (
-                  <Field label={t("Custom Type", "自定义类型名")}>
+                  <Field label={t("Custom type", "自定义类型")}>
                     <input
                       required
                       value={form.customModality}
-                      placeholder="e.g. html, interactive, copy"
+                      placeholder="html"
                       onChange={(e) =>
                         setForm({ ...form, customModality: e.target.value })
                       }
                     />
                   </Field>
                 )}
-                <Field label={t("How it runs", "运行方式")}>
+                <Field label={t("Channel", "运行方式")}>
                   <select
                     value={form.channel}
                     onChange={(e) => setForm({ ...form, channel: e.target.value })}
                   >
-                    <option value="web_manual">{t("Web App (Copy packet & drop result)", "网页端（复制指令包 + 拖回成品）")}</option>
-                    <option value="agent_native">{t("Agent Native (Antigravity / Codex)", "Agent 原生能力")}</option>
-                    <option value="external_mcp">{t("External MCP / CLI", "外部 MCP / 命令行")}</option>
-                    <option value="local_workflow">{t("Local Workflow (ComfyUI / Script)", "本地工作流（ComfyUI 等）")}</option>
+                    <option value="web_manual">{t("Web", "网页端")}</option>
+                    <option value="agent_native">Agent</option>
+                    <option value="external_mcp">MCP / CLI</option>
+                    <option value="local_workflow">{t("Local", "本地")}</option>
                   </select>
                 </Field>
-                <Field label={t("Model Label (optional)", "模型标签（可选）")}>
+                <Field label={t("Model", "模型标签")}>
                   <input
                     value={form.model_label}
-                    placeholder={t("e.g. Seedance 2, Flux.2, Suno v4.5", "例如：Seedance 2、Flux.2、Suno v4.5")}
+                    placeholder="Flux.2"
                     onChange={(e) => setForm({ ...form, model_label: e.target.value })}
                   />
                 </Field>
-                <Field label={t("Web Link (optional)", "网页快捷链接（可选）")}>
+                <Field label={t("URL", "链接")}>
                   <input
                     value={form.web_url}
                     placeholder="https://..."
                     onChange={(e) => setForm({ ...form, web_url: e.target.value })}
                   />
                 </Field>
-                <Field label={t("Best for / Notes", "适用场景与备注")}>
+                <Field label={t("Notes", "备注")}>
                   <input
                     value={form.notes}
-                    placeholder={t("e.g. Great for apparel lookbooks & natural lighting", "例如：适合服装质感、自然光主图")}
+                    placeholder={t("Short note", "简短备注")}
                     onChange={(e) => setForm({ ...form, notes: e.target.value })}
                   />
                 </Field>
@@ -717,7 +635,7 @@ export default function MediaModelsPage({
                     checked={form.is_default}
                     onChange={(e) => setForm({ ...form, is_default: e.target.checked })}
                   />
-                  <span>{t("Mark as default for this type", "设为该类型的默认首选")}</span>
+                  <span>{t("Default", "设为默认")}</span>
                 </label>
                 <div className="aigc-tool-form-buttons">
                   <Button type="button" variant="outline" onClick={() => setForm(null)}>
@@ -725,7 +643,7 @@ export default function MediaModelsPage({
                   </Button>
                   <Button type="submit" disabled={busy}>
                     {busy && <LoaderCircle size={13} className="spin" />}
-                    {t("Save tool", "保存工具")}
+                    {t("Save", "保存")}
                   </Button>
                 </div>
               </div>
@@ -735,12 +653,11 @@ export default function MediaModelsPage({
           {loading ? (
             <div className="media-empty-panel">
               <LoaderCircle size={20} className="spin" />
-              <span>{t("Loading preferred tools…", "正在加载工具偏好…")}</span>
             </div>
           ) : visibleEngines.length === 0 ? (
             <div className="media-empty-panel">
-              <Sparkles size={20} />
-              <p>{t("No saved tools yet — click a starter preset above or add your own.", "还没有保存的工具——点击上方快捷预设，或手动添加一个常用工具。")}</p>
+              <Sparkles size={18} />
+              <p>{t("No saved tools", "暂无工具")}</p>
             </div>
           ) : (
             <div className="aigc-tools-grid">
@@ -757,9 +674,6 @@ export default function MediaModelsPage({
                             <Star size={11} />
                             {t("Default", "默认")}
                           </span>
-                        )}
-                        {eng.source === "agent_advertised" && (
-                          <span className="media-badge">{t("Agent advertised", "Agent 上报")}</span>
                         )}
                       </div>
                     </div>
@@ -778,18 +692,18 @@ export default function MediaModelsPage({
                       {!eng.is_default && (
                         <IconButton
                           icon={Star}
-                          label={t("Set as default", "设为默认")}
+                          label={t("Set default", "设为默认")}
                           onClick={() => void handleSetDefault(eng)}
                         />
                       )}
                       <IconButton
                         icon={Pencil}
-                        label={t("Edit tool", "编辑工具")}
+                        label={t("Edit", "编辑")}
                         onClick={() => setForm(engineToForm(eng))}
                       />
                       <IconButton
                         icon={Trash2}
-                        label={t("Remove tool", "移除工具")}
+                        label={t("Remove", "移除")}
                         onClick={() => void handleDeleteTool(eng)}
                       />
                     </div>
@@ -801,48 +715,32 @@ export default function MediaModelsPage({
           )}
         </section>
 
-        {/* Card 3: Observed Trust Scorecard */}
+        {/* Model ratings */}
         <section className="surface aigc-trust-card">
           <div className="section-toolbar">
-            <div>
-              <p className="aigc-trust-title">
-                <ShieldCheck size={16} />
-                {t("Observed Trust Scorecard", "本店实测信任榜单")}
-              </p>
-              <span className="muted">
-                {t(
-                  "Built automatically from your Approve / Needs Redraw feedback — see which models actually earn trust for this shop.",
-                  "根据你在成品预览中的「满意 / 需重绘」反馈自动统计，直观看出哪个模型在这家店表现最稳。",
-                )}
-              </span>
-            </div>
+            <p>{t("Model ratings", "模型反馈")}</p>
           </div>
 
-          {visibleTrust.length === 0 ? (
+          {visibleRatings.length === 0 ? (
             <div className="media-empty-panel">
               <ThumbsUp size={18} />
-              <p>
-                {t(
-                  "No model outcomes scored yet. Open any task output and click Approve or Needs Redraw to build this shop's scorecard.",
-                  "暂无评分记录。打开任意任务成品并点击「满意」或「需重绘」，即可自动积累本店模型信任数据。",
-                )}
-              </p>
+              <p>{t("No ratings yet", "暂无评价")}</p>
             </div>
           ) : (
             <div className="aigc-trust-table-wrap">
               <table className="aigc-trust-table">
                 <thead>
                   <tr>
-                    <th>{t("Model / Tool", "模型 / 工具")}</th>
+                    <th>{t("Model", "模型")}</th>
                     <th>{t("Type", "类型")}</th>
-                    <th>{t("Outputs", "成品数")}</th>
+                    <th>{t("Outputs", "成品")}</th>
                     <th>{t("Approved", "满意")}</th>
-                    <th>{t("Needs Redraw", "重绘反馈")}</th>
-                    <th>{t("Trust Rate", "信任率")}</th>
+                    <th>{t("Redraws", "重绘")}</th>
+                    <th>{t("Approval", "通过率")}</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {visibleTrust.map((row) => (
+                  {visibleRatings.map((row) => (
                     <tr key={`${row.modality}-${row.model_label}-${row.engine_label}`}>
                       <td>
                         <strong>{row.model_label || row.engine_label}</strong>

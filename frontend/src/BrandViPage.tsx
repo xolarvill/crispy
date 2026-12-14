@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import { Button } from "./components/ui/button";
 import { AnimatedSelection } from "./components/polish";
-import { IconButton } from "./components/console-controls";
+import { IconButton, Breadcrumb } from "./components/console-controls";
 import { mediaUrl } from "./boards";
 import { fetchTasks, type TaskSummary } from "./tasks";
 import {
@@ -498,38 +498,38 @@ export default function BrandViPage({
         }}
       />
 
-      <div className="resource-header">
-        <div className="resource-name">
-          <p className="page-title" tabIndex={-1}>
-            {t("Brand VI", "品牌 VI")}
-          </p>
-          <span className="brand-vi-project-pill">
-            <Palette size={12} />
-            {activeProjectName || activeProjectId || t("Shared", "全局")}
-          </span>
-        </div>
-
-        <div className="brand-vi-header-actions">
-          <Button variant="outline" disabled={busy} onClick={handleCopyImportPrompt}>
-            <Copy size={14} />
-            {t("Copy Import Prompt", "复制导入指令")}
-          </Button>
-          <Button variant="outline" disabled={busy} onClick={() => setCreating((v) => !v)}>
-            <Plus size={14} />
-            {t("New VI", "新建 VI")}
-          </Button>
-          <Button disabled={busy} onClick={() => void handleCoCreate()}>
-            {busy ? <LoaderCircle size={14} className="spin" /> : <Sparkles size={14} />}
-            {t("Co-create VI", "共创 VI")}
-          </Button>
-          <IconButton
-            icon={RefreshCw}
-            label={t("Refresh Brand VI", "刷新品牌 VI")}
-            disabled={loading}
-            onClick={() => void loadBrandVis()}
-          />
-        </div>
-      </div>
+      <Breadcrumb
+        items={[
+          { label: t("Insights & operations", "洞察与运营"), href: "#/product-research" },
+          { label: t("Brand VI", "品牌 VI") },
+        ]}
+        actions={
+          <>
+            <span className="brand-vi-project-pill">
+              <Palette size={12} />
+              {activeProjectName || activeProjectId || t("Shared", "全局")}
+            </span>
+            <Button variant="outline" disabled={busy} onClick={handleCopyImportPrompt}>
+              <Copy size={14} />
+              {t("Copy Import Prompt", "复制导入指令")}
+            </Button>
+            <Button variant="outline" disabled={busy} onClick={() => setCreating((v) => !v)}>
+              <Plus size={14} />
+              {t("New VI", "新建 VI")}
+            </Button>
+            <Button disabled={busy} onClick={() => void handleCoCreate()}>
+              {busy ? <LoaderCircle size={14} className="spin" /> : <Sparkles size={14} />}
+              {t("Co-create VI", "共创 VI")}
+            </Button>
+            <IconButton
+              icon={RefreshCw}
+              label={t("Refresh Brand VI", "刷新品牌 VI")}
+              disabled={loading}
+              onClick={() => void loadBrandVis()}
+            />
+          </>
+        }
+      />
 
       {creating ? (
         <form className="surface brand-vi-create-bar" onSubmit={handleCreate}>

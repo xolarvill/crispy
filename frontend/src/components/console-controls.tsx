@@ -18,21 +18,30 @@ export type BreadcrumbItem = {
   onClick?: (event: MouseEvent<HTMLAnchorElement>) => void;
 };
 
-export function Breadcrumb({ items }: { items: BreadcrumbItem[] }) {
+export function Breadcrumb({
+  items,
+  actions,
+}: {
+  items: BreadcrumbItem[];
+  actions?: ReactNode;
+}) {
   return (
-    <div className="breadcrumb">
-      {items.map((item, index) => (
-        <Fragment key={`${item.label}-${index}`}>
-          {index > 0 && <ChevronRight size={12} />}
-          {index < items.length - 1 && item.href ? (
-            <a href={item.href} onClick={item.onClick}>
-              {item.label}
-            </a>
-          ) : (
-            <span>{item.label}</span>
-          )}
-        </Fragment>
-      ))}
+    <div className="page-top-bar">
+      <div className="breadcrumb" tabIndex={-1}>
+        {items.map((item, index) => (
+          <Fragment key={`${item.label}-${index}`}>
+            {index > 0 && <ChevronRight size={12} />}
+            {index < items.length - 1 && item.href ? (
+              <a href={item.href} onClick={item.onClick}>
+                {item.label}
+              </a>
+            ) : (
+              <span>{item.label}</span>
+            )}
+          </Fragment>
+        ))}
+      </div>
+      {actions ? <div className="page-top-actions">{actions}</div> : null}
     </div>
   );
 }
