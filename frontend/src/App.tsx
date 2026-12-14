@@ -797,40 +797,6 @@ export default function App() {
                         },
                       ]
                 }
-                actions={
-                  !isNew && !isInspirations ? (
-                    <>
-                      {isAssets ? (
-                        <div className="assets-mode-switch" role="group" aria-label={t("Assets view", "素材视图")}>
-                          <AnimatedSelection active={assetsSubTab}>
-                            <button
-                              type="button"
-                              data-selection-id="kb"
-                              aria-pressed={assetsSubTab === "kb"}
-                              className={assetsSubTab === "kb" ? "active" : ""}
-                              onClick={() => setAssetsSubTab("kb")}
-                            >
-                              {t("Asset Cards KB", "资产维度库")}
-                            </button>
-                            <button
-                              type="button"
-                              data-selection-id="media"
-                              aria-pressed={assetsSubTab === "media"}
-                              className={assetsSubTab === "media" ? "active" : ""}
-                              onClick={() => setAssetsSubTab("media")}
-                            >
-                              {t("Task Media", "任务素材")}
-                            </button>
-                          </AnimatedSelection>
-                        </div>
-                      ) : null}
-                      <Button onClick={() => go("/new")}>
-                        <Plus size={15} />
-                        {t("New task", "新建任务")}
-                      </Button>
-                    </>
-                  ) : undefined
-                }
               />
             )}
             {error && !isShops && !isModels && !isInspirations && !isBrandVi && (
@@ -935,37 +901,93 @@ export default function App() {
                 {isAssets && assetsSubTab === "kb" ? (
                   <ReusableAssetsPage
                     activeProjectId={activeProjectId}
+                    modeSwitch={
+                      <div className="assets-mode-switch" role="group" aria-label={t("Assets view", "素材视图")}>
+                        <AnimatedSelection active={assetsSubTab}>
+                          <button
+                            type="button"
+                            data-selection-id="kb"
+                            aria-pressed
+                            className="active"
+                            onClick={() => setAssetsSubTab("kb")}
+                          >
+                            {t("Asset Cards KB", "资产维度库")}
+                          </button>
+                          <button
+                            type="button"
+                            data-selection-id="media"
+                            aria-pressed={false}
+                            className=""
+                            onClick={() => setAssetsSubTab("media")}
+                          >
+                            {t("Task Media", "任务素材")}
+                          </button>
+                        </AnimatedSelection>
+                      </div>
+                    }
                     notify={setToast}
                   />
                 ) : (
                 <>
-                <div
-                  className="resource-tabs"
-                  role="group"
-                  aria-label={t("Task status", "任务状态")}
-                >
-                  <AnimatedSelection active={filter}>
-                    {filters.map(([id, label]) => (
-                      <button
-                        key={id}
-                        data-selection-id={id}
-                        aria-pressed={filter === id}
-                        className={filter === id ? "active" : ""}
-                        onClick={() => setFilter(id)}
-                      >
-                        {label}
-                        <span>
-                          {
-                            tasks.filter(
-                              (item) =>
-                                id === "all" ||
-                                normalizeTaskStatus(item.raw_status || item.status) === id,
-                            ).length
-                          }
-                        </span>
-                      </button>
-                    ))}
-                  </AnimatedSelection>
+                <div className="marketing-filter-bar">
+                  <div
+                    className="resource-tabs"
+                    role="group"
+                    aria-label={t("Task status", "任务状态")}
+                  >
+                    <AnimatedSelection active={filter}>
+                      {filters.map(([id, label]) => (
+                        <button
+                          key={id}
+                          data-selection-id={id}
+                          aria-pressed={filter === id}
+                          className={filter === id ? "active" : ""}
+                          onClick={() => setFilter(id)}
+                        >
+                          {label}
+                          <span>
+                            {
+                              tasks.filter(
+                                (item) =>
+                                  id === "all" ||
+                                  normalizeTaskStatus(item.raw_status || item.status) === id,
+                              ).length
+                            }
+                          </span>
+                        </button>
+                      ))}
+                    </AnimatedSelection>
+                  </div>
+                  <div className="marketing-bar-actions">
+                    {isAssets ? (
+                      <div className="assets-mode-switch" role="group" aria-label={t("Assets view", "素材视图")}>
+                        <AnimatedSelection active={assetsSubTab}>
+                          <button
+                            type="button"
+                            data-selection-id="kb"
+                            aria-pressed
+                            className="active"
+                            onClick={() => setAssetsSubTab("kb")}
+                          >
+                            {t("Asset Cards KB", "资产维度库")}
+                          </button>
+                          <button
+                            type="button"
+                            data-selection-id="media"
+                            aria-pressed={false}
+                            className=""
+                            onClick={() => setAssetsSubTab("media")}
+                          >
+                            {t("Task Media", "任务素材")}
+                          </button>
+                        </AnimatedSelection>
+                      </div>
+                    ) : null}
+                    <Button onClick={() => go("/new")}>
+                      <Plus size={15} />
+                      {t("New task", "新建任务")}
+                    </Button>
+                  </div>
                 </div>
                 <TabPanel active={filter}>
                   <section

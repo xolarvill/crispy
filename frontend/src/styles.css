@@ -262,9 +262,13 @@ input {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  min-height: 18px;
+  margin-bottom: 0;
+  flex-wrap: wrap;
+}
+.page-top-bar:has(.page-top-actions) {
   min-height: 36px;
   margin-bottom: 16px;
-  flex-wrap: wrap;
 }
 .page-top-actions {
   display: flex;
@@ -275,10 +279,11 @@ input {
 .breadcrumb {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
   color: var(--muted-foreground);
-  font-size: 13px;
-  min-height: 20px;
+  font-size: 11px;
+  line-height: 16.5px;
+  min-height: 18px;
   margin-bottom: 0;
 }
 .breadcrumb:focus {

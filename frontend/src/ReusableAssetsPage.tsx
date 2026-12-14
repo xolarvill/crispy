@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
   Check,
@@ -42,9 +42,11 @@ const STATUS_ORDER: DimensionCardStatus[] = ["raw", "blueprint", "washed", "lock
 
 export default function ReusableAssetsPage({
   activeProjectId,
+  modeSwitch,
   notify,
 }: {
   activeProjectId: string;
+  modeSwitch?: ReactNode;
   notify: (text: string) => void;
 }) {
   const { t, locale } = useI18n();
@@ -337,7 +339,8 @@ export default function ReusableAssetsPage({
           </AnimatedSelection>
         </div>
 
-        <div className="kb-assets-actions">
+        <div className="marketing-bar-actions kb-assets-actions">
+          {modeSwitch}
           <Button variant="outline" onClick={() => setCreating((v) => !v)}>
             <Plus size={14} />
             {t("New Asset", "新建资产")}

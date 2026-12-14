@@ -419,13 +419,17 @@ body {
   margin: 0;
 }
 .page-top-bar {
+  margin-bottom: 0;
+}
+.page-top-bar:has(.page-top-actions) {
   margin-bottom: 16px;
 }
 .breadcrumb {
-  font-size: 13px;
+  font-size: 11px;
+  line-height: 16.5px;
   color: var(--muted-foreground);
   margin-bottom: 0;
-  gap: 8px;
+  gap: 9px;
 }
 .resource-header {
   margin-bottom: 25px;
@@ -440,14 +444,33 @@ body {
 .resource-name {
   gap: 13px;
 }
+.marketing-filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 25px;
+  margin-bottom: 18px;
+}
+.marketing-filter-bar .resource-tabs {
+  margin: 0;
+}
+.marketing-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
 .resource-tabs {
+  display: flex;
   border: none;
   gap: 5px;
   background: #f4f3f1;
   padding: 5px;
   border: 1px solid var(--border);
   border-radius: 11px;
-  min-height: 42px;
+  min-height: 44px;
   margin: 0 0 26px;
   width: fit-content;
   max-width: 100%;
@@ -457,8 +480,9 @@ body {
   padding: 7px 14px;
   border: none;
   border-radius: 8px;
-  min-height: 31px;
-  font-size: 13px;
+  min-height: 32px;
+  font-size: 12px;
+  line-height: 18px;
   color: var(--muted-foreground);
   z-index: 0;
   isolation: isolate;
@@ -2404,6 +2428,8 @@ td:first-child {
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
+  padding-top: 25px;
+  margin-bottom: 4px;
 }
 .kb-assets-topbar .resource-tabs {
   margin: 0;

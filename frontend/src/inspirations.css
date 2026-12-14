@@ -18,6 +18,11 @@
   gap: 12px;
 }
 
+.inspiration-library-manage .inspiration-controls {
+  padding-top: 25px;
+  margin-bottom: 2px;
+}
+
 .inspiration-category-bar {
   display: flex;
   align-items: center;
@@ -27,7 +32,7 @@
   padding: 5px;
   border: 1px solid var(--border);
   border-radius: 11px;
-  min-height: 42px;
+  min-height: 44px;
   max-width: 100%;
 }
 
@@ -36,12 +41,13 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 7px 13px;
+  padding: 7px 14px;
   border: 0;
   border-radius: 8px;
-  min-height: 31px;
+  min-height: 32px;
   background: transparent;
   font-size: 12px;
+  line-height: 18px;
   color: var(--muted-foreground);
   z-index: 0;
   isolation: isolate;
