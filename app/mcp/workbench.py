@@ -1,16 +1,15 @@
 """workbench — a workspace-wide stdio MCP server for Crispy.
 
 Configure once in an external harness (Antigravity, Codex, Claude Code, etc.)
-to collaborate across all Crispy runs and instruction boards:
+to collaborate across all Crispy runs, tasks (`TSK-xxx`), and instruction boards:
 - discover and select runs (`list_runs`, `select_run`),
-- inspect the active 3-tier media generation policy (`get_media_generation_policy`),
-- ingest locally / harness-generated images with full provenance and pin them
-  onto the run's instruction board (`ingest_generated_image`),
-- view and claim pending redraw/generation requests (`list_generation_requests`,
+- inspect model preferences, advertised tools, and passive feedback stats
+  (`get_model_preferences`, `get_model_trust_scorecard`, `register_agent_capabilities`),
+- ingest any modality artifact with opaque provenance recipe & lineage and pin
+  onto the instruction board (`ingest_artifact`, plus `ingest_generated_image` alias),
+- view and claim pending work orders / redraw requests (`list_generation_requests`,
   `claim_generation_request`),
-- invoke Crispy's gateway / built-in image adapter when the harness has no
-  native image generator or the user locked a specific profile (`generate_image`),
-- read and annotate any run's instruction board using all 18 typed canvas tools.
+- read and annotate any run's instruction board using all 20 typed canvas tools.
 """
 from __future__ import annotations
 
@@ -93,14 +92,12 @@ from app.services.inspirations import (  # noqa: E402
 )
 from app.services.media_generation import (  # noqa: E402
     claim_generation_request,
-    generate_run_image,
     get_aigc_preferences_overview,
     get_model_trust_scorecard,
     ingest_run_artifact,
     ingest_run_image,
     list_generation_requests,
     register_agent_capabilities,
-    resolve_effective_image_route,
     serialize_generation_request,
 )
 from app.services.projects import (  # noqa: E402
@@ -134,18 +131,18 @@ SERVER_INSTRUCTIONS = (
     "3. Call update_task(task_ref=..., status='in_progress' | 'needs_review' | 'done') as work progresses. "
     "All canvas tools (create_brief_card, update_brief_card, place_assets, create_note, compose, etc.) "
     "and media tools accept TSK-xxx or UUID.\n"
-    "3-tier image generation rule:\n"
-    "4. Call get_media_generation_policy before generating images.\n"
-    "5. If effective_mode is 'locked_profile', call Crispy's generate_image tool directly "
-    "(do not bypass the user's locked model).\n"
-    "6. In 'auto' mode: if your harness has native image generation (e.g. Antigravity / Codex), "
-    "generate the image natively and call ingest_generated_image with generation_tier='harness_native'; "
-    "else if an external image gateway/MCP is attached to your harness, generate there and call "
-    "ingest_generated_image with generation_tier='external_gateway'; "
-    "else call Crispy's generate_image tool.\n"
-    "7. Check list_generation_requests for pending redraw requests assigned to your actor "
+    "Execution-agnostic AIGC routing rule (ADR-0001):\n"
+    "4. Call get_model_preferences and get_model_trust_scorecard (and consult skills/aigc-routing/SKILL.md) "
+    "before generating media.\n"
+    "5. Honor explicit preferred_engine / preferred_model when set by executing through your harness or "
+    "external MCP/CLI tools; if unavailable or web-only, leave the Work Order pending with its handoff_packet "
+    "so the human operator can run it and drop the result back.\n"
+    "6. In Auto mode, pick the best external tool/model for the shop and submit outputs of any modality "
+    "via ingest_artifact (or ingest_generated_image for images) with engine, model_label, recipe, derived_from, "
+    "and fulfills_request_id.\n"
+    "7. Check list_generation_requests for pending redraw/work orders assigned to your actor "
     "(or unassigned), claim with claim_generation_request, and pass fulfills_request_id when "
-    "submitting the replacement image.\n"
+    "submitting the replacement artifact.\n"
     "Inspiration library (social post saver) rule:\n"
     "8. When asked to archive a social media post or creative reference into Crispy's inspiration library, "
     "optionally call list_inspirations first to inspect existing categories/tags, then call save_inspiration "
@@ -355,11 +352,6 @@ class SelectRunArgs(_McpArgs):
     board_id: str | None = Field(default=None, description="Optional board tab ID on that run.")
 
 
-class GetMediaPolicyArgs(_McpArgs):
-    run_id: str | None = Field(default=None, description="Optional run ID (defaults to selected run).")
-    modality: Literal["image", "video"] = Field(default="image")
-
-
 class GetModelPreferencesArgs(_McpArgs):
     workspace_project_id: str | None = Field(default=None, description="Optional shop project ID filter.")
     modality: str | None = Field(default=None, description="Optional modality filter (e.g. image, video, audio, 3d).")
@@ -462,31 +454,6 @@ class IngestGeneratedImageArgs(_McpArgs):
         default_factory=list,
         description="Optional Dimension Card provenance records [{asset_id, card_id, axis, uri, status}].",
     )
-    fulfills_request_id: str | None = Field(
-        default=None,
-        description="Pending generation/redraw request ID completed by this image.",
-    )
-
-
-class GenerateImageArgs(_McpArgs):
-    run_id: str | None = Field(default=None, description="Run ID (defaults to selected run or request's run).")
-    prompt: str = Field(min_length=1, description="Image generation prompt.")
-    profile_id: str | None = Field(
-        default=None,
-        description="Optional MediaModelProfile ID (defaults to active routing policy).",
-    )
-    size: str | None = Field(default=None, description="Aspect ratio or pixel size (e.g. 1:1, 3:4, 1024x1024).")
-    reference_uris: list[str] = Field(default_factory=list, description="Optional reference image URIs or paths.")
-    source_asset_uri: str | None = Field(default=None, description="Optional source image URI for redraws.")
-    dimension_card_refs: list[dict[str, Any]] = Field(
-        default_factory=list,
-        description="Optional Dimension Card provenance records [{asset_id, card_id, axis, uri, status}].",
-    )
-    caption: str | None = Field(default=None, description="Short caption shown on the instruction board.")
-    role: Literal["source", "reference", "style", "output"] = Field(default="output")
-    pin_to_board: bool = Field(default=True, description="Automatically pin onto the run's instruction board.")
-    board_id: str | None = Field(default=None, description="Target board tab ID.")
-    link_from: str | None = Field(default=None, description="Optional source node ID, mark, or URI to link from.")
     fulfills_request_id: str | None = Field(
         default=None,
         description="Pending generation/redraw request ID completed by this image.",
@@ -714,12 +681,6 @@ _WORKBENCH_SPECS: list[tuple[str, type[BaseModel], bool, str]] = [
         "Select the active run (and optional board tab) for subsequent board/media tool calls.",
     ),
     (
-        "get_media_generation_policy",
-        GetMediaPolicyArgs,
-        True,
-        "Read Crispy's active 3-tier image generation routing policy, locked/default profiles, and guidance.",
-    ),
-    (
         "get_model_preferences",
         GetModelPreferencesArgs,
         True,
@@ -759,13 +720,7 @@ _WORKBENCH_SPECS: list[tuple[str, type[BaseModel], bool, str]] = [
         "ingest_generated_image",
         IngestGeneratedImageArgs,
         False,
-        "Save a harness-native or external-gateway generated image into Crispy with provenance and pin it to the board.",
-    ),
-    (
-        "generate_image",
-        GenerateImageArgs,
-        False,
-        "Generate an image via Crispy's configured gateway or built-in OpenAI/Gemini adapter and pin it to the board.",
+        "Compatibility alias for ingest_artifact specialized for images.",
     ),
     (
         "list_inspirations",
@@ -1271,13 +1226,6 @@ def call_tool(
                 root=config.root,
             )
 
-    if name == "get_media_generation_policy":
-        parsed = GetMediaPolicyArgs.model_validate(raw_args)
-        with SessionLocal() as db:
-            target_run_id = _resolve_target_run_id(db, state, parsed.run_id)
-            route = resolve_effective_image_route(db, run_id=target_run_id, modality=parsed.modality)
-            return _ok_result({"ok": True, **route}, root=config.root)
-
     if name == "get_model_preferences":
         parsed = GetModelPreferencesArgs.model_validate(raw_args)
         with SessionLocal() as db:
@@ -1443,48 +1391,6 @@ def call_tool(
                     state["board_id"] = result["board_id"]
                 return _ok_result({"ok": True, **result}, images=[result["uri"]], root=config.root)
             except (LookupError, ValueError, BoardError, BoardToolError, BoardConflict) as exc:
-                db.rollback()
-                return _error_result(str(exc))
-
-    if name == "generate_image":
-        parsed = GenerateImageArgs.model_validate(raw_args)
-        with SessionLocal() as db:
-            target_run_id = _resolve_target_run_id(
-                db,
-                state,
-                parsed.run_id,
-                fulfills_request_id=parsed.fulfills_request_id,
-            )
-            if not target_run_id:
-                return _error_result("run_id is required (pass run_id or call select_run first)")
-            target_board_id = parsed.board_id or (
-                state.get("board_id") if target_run_id == state.get("run_id") else None
-            )
-            try:
-                result = generate_run_image(
-                    db,
-                    target_run_id,
-                    prompt=parsed.prompt,
-                    profile_id=parsed.profile_id,
-                    size=parsed.size,
-                    reference_uris=parsed.reference_uris,
-                    source_asset_uri=parsed.source_asset_uri,
-                    dimension_card_refs=parsed.dimension_card_refs,
-                    actor=config.actor,
-                    caption=parsed.caption,
-                    role=parsed.role,
-                    pin_to_board=parsed.pin_to_board,
-                    board_id=target_board_id,
-                    link_from=parsed.link_from,
-                    fulfills_request_id=parsed.fulfills_request_id,
-                    root=config.root,
-                )
-                db.commit()
-                state["run_id"] = target_run_id
-                if result.get("board_id"):
-                    state["board_id"] = result["board_id"]
-                return _ok_result({"ok": True, **result}, images=[result["uri"]], root=config.root)
-            except Exception as exc:
                 db.rollback()
                 return _error_result(str(exc))
 

@@ -112,38 +112,6 @@ def test_tiktok_shop_preflight_reports_reference_ratio_and_duration_warnings(cli
     assert keys["video_generation.segmented_long_video"]["severity"] == "warn"
 
 
-def test_preflight_warns_when_storyboard_candidate_selection_support_is_unknown(client):
-    patch_resp = client.patch(
-        "/agent-configs/storyboard_agent",
-        json={
-            "image_provider_name": "openai",
-            "image_model_name": "mystery-image-model",
-            "image_api_base_url": "https://example.com/v1/chat/completions",
-        },
-    )
-    assert patch_resp.status_code == 200
-
-    resp = client.post(
-        "/runs/preflight",
-        json={
-            "pipeline_mode": "tiktok_shop_video",
-            "has_image_inputs": True,
-            "has_video_inputs": False,
-            "creative_specs": {
-                "video_size": "9:16",
-                "video_duration_seconds": 12,
-                "tiktok_video_style": "ugc_demo",
-                "storyboard_candidate_count": 3,
-            },
-        },
-    )
-    assert resp.status_code == 200
-    payload = resp.json()
-    keys = {row["key"]: row for row in payload["checks"]}
-    assert keys["storyboard_image_generation.candidate_selection"]["severity"] == "warn"
-    assert keys["storyboard_image_generation.multi_candidate_cost"]["severity"] == "warn"
-
-
 def test_preflight_surfaces_frame_review_warning_for_tiktok_shop_video(client):
     resp = client.post(
         "/runs/preflight",
@@ -164,38 +132,13 @@ def test_preflight_surfaces_frame_review_warning_for_tiktok_shop_video(client):
     assert keys["visual_quality_assessment.frame_review"]["severity"] == "warn"
 
 
-def test_preflight_reports_storyboard_image_generation_incompatibility_for_default_runs(client):
-    patch_resp = client.patch(
-        "/agent-configs/storyboard_agent",
-        json={
-            "image_provider_name": "deepseek",
-            "image_model_name": "deepseek-v3.2",
-            "image_api_base_url": "https://api.deepseek.com/v1/chat/completions",
-        },
-    )
-    assert patch_resp.status_code == 200
-
-    resp = client.post(
-        "/runs/preflight",
-        json={
-            "pipeline_mode": "video_only",
-            "has_image_inputs": False,
-            "has_video_inputs": False,
-        },
-    )
-    assert resp.status_code == 200
-    payload = resp.json()
-    keys = {row["key"]: row for row in payload["checks"]}
-    assert keys["storyboard_image_generation.image_generation"]["severity"] == "error"
-
-
-def test_preflight_returns_capability_catalog_for_required_stages(client):
+def test_preflight_does_not_reject_arbitrary_model_names(client):
     patch_resp = client.patch(
         "/agent-configs/video_generation_agent",
         json={
-            "video_provider_name": "deepseek",
-            "video_model_name": "deepseek-v3.2",
-            "video_api_base_url": "https://api.deepseek.com/v1/chat/completions",
+            "video_provider_name": "custom-external",
+            "video_model_name": "seedance-99-ultra",
+            "video_api_base_url": "https://example.com/v1",
         },
     )
     assert patch_resp.status_code == 200
@@ -210,9 +153,5 @@ def test_preflight_returns_capability_catalog_for_required_stages(client):
     )
     assert resp.status_code == 200
     payload = resp.json()
-    caps = {row["key"]: row for row in payload["capabilities"]}
-
-    assert caps["intake.image_understanding"]["capability"] == "image_understanding"
-    assert caps["storyboard_image_generation.image_generation"]["capability"] == "image_generation"
-    assert caps["video_generation.video_generation"]["supported"] is False
-    assert caps["video_generation.video_generation"]["provider_name"] == "deepseek"
+    assert payload["ok"] is True
+    assert payload["capabilities"] == []

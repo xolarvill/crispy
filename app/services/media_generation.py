@@ -1,9 +1,8 @@
-"""Media model center, 3-tier routing, image provenance, ingestion, and redraw queue."""
+"""Execution-agnostic AIGC control plane: preferences, portable work orders, universal ingestion, and trust ledger."""
 from __future__ import annotations
 
 import base64
 import io
-import mimetypes
 import re
 import uuid
 from datetime import UTC, datetime
@@ -16,38 +15,19 @@ from sqlalchemy import desc, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.secrets import (
-    delete_secret,
-    resolve_api_key,
-    secret_status,
-    set_secret,
-    validate_api_key_env,
-)
 from app.data.models import (
     AigcEnginePreference,
     AigcModalityPreference,
     Artifact,
     ArtifactTrustVote,
     MediaGenerationRequest,
-    MediaModelProfile,
-    MediaRoutingPolicy,
     PipelineRun,
     VariantAsset,
-)
-from app.providers.media_gen import (
-    MEDIA_PROTOCOLS,
-    UniversalImageRequest,
-    default_base_url_for_protocol,
-    generate_image_with_profile,
-    test_profile_connection,
 )
 from app.schemas.boards import BoardAssetNode
 from app.services.board_tools import BoardToolSession
 from app.services.boards import board_context_for_run
 
-MEDIA_MODALITIES = ("image", "video")
-MEDIA_TIERS = ("external_gateway", "builtin")
-ROUTING_MODES = ("auto", "locked_profile")
 GENERATION_TIERS = ("harness_native", "external_gateway", "builtin", "unknown")
 
 _DATA_URI_RE = re.compile(r"^data:(image/[a-zA-Z0-9.+-]+);base64,(.+)$", re.DOTALL)
@@ -114,473 +94,6 @@ _MIME_TO_EXT = {
 
 def _utcnow() -> datetime:
     return datetime.now(UTC)
-
-
-def _validate_modality(modality: str) -> str:
-    clean = (modality or "image").strip().lower()
-    if clean not in MEDIA_MODALITIES:
-        raise ValueError(f"Unsupported modality '{modality}'. Expected one of: {', '.join(MEDIA_MODALITIES)}")
-    return clean
-
-
-def _validate_tier(tier: str) -> str:
-    clean = (tier or "builtin").strip().lower()
-    if clean not in MEDIA_TIERS:
-        raise ValueError(f"Unsupported tier '{tier}'. Expected one of: {', '.join(MEDIA_TIERS)}")
-    return clean
-
-
-def _validate_protocol(protocol: str) -> str:
-    clean = (protocol or "openai_images").strip().lower()
-    if clean not in MEDIA_PROTOCOLS:
-        raise ValueError(f"Unsupported protocol '{protocol}'. Expected one of: {', '.join(MEDIA_PROTOCOLS)}")
-    return clean
-
-
-def _validate_routing_mode(mode: str) -> str:
-    clean = (mode or "auto").strip().lower()
-    if clean not in ROUTING_MODES:
-        raise ValueError(f"Unsupported routing_mode '{mode}'. Expected one of: {', '.join(ROUTING_MODES)}")
-    return clean
-
-
-def serialize_media_profile(row: MediaModelProfile) -> dict[str, Any]:
-    return {
-        "id": row.id,
-        "name": row.name,
-        "modality": row.modality,
-        "tier": row.tier,
-        "protocol": row.protocol,
-        "provider_name": row.provider_name,
-        "model_name": row.model_name,
-        "api_base_url": row.api_base_url,
-        "api_key_env": row.api_key_env,
-        "secret_ref": row.secret_ref,
-        "secret_status": secret_status(secret_ref=row.secret_ref, api_key_env=row.api_key_env),
-        "supports_reference_images": bool(row.supports_reference_images),
-        "default_size": row.default_size,
-        "extra": dict(row.extra or {}),
-        "enabled": bool(row.enabled),
-        "is_default": bool(row.is_default),
-        "created_at": row.created_at.isoformat() if row.created_at else None,
-        "updated_at": row.updated_at.isoformat() if row.updated_at else None,
-    }
-
-
-def list_media_profiles(
-    db: Session,
-    *,
-    modality: str | None = None,
-    enabled_only: bool = False,
-) -> list[MediaModelProfile]:
-    stmt = select(MediaModelProfile).order_by(
-        desc(MediaModelProfile.is_default),
-        MediaModelProfile.tier.asc(),
-        MediaModelProfile.created_at.asc(),
-    )
-    if modality:
-        stmt = stmt.where(MediaModelProfile.modality == _validate_modality(modality))
-    if enabled_only:
-        stmt = stmt.where(MediaModelProfile.enabled.is_(True))
-    return list(db.scalars(stmt).all())
-
-
-def get_media_profile(db: Session, profile_id: str | None) -> MediaModelProfile | None:
-    if not profile_id:
-        return None
-    return db.get(MediaModelProfile, profile_id)
-
-
-def _unset_other_defaults(db: Session, *, modality: str, exclude_id: str | None = None) -> None:
-    rows = db.scalars(
-        select(MediaModelProfile).where(
-            MediaModelProfile.modality == modality,
-            MediaModelProfile.is_default.is_(True),
-        )
-    ).all()
-    for item in rows:
-        if exclude_id and item.id == exclude_id:
-            continue
-        item.is_default = False
-
-
-def create_media_profile(
-    db: Session,
-    *,
-    name: str,
-    model_name: str,
-    modality: str = "image",
-    tier: str = "builtin",
-    protocol: str = "openai_images",
-    provider_name: str = "openai",
-    api_base_url: str | None = None,
-    api_key_env: str | None = None,
-    api_key: str | None = None,
-    supports_reference_images: bool = True,
-    default_size: str | None = None,
-    extra: dict[str, Any] | None = None,
-    enabled: bool = True,
-    is_default: bool = False,
-) -> MediaModelProfile:
-    clean_name = (name or "").strip()
-    clean_model = (model_name or "").strip()
-    if not clean_name:
-        raise ValueError("Profile name is required")
-    if not clean_model:
-        raise ValueError("model_name is required")
-    clean_modality = _validate_modality(modality)
-    clean_tier = _validate_tier(tier)
-    clean_protocol = _validate_protocol(protocol)
-    clean_env = validate_api_key_env(api_key_env)
-    clean_base = (api_base_url or "").strip() or None
-    if not clean_base and clean_protocol == "gemini_native":
-        clean_base = default_base_url_for_protocol("gemini_native")
-
-    profile_id = str(uuid.uuid4())
-    secret_ref: str | None = None
-    if api_key and api_key.strip():
-        secret_ref = f"media_profile_{profile_id}"
-        set_secret(secret_ref, api_key.strip())
-
-    if is_default:
-        _unset_other_defaults(db, modality=clean_modality)
-
-    row = MediaModelProfile(
-        id=profile_id,
-        name=clean_name,
-        modality=clean_modality,
-        tier=clean_tier,
-        protocol=clean_protocol,
-        provider_name=(provider_name or "openai").strip() or "openai",
-        model_name=clean_model,
-        api_base_url=clean_base,
-        api_key_env=clean_env,
-        secret_ref=secret_ref,
-        supports_reference_images=bool(supports_reference_images),
-        default_size=(default_size or "").strip() or None,
-        extra=dict(extra or {}),
-        enabled=bool(enabled),
-        is_default=bool(is_default),
-    )
-    db.add(row)
-    db.flush()
-    return row
-
-
-def update_media_profile(
-    db: Session,
-    profile_id: str,
-    *,
-    name: str | None = None,
-    tier: str | None = None,
-    protocol: str | None = None,
-    provider_name: str | None = None,
-    model_name: str | None = None,
-    api_base_url: str | None = None,
-    api_key_env: str | None = None,
-    api_key: str | None = None,
-    clear_api_key: bool = False,
-    supports_reference_images: bool | None = None,
-    default_size: str | None = None,
-    extra: dict[str, Any] | None = None,
-    enabled: bool | None = None,
-    is_default: bool | None = None,
-    update_fields: set[str] | None = None,
-) -> MediaModelProfile:
-    row = db.get(MediaModelProfile, profile_id)
-    if row is None:
-        raise LookupError("Media model profile not found")
-
-    def has(field: str, val: Any) -> bool:
-        return (field in update_fields) if update_fields is not None else (val is not None)
-
-    if has("name", name):
-        clean_name = (name or "").strip()
-        if not clean_name:
-            raise ValueError("Profile name cannot be empty")
-        row.name = clean_name
-    if has("tier", tier) and tier is not None:
-        row.tier = _validate_tier(tier)
-    if has("protocol", protocol) and protocol is not None:
-        row.protocol = _validate_protocol(protocol)
-    if has("provider_name", provider_name) and provider_name is not None:
-        row.provider_name = provider_name.strip() or row.provider_name
-    if has("model_name", model_name):
-        clean_model = (model_name or "").strip()
-        if not clean_model:
-            raise ValueError("model_name cannot be empty")
-        row.model_name = clean_model
-    if has("api_base_url", api_base_url):
-        row.api_base_url = (api_base_url or "").strip() or None
-    if has("api_key_env", api_key_env):
-        row.api_key_env = validate_api_key_env(api_key_env)
-    if clear_api_key:
-        delete_secret(row.secret_ref)
-        row.secret_ref = None
-    elif api_key is not None and api_key.strip():
-        ref = row.secret_ref or f"media_profile_{row.id}"
-        set_secret(ref, api_key.strip())
-        row.secret_ref = ref
-    if has("supports_reference_images", supports_reference_images) and supports_reference_images is not None:
-        row.supports_reference_images = bool(supports_reference_images)
-    if has("default_size", default_size):
-        row.default_size = (default_size or "").strip() or None
-    if has("extra", extra) and extra is not None:
-        row.extra = dict(extra)
-    if has("enabled", enabled) and enabled is not None:
-        row.enabled = bool(enabled)
-    if has("is_default", is_default) and is_default is not None:
-        if is_default:
-            _unset_other_defaults(db, modality=row.modality, exclude_id=row.id)
-        row.is_default = bool(is_default)
-
-    db.flush()
-    return row
-
-
-def delete_media_profile(db: Session, profile_id: str) -> None:
-    row = db.get(MediaModelProfile, profile_id)
-    if row is None:
-        raise LookupError("Media model profile not found")
-    delete_secret(row.secret_ref)
-    policies = db.scalars(
-        select(MediaRoutingPolicy).where(MediaRoutingPolicy.locked_profile_id == profile_id)
-    ).all()
-    for policy in policies:
-        policy.locked_profile_id = None
-        if policy.routing_mode == "locked_profile":
-            policy.routing_mode = "auto"
-    db.delete(row)
-    db.flush()
-
-
-def test_media_profile(db: Session, profile_id: str, *, run_sample: bool = False) -> dict[str, Any]:
-    row = db.get(MediaModelProfile, profile_id)
-    if row is None:
-        raise LookupError("Media model profile not found")
-    api_key = resolve_api_key(secret_ref=row.secret_ref, api_key_env=row.api_key_env)
-    return test_profile_connection(
-        protocol=row.protocol,
-        model_name=row.model_name,
-        api_base_url=row.api_base_url,
-        api_key=api_key,
-        extra=row.extra,
-        run_sample=run_sample,
-    )
-
-
-def get_or_create_routing_policy(db: Session, modality: str = "image") -> MediaRoutingPolicy:
-    clean = _validate_modality(modality)
-    row = db.get(MediaRoutingPolicy, clean)
-    if row is not None:
-        return row
-    row = MediaRoutingPolicy(
-        modality=clean,
-        routing_mode="auto",
-        locked_profile_id=None,
-        prefer_harness_native=True,
-        prefer_external_gateway=True,
-    )
-    db.add(row)
-    db.flush()
-    return row
-
-
-def serialize_routing_policy(row: MediaRoutingPolicy) -> dict[str, Any]:
-    return {
-        "modality": row.modality,
-        "routing_mode": row.routing_mode,
-        "locked_profile_id": row.locked_profile_id,
-        "prefer_harness_native": bool(row.prefer_harness_native),
-        "prefer_external_gateway": bool(row.prefer_external_gateway),
-        "updated_at": row.updated_at.isoformat() if row.updated_at else None,
-    }
-
-
-def update_routing_policy(
-    db: Session,
-    *,
-    modality: str = "image",
-    routing_mode: str | None = None,
-    locked_profile_id: str | None = None,
-    clear_locked_profile: bool = False,
-    prefer_harness_native: bool | None = None,
-    prefer_external_gateway: bool | None = None,
-) -> MediaRoutingPolicy:
-    row = get_or_create_routing_policy(db, modality)
-    if clear_locked_profile:
-        row.locked_profile_id = None
-    elif locked_profile_id is not None:
-        clean_id = locked_profile_id.strip() or None
-        if clean_id:
-            target = db.get(MediaModelProfile, clean_id)
-            if target is None:
-                raise LookupError("locked_profile_id not found")
-            if target.modality != row.modality:
-                raise ValueError(f"Profile modality '{target.modality}' does not match '{row.modality}'")
-        row.locked_profile_id = clean_id
-    if routing_mode is not None:
-        row.routing_mode = _validate_routing_mode(routing_mode)
-    if prefer_harness_native is not None:
-        row.prefer_harness_native = bool(prefer_harness_native)
-    if prefer_external_gateway is not None:
-        row.prefer_external_gateway = bool(prefer_external_gateway)
-    if row.routing_mode == "locked_profile" and not row.locked_profile_id:
-        raise ValueError("locked_profile_id is required when routing_mode is 'locked_profile'")
-    db.flush()
-    return row
-
-
-def _profile_has_key(profile: MediaModelProfile) -> bool:
-    return bool(resolve_api_key(secret_ref=profile.secret_ref, api_key_env=profile.api_key_env))
-
-
-def _pick_tier_profile(profiles: list[MediaModelProfile], tier: str) -> MediaModelProfile | None:
-    candidates = [p for p in profiles if p.enabled and p.tier == tier]
-    if not candidates:
-        return None
-    candidates.sort(
-        key=lambda p: (
-            0 if p.is_default else 1,
-            0 if _profile_has_key(p) else 1,
-            p.created_at.timestamp() if p.created_at else 0.0,
-        )
-    )
-    return candidates[0]
-
-
-def _pick_backend_profile(
-    db: Session,
-    *,
-    modality: str = "image",
-    run_id: str | None = None,
-    explicit_profile_id: str | None = None,
-    require_key: bool = False,
-) -> tuple[MediaModelProfile | None, MediaRoutingPolicy, MediaModelProfile | None, MediaModelProfile | None]:
-    policy = get_or_create_routing_policy(db, modality)
-    profiles = list_media_profiles(db, modality=modality, enabled_only=True)
-
-    explicit_profile = get_media_profile(db, explicit_profile_id) if explicit_profile_id else None
-    run_override_profile: MediaModelProfile | None = None
-    if run_id:
-        run = db.get(PipelineRun, run_id)
-        if run and isinstance(run.creative_specs, dict):
-            override_id = run.creative_specs.get("image_model_profile_id")
-            if isinstance(override_id, str) and override_id.strip():
-                candidate = get_media_profile(db, override_id.strip())
-                if candidate and candidate.enabled and candidate.modality == modality:
-                    run_override_profile = candidate
-
-    locked_profile: MediaModelProfile | None = None
-    if policy.routing_mode == "locked_profile" and policy.locked_profile_id:
-        cand = get_media_profile(db, policy.locked_profile_id)
-        if cand and cand.enabled and cand.modality == modality:
-            locked_profile = cand
-
-    for pinned in (explicit_profile, run_override_profile, locked_profile):
-        if pinned is not None:
-            if not require_key or _profile_has_key(pinned):
-                return pinned, policy, run_override_profile, locked_profile
-
-    # Auto selection among configured backend tiers:
-    # respect global default if enabled (and callable when require_key), otherwise
-    # tier order: external_gateway (if prefer_external_gateway) -> builtin.
-    enabled = [p for p in profiles if (not require_key or _profile_has_key(p))]
-    if not enabled:
-        return None, policy, run_override_profile, locked_profile
-
-    default_profile = next((p for p in enabled if p.is_default), None)
-    if default_profile is not None:
-        if default_profile.tier == "external_gateway" or not policy.prefer_external_gateway:
-            return default_profile, policy, run_override_profile, locked_profile
-        # If an external gateway is preferred and one exists with a key, keep default if default itself is preferred;
-        # actually user-chosen default should win over non-default within backend tiers!
-        return default_profile, policy, run_override_profile, locked_profile
-
-    if policy.prefer_external_gateway:
-        gw = _pick_tier_profile(enabled, "external_gateway")
-        if gw is not None:
-            return gw, policy, run_override_profile, locked_profile
-    bi = _pick_tier_profile(enabled, "builtin")
-    if bi is not None:
-        return bi, policy, run_override_profile, locked_profile
-    return enabled[0], policy, run_override_profile, locked_profile
-
-
-def resolve_effective_image_route(
-    db: Session,
-    *,
-    run_id: str | None = None,
-    explicit_profile_id: str | None = None,
-    modality: str = "image",
-) -> dict[str, Any]:
-    clean_modality = _validate_modality(modality)
-    selected, policy, run_override, locked = _pick_backend_profile(
-        db,
-        modality=clean_modality,
-        run_id=run_id,
-        explicit_profile_id=explicit_profile_id,
-        require_key=False,
-    )
-    all_profiles = list_media_profiles(db, modality=clean_modality, enabled_only=False)
-    enabled_profiles = [p for p in all_profiles if p.enabled]
-    gateway_profile = _pick_tier_profile(enabled_profiles, "external_gateway")
-    builtin_profile = _pick_tier_profile(enabled_profiles, "builtin")
-
-    has_override = bool(explicit_profile_id or run_override is not None or (policy.routing_mode == "locked_profile" and locked is not None))
-    effective_mode = "locked_profile" if has_override else "auto"
-
-    if effective_mode == "locked_profile" and selected is not None:
-        guidance = (
-            f"User locked image generation to '{selected.name}' ({selected.tier}, model={selected.model_name}). "
-            "Call Crispy's generate_image tool instead of generating with a different harness model."
-        )
-    elif policy.prefer_harness_native:
-        guidance = (
-            "Auto 3-tier routing active: (1) If your harness has native image generation (e.g. Antigravity / Codex), "
-            "generate locally and call ingest_generated_image with generation_tier='harness_native'; "
-            "(2) Otherwise if an external image gateway/MCP is attached to your harness, generate there and call "
-            "ingest_generated_image with generation_tier='external_gateway'; "
-            "(3) Otherwise call Crispy's generate_image tool (uses configured gateway or built-in profile)."
-        )
-    else:
-        guidance = (
-            "Harness-native preference is disabled; call Crispy's generate_image tool to route through "
-            "configured gateway or built-in profiles."
-        )
-
-    return {
-        "modality": clean_modality,
-        "routing_mode": policy.routing_mode,
-        "effective_mode": effective_mode,
-        "prefer_harness_native": bool(policy.prefer_harness_native),
-        "prefer_external_gateway": bool(policy.prefer_external_gateway),
-        "locked_profile": serialize_media_profile(locked) if locked else None,
-        "run_override_profile": serialize_media_profile(run_override) if run_override else None,
-        "default_gateway_profile": serialize_media_profile(gateway_profile) if gateway_profile else None,
-        "default_builtin_profile": serialize_media_profile(builtin_profile) if builtin_profile else None,
-        "backend_selected_profile": serialize_media_profile(selected) if selected else None,
-        "tiers": {
-            "harness_native": {
-                "enabled": effective_mode == "auto" and bool(policy.prefer_harness_native),
-                "available": True,
-                "mode": "mcp_collaborative",
-            },
-            "external_gateway": {
-                "enabled": bool(policy.prefer_external_gateway) or (selected is not None and selected.tier == "external_gateway"),
-                "configured": gateway_profile is not None,
-                "ready": bool(gateway_profile and _profile_has_key(gateway_profile)),
-                "profile_name": gateway_profile.name if gateway_profile else None,
-            },
-            "builtin": {
-                "enabled": True,
-                "configured": builtin_profile is not None,
-                "ready": bool(builtin_profile and _profile_has_key(builtin_profile)),
-                "profile_name": builtin_profile.name if builtin_profile else None,
-            },
-        },
-        "agent_guidance": guidance,
-    }
 
 
 def normalize_provenance(
@@ -1188,170 +701,6 @@ def ingest_run_image(
     )
 
 
-def _load_reference_inputs(
-    run_id: str,
-    uris: list[str],
-    *,
-    root: Path | None = None,
-) -> tuple[list[tuple[bytes, str, str]], list[str]]:
-    local_refs: list[tuple[bytes, str, str]] = []
-    remote_urls: list[str] = []
-    assets_root = get_settings().assets_dir.resolve()
-    workspace_root = Path(root or Path.cwd()).resolve()
-    for raw in uris:
-        clean = (raw or "").strip()
-        if not clean:
-            continue
-        if clean.lower().startswith(("http://", "https://")):
-            remote_urls.append(clean)
-            continue
-        candidate = _resolve_local_file(clean, root=workspace_root)
-        if candidate is None:
-            # Also try relative to run assets dir
-            run_cand = (assets_root / run_id / clean).resolve()
-            if run_cand.is_file():
-                candidate = run_cand
-        if candidate is None:
-            continue
-        # Restrict local reads to assets_dir or workspace_root
-        try:
-            in_assets = candidate.is_relative_to(assets_root)
-            in_workspace = candidate.is_relative_to(workspace_root)
-        except AttributeError:
-            in_assets = str(assets_root) in str(candidate)
-            in_workspace = str(workspace_root) in str(candidate)
-        if not (in_assets or in_workspace):
-            continue
-        ext = candidate.suffix.lower().lstrip(".")
-        mime = _EXT_TO_MIME.get(ext) or mimetypes.guess_type(candidate.name)[0] or "image/png"
-        local_refs.append((candidate.read_bytes(), mime, candidate.name))
-    return local_refs, remote_urls
-
-
-def generate_run_image(
-    db: Session,
-    run_id: str,
-    *,
-    prompt: str,
-    profile_id: str | None = None,
-    size: str | None = None,
-    reference_uris: list[str] | None = None,
-    source_asset_uri: str | None = None,
-    dimension_card_refs: list[dict[str, Any]] | None = None,
-    actor: str = "builtin",
-    caption: str | None = None,
-    role: str = "output",
-    pin_to_board: bool = True,
-    board_id: str | None = None,
-    link_from: str | None = None,
-    fulfills_request_id: str | None = None,
-    root: Path | None = None,
-) -> dict[str, Any]:
-    clean_prompt = (prompt or "").strip()
-    if not clean_prompt:
-        raise ValueError("prompt is required")
-    run = db.get(PipelineRun, run_id)
-    if run is None:
-        raise LookupError(f"Run '{run_id}' not found")
-
-    if profile_id:
-        profile = get_media_profile(db, profile_id)
-        if profile is None:
-            raise LookupError(f"Media model profile '{profile_id}' not found")
-        if not profile.enabled:
-            raise ValueError(f"Media model profile '{profile.name}' is disabled")
-    else:
-        profile, _, _, _ = _pick_backend_profile(
-            db,
-            modality="image",
-            run_id=run_id,
-            require_key=True,
-        )
-        if profile is None:
-            # Distinguish unconfigured vs missing key
-            unkeyed, _, _, _ = _pick_backend_profile(db, modality="image", run_id=run_id, require_key=False)
-            if unkeyed is not None:
-                raise ValueError(
-                    f"Media model '{unkeyed.name}' has no configured API key (set a local key or env var)."
-                )
-            raise ValueError("No enabled image model profile configured.")
-
-    api_key = resolve_api_key(secret_ref=profile.secret_ref, api_key_env=profile.api_key_env)
-    if not api_key:
-        raise ValueError(f"Media model '{profile.name}' has no configured API key.")
-
-    refs = list(reference_uris or [])
-    if source_asset_uri and source_asset_uri not in refs and profile.supports_reference_images:
-        refs.insert(0, source_asset_uri)
-    local_refs, remote_urls = (
-        _load_reference_inputs(run_id, refs, root=root) if profile.supports_reference_images else ([], [])
-    )
-    board_size = ""
-    if not (size or "").strip():
-        board_ctx = board_context_for_run(db, run)
-        for spec in (board_ctx or {}).get("output_specs") or []:
-            ratio = str(spec.get("aspect_ratio") or "").strip()
-            width = spec.get("width")
-            height = spec.get("height")
-            if ratio and ratio.lower() != "custom":
-                board_size = ratio
-                break
-            if isinstance(width, int) and isinstance(height, int) and width > 0 and height > 0:
-                board_size = f"{width}x{height}"
-                break
-    resolved_size = (
-        (size or "").strip()
-        or board_size
-        or profile.default_size
-        or (run.creative_specs or {}).get("image_size")
-        or "1:1"
-    )
-
-    output = generate_image_with_profile(
-        protocol=profile.protocol,
-        model_name=profile.model_name,
-        api_base_url=profile.api_base_url,
-        api_key=api_key,
-        request=UniversalImageRequest(
-            prompt=clean_prompt,
-            model_name=profile.model_name,
-            size=resolved_size,
-            n=1,
-            reference_images=local_refs,
-            reference_urls=remote_urls,
-            extra=dict(profile.extra or {}),
-        ),
-        extra=dict(profile.extra or {}),
-    )
-    img_bytes, _ = output.images[0]
-    resolved_actor = actor if actor not in {"", "builtin"} else profile.name
-
-    return ingest_run_image(
-        db,
-        run_id,
-        image_bytes=img_bytes,
-        filename_hint=profile.model_name,
-        prompt=clean_prompt,
-        generation_tier=profile.tier,
-        generator_actor=resolved_actor,
-        model_profile_id=profile.id,
-        model_profile_name=profile.name,
-        provider_name=profile.provider_name,
-        provider_protocol=profile.protocol,
-        model_name=output.model_used or profile.model_name,
-        reference_uris=refs,
-        source_asset_uri=source_asset_uri,
-        dimension_card_refs=dimension_card_refs,
-        caption=caption,
-        role=role,
-        pin_to_board=pin_to_board,
-        board_id=board_id,
-        link_from=link_from,
-        fulfills_request_id=fulfills_request_id,
-        root=root,
-    )
-
-
 def compile_handoff_packet(
     db: Session,
     run: PipelineRun,
@@ -1432,7 +781,6 @@ def serialize_generation_request(row: MediaGenerationRequest) -> dict[str, Any]:
         "allow_any_actor": bool(row.allow_any_actor),
         "claimed_by": row.claimed_by,
         "claimed_at": row.claimed_at.isoformat() if row.claimed_at else None,
-        "target_profile_id": row.target_profile_id,
         "result_asset_uri": row.result_asset_uri,
         "result_asset_id": row.result_asset_id,
         "result_board_node_id": row.result_board_node_id,
@@ -1443,19 +791,6 @@ def serialize_generation_request(row: MediaGenerationRequest) -> dict[str, Any]:
         "updated_at": row.updated_at.isoformat() if row.updated_at else None,
         "completed_at": row.completed_at.isoformat() if row.completed_at else None,
     }
-
-
-def _should_queue_for_harness(origin: dict[str, Any] | None) -> tuple[bool, str | None]:
-    if not origin:
-        return False, None
-    tier = (origin.get("generation_tier") or "").lower()
-    actor = (origin.get("generator_actor") or "").strip()
-    profile_id = origin.get("model_profile_id")
-    if tier == "harness_native":
-        return True, actor or None
-    if not profile_id and actor and actor not in {"builtin", "pipeline", "unknown"} and tier == "external_gateway":
-        return True, actor
-    return False, None
 
 
 def create_generation_request(
@@ -1474,7 +809,6 @@ def create_generation_request(
     preferred_engine: str | None = None,
     preferred_model: str | None = None,
     allow_any_actor: bool = False,
-    target_profile_id: str | None = None,
     pin_to_board: bool = True,
     link_from: str | None = None,
     metadata: dict[str, Any] | None = None,
@@ -1488,7 +822,7 @@ def create_generation_request(
     clean_modality = (modality or "image").strip().lower() or "image"
     clean_kind = "generate" if request_kind == "generate" else "redraw"
     clean_source_uri = (source_asset_uri or "").strip() or None
-    clean_preferred = (preferred_actor or "").strip() or None
+    clean_preferred = (preferred_actor or "").strip().removeprefix("agent:") or None
     clean_pref_engine = (preferred_engine or "").strip() or None
     clean_pref_model = (preferred_model or "").strip() or None
     refs = list(reference_uris or [])
@@ -1497,42 +831,23 @@ def create_generation_request(
 
     origin = find_asset_provenance(db, run_id, clean_source_uri) if clean_source_uri else None
 
-    # Determine immediate backend profile if appropriate:
-    chosen_profile_id: str | None = (target_profile_id or "").strip() or None
-    execute_now = False
+    if not clean_pref_engine and origin:
+        clean_pref_engine = (str(origin.get("engine") or "").strip()) or None
+    if not clean_pref_model and origin:
+        clean_pref_model = (str(origin.get("model_label") or origin.get("model_name") or "").strip()) or None
+
     resolved_preferred = clean_preferred
     resolved_allow_any = bool(allow_any_actor)
 
-    if chosen_profile_id:
-        execute_now = True
-    elif clean_modality != "image" or clean_pref_engine or clean_pref_model:
-        # Portable Work Order: executed by external agent or human handoff packet
-        execute_now = False
-        if not resolved_preferred:
-            resolved_allow_any = True
-    elif clean_preferred or allow_any_actor:
-        execute_now = False
+    if resolved_preferred or resolved_allow_any:
+        pass
     else:
-        # Default rule: whoever produced the image redraws it.
-        is_harness, harness_actor = _should_queue_for_harness(origin)
-        if is_harness:
-            execute_now = False
-            resolved_preferred = harness_actor
-            resolved_allow_any = False if harness_actor else True
+        origin_actor = (str((origin or {}).get("generator_actor") or "").strip().removeprefix("agent:"))
+        if origin_actor and origin_actor not in {"human", "unknown", "builtin", "pipeline"}:
+            resolved_preferred = origin_actor
+            resolved_allow_any = False
         else:
-            origin_profile_id = origin.get("model_profile_id") if origin else None
-            origin_profile = get_media_profile(db, origin_profile_id) if origin_profile_id else None
-            if origin_profile and origin_profile.enabled and _profile_has_key(origin_profile):
-                chosen_profile_id = origin_profile.id
-                execute_now = True
-            else:
-                backend_profile, _, _, _ = _pick_backend_profile(db, modality="image", run_id=run_id, require_key=True)
-                if backend_profile is not None:
-                    chosen_profile_id = backend_profile.id
-                    execute_now = True
-                else:
-                    execute_now = False
-                    resolved_allow_any = True
+            resolved_allow_any = True
 
     req = MediaGenerationRequest(
         run_id=run_id,
@@ -1549,7 +864,6 @@ def create_generation_request(
         preferred_engine=clean_pref_engine,
         preferred_model=clean_pref_model,
         allow_any_actor=resolved_allow_any,
-        target_profile_id=chosen_profile_id,
         metadata_json={
             **dict(metadata or {}),
             "origin_provenance": origin or {},
@@ -1562,32 +876,10 @@ def create_generation_request(
     req.handoff_packet = compile_handoff_packet(db, run, req)
     db.flush()
 
-    generated: dict[str, Any] | None = None
-    if execute_now and chosen_profile_id:
-        try:
-            generated = generate_run_image(
-                db,
-                run_id,
-                prompt=clean_prompt,
-                profile_id=chosen_profile_id,
-                size=req.size,
-                reference_uris=refs,
-                source_asset_uri=clean_source_uri,
-                pin_to_board=pin_to_board,
-                board_id=board_id,
-                link_from=link_from or clean_source_uri,
-                fulfills_request_id=req.id,
-            )
-        except Exception as exc:
-            req.status = "failed"
-            req.error_message = str(exc)
-            db.flush()
-            raise
-
     db.refresh(req)
     return {
         "request": serialize_generation_request(req),
-        "generated": generated,
+        "generated": None,
     }
 
 
@@ -1658,8 +950,9 @@ def reassign_generation_request(
     request_id: str,
     *,
     preferred_actor: str | None = None,
+    preferred_engine: str | None = None,
+    preferred_model: str | None = None,
     allow_any_actor: bool = False,
-    target_profile_id: str | None = None,
 ) -> dict[str, Any]:
     req = db.get(MediaGenerationRequest, request_id)
     if req is None:
@@ -1667,35 +960,18 @@ def reassign_generation_request(
     if req.status in {"completed", "cancelled"}:
         raise ValueError(f"Cannot reassign request in status '{req.status}'")
 
-    clean_profile = (target_profile_id or "").strip() or None
-    if clean_profile:
-        req.target_profile_id = clean_profile
-        req.preferred_actor = None
-        req.allow_any_actor = False
-        req.error_message = None
-        meta = dict(req.metadata_json or {})
-        generated = generate_run_image(
-            db,
-            req.run_id,
-            prompt=req.prompt,
-            profile_id=clean_profile,
-            size=req.size,
-            reference_uris=list(req.reference_uris or []),
-            source_asset_uri=req.source_asset_uri,
-            pin_to_board=bool(meta.get("pin_to_board", True)),
-            board_id=req.board_id,
-            link_from=meta.get("link_from") or req.source_asset_uri,
-            fulfills_request_id=req.id,
-        )
-        db.refresh(req)
-        return {"request": serialize_generation_request(req), "generated": generated}
-
     req.status = "pending"
     req.claimed_by = None
     req.claimed_at = None
-    req.target_profile_id = None
     req.preferred_actor = (preferred_actor or "").strip().removeprefix("agent:") or None
     req.allow_any_actor = bool(allow_any_actor) or (req.preferred_actor is None)
+    if preferred_engine is not None:
+        req.preferred_engine = preferred_engine.strip() or None
+    if preferred_model is not None:
+        req.preferred_model = preferred_model.strip() or None
+    run = db.get(PipelineRun, req.run_id)
+    if run is not None:
+        req.handoff_packet = compile_handoff_packet(db, run, req)
     db.flush()
     return {"request": serialize_generation_request(req), "generated": None}
 
