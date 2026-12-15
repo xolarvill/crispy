@@ -1,6 +1,6 @@
 # ADR-0001: Execution-Agnostic AIGC Control Plane
 
-- **Status:** Accepted (Architecture Direction)
+- **Status:** Implemented (Layers 1–5)
 - **Date:** 2026-12-14
 - **Related:** `xolarvill/crispy#15` ("How to handle the trend of more AIGC models coming up so rapidly?")
 
@@ -102,19 +102,19 @@ Mapped directly onto existing models in `app/data/models.py`, only four primitiv
 
 Each layer is independently testable and committable in necessity order:
 
-- **Layer 1 — Universal Artifact & Work Order Contract**
+- [x] **Layer 1 — Universal Artifact & Work Order Contract**
   - Add modality-agnostic `ingest_artifact` (image/video/audio/3D/HTML/doc) storing `mime_type`, `derived_from` lineage, and opaque `provenance` + `recipe` JSON.
-  - Generalize `MediaGenerationRequest` to carry freeform `modality`, `preferred_engine`, `preferred_model`, and `handoff_packet` (keeping `ingest_generated_image` as a thin compatibility wrapper during transition).
-- **Layer 2 — Decoupled Model Choice & Portable Handoff UI**
+  - Generalize `MediaGenerationRequest` to carry freeform `modality`, `preferred_engine`, `preferred_model`, and `handoff_packet` (keeping `ingest_generated_image` as a thin compatibility wrapper).
+- [x] **Layer 2 — Decoupled Model Choice & Portable Handoff UI**
   - Add the freeform Engine/Model Picker (`Auto` + Observed + Agent-advertised + User-pinned labels, zero API keys/protocols) at shop default, task, and redraw levels.
   - Add 1-click **Copy Handoff Packet** and **Drop Result to Fulfill** in the board/task UI so web-only and external tools work first-class.
-- **Layer 3 — Observed Trust Scorecard & Markdown Routing Playbooks**
-  - Compute and display passive per-shop approval/redraw stats grouped by freeform `model_label`.
-  - Establish Markdown routing playbook conventions under `skills/` and update `docs/workbench-mcp.md` and `AGENTS.md` to reflect execution-agnostic routing.
-- **Layer 4 — Prune Built-In Execution & Model Vault**
-  - Remove `app/providers/media_gen.py`, `app/services/capability_registry.py`, protocol/secret forms in `frontend/src/MediaModelsPage.tsx` (replaced by the lightweight Model Preferences & Trust view), and built-in `generate_image` adapter paths.
-- **Layer 5 — Freeze & Sunset Legacy Internal Worker Pipeline**
-  - Gate and remove unattended backend LLM/media worker execution (`app/orchestrator/`, `app/services/stage_execution.py`, `app/providers/llm.py` media adapters) once harness-first MCP flows cover all active workflows.
+- [x] **Layer 3 — Observed Trust Scorecard & Markdown Routing Playbooks**
+  - Compute and display passive per-shop approval/needs-redraw feedback grouped by freeform `model_label`.
+  - Establish Markdown routing playbook conventions under `skills/` and update `docs/workbench-mcp.md` and `agents.md` to reflect execution-agnostic routing.
+- [x] **Layer 4 — Prune Built-In Execution & Model Vault**
+  - Remove `app/providers/media_gen.py`, `app/services/capability_registry.py`, `app/core/secrets.py`, `MediaModelProfile` / `MediaRoutingPolicy` vault routes, and built-in `generate_image` adapter paths.
+- [x] **Layer 5 — Freeze & Sunset Legacy Internal Worker Pipeline**
+  - Freeze unattended backend `PipelineWorker` by default (`CRISPY_ENABLE_WORKER=false`), decouple `ResearchWorker` (`CRISPY_ENABLE_RESEARCH_WORKER=true`), surface `legacy_pipeline_frozen` status in `/queue/health`, and mark legacy stage/provider adapters frozen.
 
 ---
 

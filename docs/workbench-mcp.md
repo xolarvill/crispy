@@ -43,14 +43,14 @@ Crispy separates the **Creative Control Plane** from external AIGC execution acr
 2. **Follow the 3-step fallback ladder**:
    - **Explicit Choice**: Honor `preferred_engine` / `preferred_model` on the Work Order (`MediaGenerationRequest`) if available to your harness; if it targets a web-only tool (`web_manual`) or unavailable engine, leave it pending with its compiled `handoff_packet` for human copy/drop fulfillment.
    - **Auto**: Choose the best external tool using `skills/aigc-routing/SKILL.md` + the shop's Observed Trust Scorecard.
-   - **Legacy compatibility**: `get_media_generation_policy`, `generate_image`, and `ingest_generated_image` remain available during the Layer 1–3 transition.
+   - **Image alias**: `ingest_generated_image` remains as a thin image compatibility alias wrapping `ingest_artifact`.
 3. **Deliver any modality via `ingest_artifact`**:
    - Submit generated files (`local_path`, `data_uri`, or `source_url`) with freeform `modality`, `engine`, `model_label`, opaque `recipe` JSON, `derived_from` lineage, and `fulfills_request_id`. Visual files pin onto the board; audio/3D/docs pin as structured board notes and appear in Task Outputs.
 
 ## Redraw & Claim Loop ("Whoever produced it redraws it")
 
-- When an operator triggers a redraw on a **harness-native** image from the Crispy web UI, Crispy creates a pending `MediaGenerationRequest` assigned to the original `generator_actor` (unless the operator explicitly reassigned it or chose a built-in model).
-- External harnesses check `list_generation_requests` (`for_me_only: true`), claim a request via `claim_generation_request`, produce the updated image, and pass `fulfills_request_id` to `ingest_generated_image` (or `generate_image`).
+- When an operator triggers a redraw on an artifact from the Crispy web UI, Crispy creates a pending `MediaGenerationRequest` assigned to the original `generator_actor` (when produced by an agent harness) along with a portable `handoff_packet`.
+- External harnesses check `list_generation_requests` (`for_me_only: true`), claim a request via `claim_generation_request`, produce the updated asset externally, and pass `fulfills_request_id` to `ingest_artifact` (or `ingest_generated_image`).
 
 ## Inspiration Library (Social Post Saver)
 
@@ -71,7 +71,7 @@ Store orthogonal Dimension Cards (`identity`, `geometry`, `pose`, `modifier`, `f
 - **`save_reusable_asset`**: Create or update a reusable asset (`metric_spec`, `special_modifications`, `category`, `tags`).
 - **`save_dimension_card`**: Attach or update a washed/locked Dimension Card on a reusable asset.
 - **`render_scale_blueprint`**: Deterministically render a text-free `#FFFFFF` `1254×1254` Pillow geometric blueprint, optionally attaching it to a reusable asset's `geometry` card and/or pinning it to a task board.
-- Pass `dimension_card_refs` on `ingest_generated_image` / `generate_image` to record which Dimension Cards produced an output.
+- Pass `dimension_card_refs` on `ingest_artifact` / `ingest_generated_image` to record which Dimension Cards produced an output.
 
 ## Brand VI Guidance (`#/brand-vi`)
 

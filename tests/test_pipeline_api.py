@@ -224,8 +224,8 @@ def test_run_status_explanation_guides_operator_next_steps(client):
     run_id = created["id"]
 
     assert created["status_explanation"]["tone"] == "info"
-    assert created["status_explanation"]["headline"] == "Queued for intake"
-    assert created["status_explanation"]["primary_action"] == "Wait for worker"
+    assert created["status_explanation"]["headline"] == "Legacy worker frozen · Intake"
+    assert created["status_explanation"]["primary_action"] == "Open in workbench"
 
     _run_worker_once()
     waiting = client.get(f"/runs/{run_id}").json()

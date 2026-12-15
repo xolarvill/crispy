@@ -23,7 +23,8 @@ class Settings(BaseSettings):
     default_market: str = "US"
     default_provider: str = "openai"
     default_model: str = "gpt-4.1"
-    enable_worker: bool = True
+    enable_worker: bool = False
+    enable_research_worker: bool = True
 
 
 @lru_cache(maxsize=1)

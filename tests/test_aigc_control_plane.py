@@ -342,3 +342,30 @@ def test_artifact_trust_voting_and_scorecard_aggregation(client, tmp_path: Path)
     mcp_payload = json.loads(mcp_res.content[0].text)
     assert mcp_payload["ok"] is True
     assert any(r["model_label"] == "Nano Banana Pro" for r in mcp_payload["rows"])
+
+
+def test_layer4_and_layer5_legacy_adapters_pruned_and_worker_frozen(client, monkeypatch):
+    from app.core.config import Settings
+
+    monkeypatch.delenv("CRISPY_ENABLE_WORKER", raising=False)
+    monkeypatch.delenv("CRISPY_ENABLE_RESEARCH_WORKER", raising=False)
+    fresh_settings = Settings()
+    assert fresh_settings.enable_worker is False
+    assert fresh_settings.enable_research_worker is True
+
+    health_resp = client.get("/queue/health")
+    assert health_resp.status_code == 200, health_resp.text
+    health = health_resp.json()
+    assert health["status"] == "stopped"
+    assert health["legacy_pipeline_frozen"] is True
+    assert "ADR-0001" in (health.get("deprecation_notice") or "")
+
+    repo_root = Path(__file__).resolve().parents[1]
+    assert not (repo_root / "app" / "providers" / "media_gen.py").exists()
+    assert not (repo_root / "app" / "services" / "capability_registry.py").exists()
+    assert not (repo_root / "app" / "core" / "secrets.py").exists()
+
+    task = _create_task(client, "Pruned Routes Check")
+    assert client.get("/media-models").status_code == 404
+    assert client.get("/media-routing-policy").status_code == 404
+    assert client.post(f"/runs/{task['id']}/media/generate", json={"prompt": "test"}).status_code == 404

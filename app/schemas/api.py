@@ -668,6 +668,8 @@ class QueueHealthResponse(BaseModel):
     total_failed: int
     video_poller_last_run: str | None = None
     video_poller_ok: bool = True
+    legacy_pipeline_frozen: bool = True
+    deprecation_notice: str | None = None
 
 
 class CreativePresetCreate(BaseModel):

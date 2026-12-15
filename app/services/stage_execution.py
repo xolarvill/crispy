@@ -1,3 +1,8 @@
+"""Frozen legacy stage execution dispatchers (deprecated per ADR-0001).
+
+Retained for read/compatibility support with legacy pipeline runs; new creative
+workflows run externally via `crispy-workbench` MCP (`TSK-xxx`, `InstructionBoard`).
+"""
 from __future__ import annotations
 
 from dataclasses import dataclass
