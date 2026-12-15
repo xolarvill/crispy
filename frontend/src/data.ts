@@ -3,9 +3,12 @@ import type { MediaProvenance } from "./media-models";
 
 export type RunMedia = {
   uri: string;
-  kind: "image" | "video";
+  kind: "image" | "video" | "audio" | "file";
   source: "generated" | "input";
   asset_id?: string | null;
+  mime_type?: string | null;
+  modality?: string | null;
+  trust_status?: "approved" | "needs_redraw" | null;
   provenance?: MediaProvenance | null;
 };
 export type BrandCreativeLayout = {

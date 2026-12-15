@@ -1,3 +1,9 @@
+"""Frozen legacy internal pipeline worker orchestrator (deprecated per ADR-0001).
+
+All active creative generation workflows run externally via attached agent
+harnesses + `crispy-workbench` MCP (`TSK-xxx`, `InstructionBoard`) or portable
+handoff packets. Set `CRISPY_ENABLE_WORKER=true` only when maintaining legacy runs.
+"""
 from __future__ import annotations
 
 import asyncio
@@ -31,6 +37,10 @@ from app.services.runs import (
 )
 
 logger = logging.getLogger(__name__)
+LEGACY_PIPELINE_FROZEN = True
+LEGACY_DEPRECATION_NOTICE = (
+    "Legacy internal pipeline worker is frozen per ADR-0001; use harness-first MCP tasks (TSK-xxx)."
+)
 
 
 @dataclass
@@ -172,6 +182,8 @@ class PipelineWorker:
                 else None
             ),
             "video_poller_ok": self._video_poller_success,
+            "legacy_pipeline_frozen": LEGACY_PIPELINE_FROZEN,
+            "deprecation_notice": LEGACY_DEPRECATION_NOTICE,
         }
 
     # ── Internal loops ──────────────────────────────────────

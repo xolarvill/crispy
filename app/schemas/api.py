@@ -141,9 +141,12 @@ class RunView(BaseModel):
 
 class RunMediaPreview(BaseModel):
     uri: str
-    kind: Literal["image", "video"]
+    kind: Literal["image", "video", "audio", "file"]
     source: Literal["generated", "input"]
     asset_id: str | None = None
+    mime_type: str | None = None
+    modality: str | None = None
+    trust_status: Literal["approved", "needs_redraw"] | None = None
     provenance: dict | None = None
 
 
@@ -665,6 +668,8 @@ class QueueHealthResponse(BaseModel):
     total_failed: int
     video_poller_last_run: str | None = None
     video_poller_ok: bool = True
+    legacy_pipeline_frozen: bool = True
+    deprecation_notice: str | None = None
 
 
 class CreativePresetCreate(BaseModel):

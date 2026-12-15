@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 os.environ.setdefault("CRISPY_DATABASE_URL", "sqlite:///./test_crispy.db")
 os.environ.setdefault("CRISPY_ENABLE_WORKER", "false")
+os.environ.setdefault("CRISPY_ENABLE_RESEARCH_WORKER", "false")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.core.config import get_settings  # noqa: E402

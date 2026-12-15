@@ -86,15 +86,21 @@ async def lifespan(_: FastAPI):
     if backup_path:
         print(f"[crispy] Database backed up to {backup_path}")
     if settings.enable_worker:
+        logger.warning(
+            "Legacy PipelineWorker started via CRISPY_ENABLE_WORKER=true "
+            "(frozen/deprecated per ADR-0001; use harness-first crispy-workbench MCP instead)."
+        )
         await worker.start()
+    if settings.enable_research_worker:
         await research_worker.start()
     auto_sync_task = asyncio.create_task(_auto_sync_loop())
     try:
         yield
     finally:
         auto_sync_task.cancel()
-        if settings.enable_worker:
+        if settings.enable_research_worker:
             await research_worker.stop()
+        if settings.enable_worker:
             await worker.stop()
 
 

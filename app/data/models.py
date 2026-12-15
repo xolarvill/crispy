@@ -827,46 +827,13 @@ class ContentSchedule(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
-class MediaModelProfile(Base):
-    __tablename__ = "media_model_profile"
-
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
-    name: Mapped[str] = mapped_column(String(128), nullable=False)
-    modality: Mapped[str] = mapped_column(String(16), default="image", index=True)
-    tier: Mapped[str] = mapped_column(String(32), default="builtin")
-    protocol: Mapped[str] = mapped_column(String(32), default="openai_images")
-    provider_name: Mapped[str] = mapped_column(String(64), default="openai")
-    model_name: Mapped[str] = mapped_column(String(128), nullable=False)
-    api_base_url: Mapped[str | None] = mapped_column(String(256), nullable=True)
-    api_key_env: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    secret_ref: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    supports_reference_images: Mapped[bool] = mapped_column(Boolean, default=True)
-    default_size: Mapped[str | None] = mapped_column(String(32), nullable=True)
-    extra: Mapped[dict] = mapped_column(json_type(), default=dict)
-    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
-    is_default: Mapped[bool] = mapped_column(Boolean, default=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
-
-
-class MediaRoutingPolicy(Base):
-    __tablename__ = "media_routing_policy"
-
-    modality: Mapped[str] = mapped_column(String(16), primary_key=True, default="image")
-    routing_mode: Mapped[str] = mapped_column(String(32), default="auto")
-    locked_profile_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
-    prefer_harness_native: Mapped[bool] = mapped_column(Boolean, default=True)
-    prefer_external_gateway: Mapped[bool] = mapped_column(Boolean, default=True)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
-
-
 class MediaGenerationRequest(Base):
     __tablename__ = "media_generation_request"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     run_id: Mapped[str] = mapped_column(ForeignKey("pipeline_run.id"), nullable=False, index=True)
     board_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
-    modality: Mapped[str] = mapped_column(String(16), default="image")
+    modality: Mapped[str] = mapped_column(String(64), default="image")
     request_kind: Mapped[str] = mapped_column(String(16), default="redraw")
     status: Mapped[str] = mapped_column(String(24), default="pending", index=True)
     source_asset_uri: Mapped[str | None] = mapped_column(String(512), nullable=True)
@@ -875,10 +842,12 @@ class MediaGenerationRequest(Base):
     reference_uris: Mapped[list] = mapped_column(json_type(), default=list)
     size: Mapped[str | None] = mapped_column(String(32), nullable=True)
     preferred_actor: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
+    preferred_engine: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    preferred_model: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    handoff_packet: Mapped[dict] = mapped_column(json_type(), default=dict)
     allow_any_actor: Mapped[bool] = mapped_column(Boolean, default=False)
     claimed_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
     claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    target_profile_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     result_asset_uri: Mapped[str | None] = mapped_column(String(512), nullable=True)
     result_asset_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     result_board_node_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
@@ -888,6 +857,61 @@ class MediaGenerationRequest(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class AigcEnginePreference(Base):
+    """Zero-secret user/agent label for an external AIGC tool, model, or web app."""
+
+    __tablename__ = "aigc_engine_preference"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    workspace_project_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    modality: Mapped[str] = mapped_column(String(64), default="image", index=True)
+    channel: Mapped[str] = mapped_column(String(64), default="web_manual")
+    engine_hint: Mapped[str] = mapped_column(String(128), default="")
+    model_label: Mapped[str] = mapped_column(String(128), default="")
+    web_url: Mapped[str] = mapped_column(String(512), default="")
+    notes: Mapped[str] = mapped_column(Text, default="")
+    source: Mapped[str] = mapped_column(String(32), default="human")
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class AigcModalityPreference(Base):
+    """Shop-scoped default choice (Auto vs preferred engine/model) per modality."""
+
+    __tablename__ = "aigc_modality_preference"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    workspace_project_id: Mapped[str] = mapped_column(String(64), default="", index=True)
+    modality: Mapped[str] = mapped_column(String(64), default="image", index=True)
+    mode: Mapped[str] = mapped_column(String(32), default="auto")
+    preferred_engine: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    preferred_model: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    notes: Mapped[str] = mapped_column(Text, default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class ArtifactTrustVote(Base):
+    """Observed human trust signal (approved vs needs_redraw) tied to an artifact."""
+
+    __tablename__ = "artifact_trust_vote"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    run_id: Mapped[str] = mapped_column(ForeignKey("pipeline_run.id"), nullable=False, index=True)
+    workspace_project_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    artifact_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    artifact_uri: Mapped[str] = mapped_column(String(512), nullable=False, index=True)
+    modality: Mapped[str] = mapped_column(String(64), default="image")
+    engine_label: Mapped[str] = mapped_column(String(128), default="")
+    model_label: Mapped[str] = mapped_column(String(128), default="")
+    verdict: Mapped[str] = mapped_column(String(24), nullable=False)
+    note: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
 class InspirationItem(Base):

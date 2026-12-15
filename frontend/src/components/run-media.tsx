@@ -1,14 +1,21 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
+  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Copy,
+  FileText,
   LayoutTemplate,
   Maximize2,
+  Music,
   Image,
   LoaderCircle,
   Play,
   RefreshCw,
+  ThumbsDown,
+  ThumbsUp,
+  Upload,
   X,
 } from "lucide-react";
 import * as Dialog from "@radix-ui/react-dialog";
@@ -19,13 +26,13 @@ import { useI18n } from "../i18n";
 import {
   cancelGenerationRequest,
   createRunGenerationRequest,
-  fetchMediaModels,
+  fetchAigcPreferences,
   fetchRunGenerationRequests,
   formatProvenanceLabel,
-  isHarnessNativeProvenance,
   reassignGenerationRequest,
+  recordArtifactTrustVote,
+  uploadRunArtifact,
   type MediaGenerationRequest,
-  type MediaModelProfile,
 } from "../media-models";
 export type MediaPreviewOptions = {
   complete?: boolean;
@@ -113,6 +120,38 @@ function MediaContent({
           decoding="async"
           onError={() => setFailed(true)}
         />
+      ) : media.kind === "audio" ? (
+        full ? (
+          <div className="media-audio-stage">
+            <Music size={34} />
+            <span className="muted">{media.uri.split("/").pop()}</span>
+            <audio controls src={mediaUrl(media.uri, demo)} />
+          </div>
+        ) : (
+          <span className="media-fallback">
+            <Music size={18} />
+          </span>
+        )
+      ) : media.kind === "file" ? (
+        full ? (
+          <div className="media-file-stage">
+            <FileText size={36} />
+            <strong>{media.uri.split("/").pop()}</strong>
+            <span className="muted">{media.mime_type || media.modality || "file"}</span>
+            <a
+              className="aigc-open-link"
+              href={mediaUrl(media.uri, demo)}
+              target="_blank"
+              rel="noreferrer"
+            >
+              {t("Download / Open file", "下载 / 打开文件")}
+            </a>
+          </div>
+        ) : (
+          <span className="media-fallback">
+            <FileText size={18} />
+          </span>
+        )
       ) : (
         <>
           {visible && (
@@ -224,12 +263,15 @@ export function RunMediaGallery({
     [error, setError] = useState(""),
     [retry, setRetry] = useState(0);
   const [redrawOpen, setRedrawOpen] = useState(false);
-  const [redrawMode, setRedrawMode] = useState<"default" | "handoff" | "builtin">("default");
+  const [redrawChoice, setRedrawChoice] = useState<string>("__auto__");
+  const [redrawCustomModel, setRedrawCustomModel] = useState("");
   const [redrawPrompt, setRedrawPrompt] = useState("");
-  const [handoffActor, setHandoffActor] = useState("");
-  const [targetProfileId, setTargetProfileId] = useState("");
   const [redrawBusy, setRedrawBusy] = useState(false);
-  const [redrawModels, setRedrawModels] = useState<MediaModelProfile[]>([]);
+  const [trustBusy, setTrustBusy] = useState(false);
+  const [aigcPrefs, setAigcPrefs] = useState<{
+    engines: { id: string; name: string; engine_hint: string; model_label: string }[];
+    observed_models: { model_label: string; modality: string }[];
+  } | null>(null);
   const index = Math.max(
       0,
       items.findIndex((item) => item.uri === uri),
@@ -257,24 +299,44 @@ export function RunMediaGallery({
   useEffect(() => {
     if (demo || !redrawOpen) return;
     let cancelled = false;
-    fetchMediaModels("image", true)
-      .then((list) => {
-        if (cancelled) return;
-        setRedrawModels(list);
-        if (!targetProfileId && list.length) {
-          const def = list.find((m) => m.is_default) || list[0];
-          if (def) setTargetProfileId(def.id);
-        }
+    fetchAigcPreferences()
+      .then((data) => {
+        if (!cancelled) setAigcPrefs(data);
       })
       .catch(() => {
-        if (!cancelled) setRedrawModels([]);
+        if (!cancelled) setAigcPrefs(null);
       });
     return () => {
       cancelled = true;
     };
   }, [demo, redrawOpen]);
   const provenanceLabel = formatProvenanceLabel(active?.provenance, locale);
-  const defaultIsHarness = isHarnessNativeProvenance(active?.provenance);
+  async function handleTrustVote(verdict: "approved" | "needs_redraw") {
+    if (!active || demo || trustBusy) return;
+    setTrustBusy(true);
+    try {
+      await recordArtifactTrustVote(run.id, {
+        artifact_uri: active.uri,
+        verdict,
+        artifact_id: active.asset_id || null,
+      });
+      setItems((prev) =>
+        prev.map((item) =>
+          item.uri === active.uri ? { ...item, trust_status: verdict } : item,
+        ),
+      );
+      onChanged?.();
+      notify?.(
+        verdict === "approved"
+          ? t("Approved", "已标记满意")
+          : t("Needs redraw", "已标记需重绘"),
+      );
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setTrustBusy(false);
+    }
+  }
   async function submitRedraw(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!active || !redrawPrompt.trim()) return;
@@ -283,26 +345,30 @@ export function RunMediaGallery({
     try {
       const payload: Record<string, unknown> = {
         prompt: redrawPrompt.trim(),
+        modality: active.modality || (active.kind === "file" ? "document" : active.kind),
         request_kind: "redraw",
         source_asset_uri: active.uri,
         source_asset_id: active.asset_id || null,
         pin_to_board: true,
+        allow_any_actor: true,
       };
-      if (redrawMode === "handoff") {
-        const cleanActor = handoffActor.trim();
-        if (cleanActor) {
-          payload.preferred_actor = cleanActor;
-          payload.allow_any_actor = false;
-        } else {
-          payload.allow_any_actor = true;
+      if (redrawChoice.startsWith("engine:")) {
+        const eng = aigcPrefs?.engines.find((e) => e.id === redrawChoice.slice(7));
+        if (eng) {
+          payload.preferred_engine = eng.engine_hint || eng.name;
+          payload.preferred_model = eng.model_label || eng.name;
         }
-      } else if (redrawMode === "builtin") {
-        if (!targetProfileId) {
-          throw new Error(
-            t("Choose a custom image model first", "请先选择一个自定义生图模型"),
-          );
+      } else if (redrawChoice.startsWith("observed:")) {
+        payload.preferred_model = redrawChoice.slice(9);
+      } else if (redrawChoice === "__custom__") {
+        const cleanCustom = redrawCustomModel.trim();
+        if (!cleanCustom) {
+          throw new Error(t("Enter a model or tool name", "请输入模型或工具名称"));
         }
-        payload.target_profile_id = targetProfileId;
+        payload.preferred_model = cleanCustom;
+      } else if (active.provenance?.generator_actor && !["unknown", "human"].includes(active.provenance.generator_actor)) {
+        payload.preferred_actor = active.provenance.generator_actor;
+        payload.allow_any_actor = false;
       }
       const res = await createRunGenerationRequest(run.id, payload);
       setRedrawOpen(false);
@@ -311,17 +377,9 @@ export function RunMediaGallery({
       if (res.generated && typeof res.generated.uri === "string") {
         setUri(res.generated.uri);
         setRetry((r) => r + 1);
-        notify?.(t("Redraw completed and pinned to board", "重绘完成并已贴入白板"));
+        notify?.(t("Redraw completed", "重绘完成"));
       } else {
-        const target =
-          res.request.preferred_actor ||
-          t("any available Agent", "任意可用 Agent");
-        notify?.(
-          t(
-            `Redraw queued for ${target} to claim`,
-            `已生成重绘请求，等待 ${target} 认领`,
-          ),
-        );
+        notify?.(t("Redraw requested", "已提交重绘"));
       }
     } catch (err) {
       setError((err as Error).message);
@@ -381,14 +439,38 @@ export function RunMediaGallery({
               </span>
             </div>
             <div className="gallery-actions">
-              {!demo && active?.kind === "image" && (
+              {!demo && active?.source === "generated" && (
+                <div className="aigc-trust-buttons" role="group" aria-label={t("Trust rating", "信任评分")}>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={trustBusy}
+                    className={`aigc-trust-btn${active.trust_status === "approved" ? " active-approve" : ""}`}
+                    onClick={() => void handleTrustVote("approved")}
+                  >
+                    <ThumbsUp size={13} />
+                    {t("Approve", "满意")}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={trustBusy}
+                    className={`aigc-trust-btn${active.trust_status === "needs_redraw" ? " active-redraw" : ""}`}
+                    onClick={() => void handleTrustVote("needs_redraw")}
+                  >
+                    <ThumbsDown size={13} />
+                    {t("Needs Redraw", "需重绘")}
+                  </Button>
+                </div>
+              )}
+              {!demo && active && (
                 <Button
                   variant={redrawOpen ? "default" : "outline"}
                   onClick={() => setRedrawOpen((v) => !v)}
                   data-testid="redraw-media"
                 >
                   <RefreshCw size={14} />
-                  {t("Redraw", "重绘")}
+                  {t("Redraw / Iterate", "重绘 / 迭代")}
                 </Button>
               )}
               {!demo && editVideo && active?.kind === "video" && <Button variant="outline" onClick={() => editVideo(run, active)} data-testid="edit-video">{t("Edit video", "编辑视频")}</Button>}
@@ -421,20 +503,15 @@ export function RunMediaGallery({
               </Button>
             </div>
           )}
-          {!demo && redrawOpen && active?.kind === "image" && (
+          {!demo && redrawOpen && active && (
             <form className="gallery-redraw-panel" onSubmit={submitRedraw}>
               <div className="gallery-redraw-head">
-                <strong>{t("Redraw / iterate on this image", "基于当前图片重绘 / 迭代")}</strong>
+                <strong>{t("Redraw / iterate on this asset", "基于当前素材重绘 / 迭代")}</strong>
                 <span className="muted">
-                  {defaultIsHarness
-                    ? t(
-                        `Default assigns to original creator (${active.provenance?.generator_actor || "Harness"}) to claim.`,
-                        `默认派回原出品方（${active.provenance?.generator_actor || "Harness"}）认领重绘。`,
-                      )
-                    : t(
-                        "Default re-runs immediately using the original model / configured fallback.",
-                        "默认使用原出品模型或已配置的内置/网关模型立即重绘。",
-                      )}
+                  {t(
+                    "Pick Auto or any preferred tool/model. Crispy creates a portable Work Order with a copyable Handoff Packet.",
+                    "选择 Auto 或任意偏好模型/工具，Crispy 会生成可由 Agent 认领或手动拖回结果的交接请求。",
+                  )}
                 </span>
               </div>
               <div className="gallery-redraw-fields">
@@ -443,53 +520,55 @@ export function RunMediaGallery({
                   value={redrawPrompt}
                   placeholder={t(
                     "Describe what to change or regenerate…",
-                    "描述修改要求或新的生图提示词…",
+                    "描述修改要求或新的生成提示词…",
                   )}
                   onChange={(e) => setRedrawPrompt(e.target.value)}
                 />
                 <select
-                  value={redrawMode}
-                  onChange={(e) =>
-                    setRedrawMode(
-                      e.target.value as "default" | "handoff" | "builtin",
-                    )
-                  }
+                  aria-label={t("Preferred model or tool", "指定模型或工具")}
+                  value={redrawChoice}
+                  onChange={(e) => setRedrawChoice(e.target.value)}
                 >
-                  <option value="default">
-                    {t("Default (original creator)", "默认（原出品方重绘）")}
+                  <option value="__auto__">
+                    {t("Auto (Agent / Original creator)", "Auto（Agent / 原出品方）")}
                   </option>
-                  <option value="handoff">
-                    {t("Hand off to another Agent", "转交其他 Agent 认领")}
-                  </option>
-                  <option value="builtin" disabled={!redrawModels.length}>
-                    {t("Run now with custom model", "改用自定义模型立即重绘")}
-                  </option>
-                </select>
-                {redrawMode === "handoff" && (
-                  <input
-                    value={handoffActor}
-                    placeholder={t(
-                      "Actor (optional, blank = any)",
-                      "指定 Agent（可选，留空=任意认领）",
-                    )}
-                    onChange={(e) => setHandoffActor(e.target.value)}
-                  />
-                )}
-                {redrawMode === "builtin" && (
-                  <select
-                    value={targetProfileId}
-                    onChange={(e) => setTargetProfileId(e.target.value)}
-                  >
-                    {redrawModels.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.name} ({m.model_name})
+                  {(aigcPrefs?.engines || []).map((eng) => (
+                    <option key={eng.id} value={`engine:${eng.id}`}>
+                      {eng.name}
+                    </option>
+                  ))}
+                  {(aigcPrefs?.observed_models || [])
+                    .filter(
+                      (o) =>
+                        !(aigcPrefs?.engines || []).some(
+                          (e) => e.model_label === o.model_label || e.name === o.model_label,
+                        ),
+                    )
+                    .map((obs) => (
+                      <option
+                        key={`${obs.modality}-${obs.model_label}`}
+                        value={`observed:${obs.model_label}`}
+                      >
+                        {obs.model_label}
                       </option>
                     ))}
-                  </select>
+                  <option value="__custom__">
+                    {t("Other model name…", "其他模型名称…")}
+                  </option>
+                </select>
+                {redrawChoice === "__custom__" && (
+                  <input
+                    value={redrawCustomModel}
+                    placeholder={t(
+                      "Type any model name (e.g. Seedance 2, Flux.2)",
+                      "输入任意模型名（如 Seedance 2、Flux.2）",
+                    )}
+                    onChange={(e) => setRedrawCustomModel(e.target.value)}
+                  />
                 )}
                 <Button type="submit" disabled={redrawBusy}>
                   {redrawBusy && <LoaderCircle size={13} className="spin" />}
-                  {t("Submit", "提交重绘")}
+                  {t("Create request", "提交请求")}
                 </Button>
               </div>
             </form>
@@ -590,11 +669,15 @@ export function TaskAssetWidget({
   demo,
   refreshKey = 0,
   open,
+  notify,
+  onUpdated,
 }: {
   run: Run;
   demo: boolean;
   refreshKey?: number;
   open: OpenPreview;
+  notify?: (text: string) => void;
+  onUpdated?: () => void;
 }) {
   const { t, locale } = useI18n();
   const [items, setItems] = useState(() => mediaFor(run)),
@@ -603,7 +686,10 @@ export function TaskAssetWidget({
     [error, setError] = useState(""),
     [retry, setRetry] = useState(0),
     [complete, setComplete] = useState(demo),
-    [expanded, setExpanded] = useState(false);
+    [expanded, setExpanded] = useState(true),
+    [uploading, setUploading] = useState(false),
+    [uploadDrag, setUploadDrag] = useState(false),
+    [uploadModel, setUploadModel] = useState("");
   const strip = useRef<HTMLDivElement>(null),
     index = Math.max(
       0,
@@ -622,6 +708,11 @@ export function TaskAssetWidget({
     )
       .then((result) => {
         setItems(result.media_previews);
+        setUri((current) =>
+          current && result.media_previews.some((item) => item.uri === current)
+            ? current
+            : result.media_previews[0]?.uri || "",
+        );
         setComplete(true);
       })
       .catch((e) => {
@@ -632,6 +723,30 @@ export function TaskAssetWidget({
       });
     return () => controller.abort();
   }, [demo, run.id, refreshKey, retry]);
+  async function handleDirectUpload(file: File) {
+    if (demo || uploading) return;
+    setUploading(true);
+    setError("");
+    try {
+      const uploaded = await uploadRunArtifact(run.id, file, {
+        model_label: uploadModel.trim() || undefined,
+        engine: "human:upload",
+        pin_to_board: true,
+      });
+      const newUri = typeof uploaded.uri === "string" ? uploaded.uri : "";
+      if (newUri) {
+        setUri(newUri);
+      }
+      setExpanded(true);
+      setRetry((r) => r + 1);
+      onUpdated?.();
+      notify?.(t("Output uploaded", "成品已上传"));
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setUploading(false);
+    }
+  }
   useEffect(() => {
     if (!expanded) return;
     const container = strip.current,
@@ -769,6 +884,50 @@ export function TaskAssetWidget({
               <span>
                 {`${active.source === "generated" ? t("Generated assets", "生成素材") : t("Reference assets", "参考素材")}${active.kind === "video" ? t(" · Video", " · 视频") : ""}${formatProvenanceLabel(active.provenance, locale) ? ` · ${formatProvenanceLabel(active.provenance, locale)}` : ""}${demo ? t(" · Demo", " · 演示") : ""}`}
               </span>
+              {!demo && active.source === "generated" && (
+                <div className="aigc-trust-buttons" style={{ marginLeft: "auto" }}>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className={`aigc-trust-btn${active.trust_status === "approved" ? " active-approve" : ""}`}
+                    onClick={() => {
+                      void recordArtifactTrustVote(run.id, {
+                        artifact_uri: active.uri,
+                        verdict: "approved",
+                        artifact_id: active.asset_id || null,
+                      }).then(() => {
+                        setItems((prev) =>
+                          prev.map((it) =>
+                            it.uri === active.uri ? { ...it, trust_status: "approved" } : it,
+                          ),
+                        );
+                      });
+                    }}
+                  >
+                    <ThumbsUp size={12} />
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className={`aigc-trust-btn${active.trust_status === "needs_redraw" ? " active-redraw" : ""}`}
+                    onClick={() => {
+                      void recordArtifactTrustVote(run.id, {
+                        artifact_uri: active.uri,
+                        verdict: "needs_redraw",
+                        artifact_id: active.asset_id || null,
+                      }).then(() => {
+                        setItems((prev) =>
+                          prev.map((it) =>
+                            it.uri === active.uri ? { ...it, trust_status: "needs_redraw" } : it,
+                          ),
+                        );
+                      });
+                    }}
+                  >
+                    <ThumbsDown size={12} />
+                  </Button>
+                </div>
+              )}
             </div>
           </div>
         ) : (
@@ -785,6 +944,45 @@ export function TaskAssetWidget({
             </span>
           </div>
         ))}
+      {!demo && (
+        <div
+          className={`aigc-dropzone${uploadDrag ? " drag-active" : ""}`}
+          onDragOver={(e) => {
+            e.preventDefault();
+            setUploadDrag(true);
+          }}
+          onDragLeave={() => setUploadDrag(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setUploadDrag(false);
+            const file = e.dataTransfer.files?.[0];
+            if (file) void handleDirectUpload(file);
+          }}
+        >
+          <input
+            type="text"
+            className="aigc-model-receipt-input"
+            aria-label={t("Model", "所用模型")}
+            value={uploadModel}
+            placeholder={t("Model (optional)", "模型名（可选）")}
+            onChange={(e) => setUploadModel(e.target.value)}
+          />
+          <label className="aigc-upload-trigger">
+            {uploading ? <LoaderCircle size={13} className="spin" /> : <Upload size={13} />}
+            <span>{t("Drop or upload output", "拖入或上传成品")}</span>
+            <input
+              type="file"
+              accept="*/*"
+              disabled={uploading}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.currentTarget.value = "";
+                if (file) void handleDirectUpload(file);
+              }}
+            />
+          </label>
+        </div>
+      )}
     </section>
   );
 }
@@ -804,9 +1002,10 @@ export function PendingRedrawPanel({
 }) {
   const { t } = useI18n();
   const [requests, setRequests] = useState<MediaGenerationRequest[]>([]);
-  const [models, setModels] = useState<MediaModelProfile[]>([]);
-  const [selectedModel, setSelectedModel] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState("");
+  const [copiedReqId, setCopiedReqId] = useState("");
+  const [dragOverId, setDragOverId] = useState("");
+  const [usedModelByReq, setUsedModelByReq] = useState<Record<string, string>>({});
 
   useEffect(() => {
     if (demo) {
@@ -814,18 +1013,14 @@ export function PendingRedrawPanel({
       return;
     }
     let cancelled = false;
-    Promise.all([
-      fetchRunGenerationRequests(runId),
-      fetchMediaModels("image", true),
-    ])
-      .then(([reqs, list]) => {
+    fetchRunGenerationRequests(runId)
+      .then((reqs) => {
         if (cancelled) return;
         setRequests(
           reqs.filter((r) =>
             ["pending", "claimed", "failed"].includes(r.status),
           ),
         );
-        setModels(list);
       })
       .catch(() => {
         if (!cancelled) setRequests([]);
@@ -835,16 +1030,40 @@ export function PendingRedrawPanel({
     };
   }, [runId, demo, refreshKey]);
 
+  useEffect(() => {
+    if (!copiedReqId) return;
+    const timer = window.setTimeout(() => setCopiedReqId(""), 1800);
+    return () => window.clearTimeout(timer);
+  }, [copiedReqId]);
+
   if (!requests.length) return null;
 
-  const defaultModelId =
-    (models.find((m) => m.is_default) || models[0])?.id || "";
+  function handleCopyPacket(req: MediaGenerationRequest) {
+    const text = req.handoff_packet?.markdown || req.prompt;
+    void navigator.clipboard.writeText(text).then(
+      () => {
+        setCopiedReqId(req.id);
+        notify(t("Copied", "已复制"));
+      },
+      () => notify(t("Copy failed", "复制失败")),
+    );
+  }
 
-  async function handleOpenAny(req: MediaGenerationRequest) {
+  async function handleUploadFulfill(req: MediaGenerationRequest, file: File) {
     setBusyId(req.id);
     try {
-      await reassignGenerationRequest(req.id, { allow_any_actor: true });
-      notify(t("Opened redraw request to any Agent", "已放开为任意 Agent 可认领"));
+      const modelUsed =
+        (usedModelByReq[req.id] ?? req.preferred_model ?? req.preferred_engine ?? "").trim();
+      await uploadRunArtifact(runId, file, {
+        fulfills_request_id: req.id,
+        source_asset_uri: req.source_asset_uri,
+        modality: req.modality,
+        engine: req.preferred_engine || "human:handoff",
+        model_label: modelUsed || undefined,
+        prompt: req.prompt,
+        pin_to_board: true,
+      });
+      notify(t("Redraw uploaded", "重绘成品已上传"));
       onUpdated();
     } catch (err) {
       notify((err as Error).message);
@@ -853,13 +1072,11 @@ export function PendingRedrawPanel({
     }
   }
 
-  async function handleRunModel(req: MediaGenerationRequest) {
-    const profileId = selectedModel[req.id] || defaultModelId;
-    if (!profileId) return;
+  async function handleOpenAny(req: MediaGenerationRequest) {
     setBusyId(req.id);
     try {
-      await reassignGenerationRequest(req.id, { target_profile_id: profileId });
-      notify(t("Redraw completed and pinned to board", "重绘完成并已贴入白板"));
+      await reassignGenerationRequest(req.id, { allow_any_actor: true });
+      notify(t("Opened to any agent", "已放开认领"));
       onUpdated();
     } catch (err) {
       notify((err as Error).message);
@@ -872,7 +1089,7 @@ export function PendingRedrawPanel({
     setBusyId(req.id);
     try {
       await cancelGenerationRequest(req.id);
-      notify(t("Redraw request cancelled", "已取消重绘请求"));
+      notify(t("Cancelled", "已取消"));
       onUpdated();
     } catch (err) {
       notify((err as Error).message);
@@ -884,33 +1101,31 @@ export function PendingRedrawPanel({
   return (
     <section
       className="surface pending-redraw-panel"
-      aria-label={t("Pending redraw requests", "待处理重绘请求")}
+      aria-label={t("Pending redraws", "待处理重绘")}
     >
       <div className="section-toolbar">
         <p>
-          {t("Pending redraw requests", "待认领 / 待处理重绘")}{" "}
+          {t("Pending redraws", "待处理重绘")}{" "}
           <span className="muted">{requests.length}</span>
         </p>
       </div>
       <div className="pending-redraw-list">
         {requests.map((req) => {
           const isBusy = busyId === req.id;
-          const activeModelId = selectedModel[req.id] || defaultModelId;
+          const targetModel = req.preferred_model || req.preferred_engine || "Auto";
+          const dropActive = dragOverId === req.id;
           return (
             <div key={req.id} className="pending-redraw-item">
               <div className="pending-redraw-info">
                 <div className="pending-redraw-meta">
+                  <span className="media-badge">{req.modality}</span>
+                  <span className="media-badge">{targetModel}</span>
                   <span className={`media-badge ${req.status === "failed" ? "warn" : "primary"}`}>
                     {req.status === "claimed"
-                      ? t(`Claimed by ${req.claimed_by}`, `已由 ${req.claimed_by} 认领`)
+                      ? t(`Claimed · ${req.claimed_by}`, `已认领 · ${req.claimed_by}`)
                       : req.status === "failed"
                         ? t("Failed", "失败")
-                        : req.allow_any_actor
-                          ? t("Pending · Any Agent", "待认领 · 任意 Agent")
-                          : t(
-                              `Pending · ${req.preferred_actor || "Agent"}`,
-                              `待认领 · ${req.preferred_actor || "Agent"}`,
-                            )}
+                        : t("Pending", "待处理")}
                   </span>
                 </div>
                 <p>{req.prompt}</p>
@@ -918,53 +1133,76 @@ export function PendingRedrawPanel({
                   <small className="error-text">{req.error_message}</small>
                 )}
               </div>
-              <div className="pending-redraw-actions">
+
+              <div className="aigc-handoff-bar">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => handleCopyPacket(req)}
+                >
+                  {copiedReqId === req.id ? <Check size={13} /> : <Copy size={13} />}
+                  {copiedReqId === req.id ? t("Copied", "已复制") : t("Copy brief", "复制指令")}
+                </Button>
                 {!req.allow_any_actor && req.status === "pending" && (
                   <Button
                     variant="outline"
                     disabled={isBusy}
                     onClick={() => void handleOpenAny(req)}
                   >
-                    {t("Open to any Agent", "放开认领")}
+                    {t("Open to any agent", "放开认领")}
                   </Button>
-                )}
-                {models.length > 0 && (
-                  <div className="pending-redraw-run">
-                    <select
-                      value={activeModelId}
-                      disabled={isBusy}
-                      onChange={(e) =>
-                        setSelectedModel((prev) => ({
-                          ...prev,
-                          [req.id]: e.target.value,
-                        }))
-                      }
-                    >
-                      {models.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.name}
-                        </option>
-                      ))}
-                    </select>
-                    <Button
-                      variant="outline"
-                      disabled={isBusy}
-                      onClick={() => void handleRunModel(req)}
-                    >
-                      {isBusy ? (
-                        <LoaderCircle size={13} className="spin" />
-                      ) : (
-                        t("Run now", "改用模型重绘")
-                      )}
-                    </Button>
-                  </div>
                 )}
                 <IconButton
                   icon={X}
-                  label={t("Cancel request", "取消请求")}
+                  label={t("Cancel", "取消")}
                   disabled={isBusy}
                   onClick={() => void handleCancel(req)}
                 />
+              </div>
+
+              <div
+                className={`aigc-dropzone${dropActive ? " drag-active" : ""}`}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragOverId(req.id);
+                }}
+                onDragLeave={() => setDragOverId("")}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDragOverId("");
+                  const file = e.dataTransfer.files?.[0];
+                  if (file && !isBusy) {
+                    void handleUploadFulfill(req, file);
+                  }
+                }}
+              >
+                <input
+                  type="text"
+                  className="aigc-model-receipt-input"
+                  aria-label={t("Model", "所用模型")}
+                  value={usedModelByReq[req.id] ?? req.preferred_model ?? req.preferred_engine ?? ""}
+                  placeholder={t("Model (optional)", "模型名（可选）")}
+                  onChange={(e) =>
+                    setUsedModelByReq((prev) => ({
+                      ...prev,
+                      [req.id]: e.target.value,
+                    }))
+                  }
+                />
+                <label className="aigc-upload-trigger">
+                  {isBusy ? <LoaderCircle size={13} className="spin" /> : <Upload size={13} />}
+                  <span>{t("Upload replacement", "上传替换成品")}</span>
+                  <input
+                    type="file"
+                    accept="*/*"
+                    disabled={isBusy}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.currentTarget.value = "";
+                      if (file) void handleUploadFulfill(req, file);
+                    }}
+                  />
+                </label>
               </div>
             </div>
           );

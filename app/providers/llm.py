@@ -1,3 +1,8 @@
+"""Frozen legacy backend LLM/media provider client (deprecated per ADR-0001).
+
+Crispy's active AIGC workflows execute externally in attached agent harnesses or
+human handoffs via `ingest_artifact`. Kept only for legacy worker compatibility.
+"""
 from __future__ import annotations
 
 import base64

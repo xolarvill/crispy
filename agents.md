@@ -19,13 +19,11 @@ Move collaboration out of pure text and onto the shared **hybrid Web Whiteboard 
 
 1. **Read shared state before creating**: When given a task code (e.g. `TSK-042`), call `get_task("TSK-042")` first to read the shop context, structured Brief Cards, board annotations, media references, and rendered board snapshot in one call (or use `create_task` when starting from chat). Inspect `list_generation_requests` before generating new media or copy, and update task status via `update_task` (`in_progress` → `needs_review` → `done`).
 2. **Redraw & claim loop ("whoever produced it redraws it")**: Check `list_generation_requests` for pending redraws assigned to your actor (or unassigned), claim via `claim_generation_request`, produce the revised asset, and submit with `fulfills_request_id`.
-3. **3-Tier Image Generation Policy**:
-   - Always call `get_media_generation_policy` before generating images.
-   - If `effective_mode == "locked_profile"`, call Crispy's `generate_image` directly — never bypass the user-locked model.
-   - If `effective_mode == "auto"`:
-     - **Tier 1 (Harness native)**: Generate natively if your harness supports it, then call `ingest_generated_image` with `generation_tier="harness_native"`.
-     - **Tier 2 (External gateway)**: If an external image MCP/gateway is attached, generate there and call `ingest_generated_image` with `generation_tier="external_gateway"`.
-     - **Tier 3 (Built-in fallback)**: Otherwise call Crispy's `generate_image` tool.
+3. **Execution-Agnostic AIGC Routing & Ingestion (ADR-0001)**:
+   - Call `get_model_preferences` and `get_model_trust_scorecard` (and optionally `register_agent_capabilities`) before selecting an external AIGC model/tool. Consult `skills/aigc-routing/SKILL.md`.
+   - **Step 1 (Explicit Human Choice)**: Honor `preferred_engine` / `preferred_model` when present; if unavailable or web-only, leave the Work Order pending with its compiled `handoff_packet` so the human can run it and drop the file back.
+   - **Step 2 (Auto)**: Pick the best external tool using `skills/aigc-routing/SKILL.md` and the shop's Observed Trust Scorecard.
+   - **Step 3 (Deliver via `ingest_artifact`)**: Submit any modality (`image`, `video`, `audio`, `3d`, `html`, etc.) with freeform `engine`, `model_label`, opaque `recipe` JSON, `derived_from` lineage, and `fulfills_request_id` (`ingest_generated_image` remains as a thin image compatibility alias).
 4. **Approval & publishing gates**: Respect run approval modes (`manual`, `semi_auto`, `full_auto`). Never publish externally, send campaigns, or overwrite human-approved copy/media without explicit authorization.
 5. **Shared context & memory hygiene**: Reuse shop-scoped research, `GmMemory`, and the Inspiration Library (`list_inspirations`, `save_inspiration`). Keep per-shop local files isolated under `projects/<id>/` (modeled on tracked `projects/example/`; real shop folders are git-ignored) and switch via `list_projects` / `select_project` / `init_project`. Never mix facts across different shops or treat expired/conflicted research as confirmed truth.
 
@@ -35,7 +33,7 @@ Move collaboration out of pure text and onto the shared **hybrid Web Whiteboard 
 
 | Server | Command | Scope & Reference |
 | :--- | :--- | :--- |
-| `crispy-workbench` | `uv run python -m app.mcp.workbench --actor <actor>` | Workspace-wide tasks (`create_task`, `get_task`, `update_task`, `TSK-xxx`), 20 typed board tools (incl. Brief Cards), 3-tier media & redraws, Inspiration Library ([docs/workbench-mcp.md](docs/workbench-mcp.md)) |
+| `crispy-workbench` | `uv run python -m app.mcp.workbench --actor <actor>` | Workspace-wide tasks (`create_task`, `get_task`, `update_task`, `TSK-xxx`), 20 typed board tools (incl. Brief Cards), universal `ingest_artifact` & work orders, Inspiration Library ([docs/workbench-mcp.md](docs/workbench-mcp.md)) |
 | `boardwright` | `uv run python -m app.mcp.boardwright --run-id <id> --actor <actor>` | Single-run board-only MCP server ([docs/agent-board-tools.md](docs/agent-board-tools.md)) |
 | `videowright` | `uv run python -m app.mcp.videowright --actor <actor>` | Local timeline editing (integer microseconds), frame inspection, FFmpeg MP4 export ([docs/video-editor.md](docs/video-editor.md)) |
 
@@ -67,14 +65,14 @@ mcp: stdio servers (workbench, boardwright, videowright) sharing SQLite & local 
 - **Frontend & Assets**: `frontend/src/` (React workbench console, instruction board, studio, video editor, inspirations, calendar, shops/models), `projects/example/` (distributable shop workspace template; real `projects/<id>/` shops stay local and git-ignored), `personas/` (versioned stage prompts), `skills/` (local marketing playbooks), `docs/` (architecture & MCP guides).
 - **Core Models**: `Workspace`, `Product`, `Campaign`, `PipelineRun`, `StageTask`, `InstructionBoard`, `RunVariant`, `VariantAsset`, `MediaGenerationRequest`, `Inspiration`, `VideoProject`, `GmMemory`, `ResearchTask`, `ContentSchedule`.
 
-### Pipeline & Approval Modes
+### Legacy Pipeline & Approval Modes (Frozen per ADR-0001)
 
-- **Stage & mode source of truth**: `app/agents/registry.py` and `app/orchestrator/state_machine.py` (`copy_image_only`, `video_only`, `full_multimodal`, `marketplace_main_image`, `tiktok_shop_video`).
-- **Approval modes**: `manual` (pause every stage), `semi_auto` (auto-advance strategy, hold creative/evaluation), `full_auto` (auto-advance all; visual QA failures trigger up to 2 regeneration cycles). Board `intent="question"` notes pause auto-advance outside `full_auto`.
+- **Status**: The unattended internal backend `PipelineWorker` (`app/orchestrator/worker.py`, `app/services/stage_execution.py`, `app/providers/llm.py`) is **frozen and disabled by default** (`CRISPY_ENABLE_WORKER=false`). Active creative workflows execute externally via `crispy-workbench` MCP (`TSK-xxx`, `InstructionBoard`, `ingest_artifact`) or portable handoff packets.
+- **Legacy stage & mode definitions**: `app/agents/registry.py` and `app/orchestrator/state_machine.py` (`copy_image_only`, `video_only`, `full_multimodal`, `marketplace_main_image`, `tiktok_shop_video`) + approval modes (`manual`, `semi_auto`, `full_auto`).
 
 ### Environment & Verification
 
-- **Credentials**: Only environment variable *names* (`CRISPY_API_KEY_*`) are stored in the DB; secret values stay in process `os.environ` (`OPENAI`, `DEEPSEEK`, `KIMI`, `TAVILY`, `FIRECRAWL`, `SHOPIFY`, `META`, `NOTION`). Runtime flags: `CRISPY_DATABASE_URL`, `CRISPY_ENABLE_WORKER`, `CRISPY_FFMPEG_PATH`.
+- **Credentials**: Only environment variable *names* (`CRISPY_API_KEY_*`) are stored in the DB for search/integration tools (`TAVILY`, `FIRECRAWL`, `SHOPIFY`, `META`, `NOTION`); AIGC execution stays outside Crispy. Runtime flags: `CRISPY_DATABASE_URL`, `CRISPY_ENABLE_WORKER` (default `false`), `CRISPY_ENABLE_RESEARCH_WORKER` (default `true`), `CRISPY_FFMPEG_PATH`.
 - **Checks**:
 
 ```bash

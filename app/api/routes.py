@@ -592,6 +592,18 @@ def _run_status_explanation(run: PipelineRun, tasks: list[StageTask]) -> RunStat
         )
 
     if task and task.status == "queued":
+        if not get_settings().enable_worker:
+            return RunStatusExplanation(
+                tone="info",
+                headline=f"Legacy worker frozen · {stage_label}",
+                detail=(
+                    "The legacy internal pipeline worker is frozen by default per ADR-0001. "
+                    "Collaborate via the harness-first MCP workbench (TSK-xxx + crispy-workbench), "
+                    "or set CRISPY_ENABLE_WORKER=true for legacy compatibility."
+                ),
+                primary_action="Open in workbench",
+                next_actions=["Share task code (TSK-xxx) with your agent", "Or enable CRISPY_ENABLE_WORKER=true for legacy runs"],
+            )
         return RunStatusExplanation(
             tone="info",
             headline=f"Queued for {stage_label.lower()}",

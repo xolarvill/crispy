@@ -32,19 +32,25 @@ Set `--actor` to identify your harness (`antigravity`, `codex`, `claude-code`, e
 - **`update_task`**: Update a task's `title` or lifecycle `status` (`in_progress` → `needs_review` → `done`).
 - **Canvas Brief Cards & Task Code Resolution**: Use `create_brief_card` and `update_brief_card` to structure agent proposals directly on the canvas (`goal`, `deliverables`, `asset_lock`, `camera_lighting`, `brand_vi`, etc.; human-authored brief cards remain read-only). Every board and media tool accepts `TSK-xxx` codes as well as UUIDs.
 
-## 3-Tier Image Generation Flow
+## Execution-Agnostic AIGC Flow (ADR-0001)
 
-1. **Check active routing policy**: call `get_media_generation_policy`.
-2. **Respect locked models**: if `effective_mode` is `locked_profile`, call `generate_image` directly so Crispy uses the user-locked model/gateway.
-3. **Auto 3-tier routing** (`effective_mode == "auto"`):
-   - **Tier 1 (Harness native)**: if your harness has native image generation (e.g. Antigravity `image-generator` or Codex native), generate locally and call `ingest_generated_image` with `generation_tier: "harness_native"`. Crispy saves the image, records provenance, and pins it onto the instruction board.
-   - **Tier 2 (External gateway / manager)**: if an external image MCP or gateway tool is attached to your harness, generate there and call `ingest_generated_image` with `generation_tier: "external_gateway"`.
-   - **Tier 3 (Built-in / HTTP gateway adapter)**: otherwise call Crispy's `generate_image` tool, which routes through configured gateway or built-in OpenAI/Gemini profiles and pins the result onto the board.
+Crispy separates the **Creative Control Plane** from external AIGC execution across any modality (`image`, `video`, `audio`, `3d`, `html`, `document`):
+
+1. **Read preferences & trust scorecard**:
+   - Call `get_model_preferences` to read per-modality defaults (`Auto` vs `Preferred`), user-pinned tools/web apps, and observed workspace models.
+   - Call `get_model_trust_scorecard` to check observed approval/redraw rates per `model_label` for the current shop.
+   - Optionally call `register_agent_capabilities` to advertise native/external AIGC tools available in your harness.
+2. **Follow the 3-step fallback ladder**:
+   - **Explicit Choice**: Honor `preferred_engine` / `preferred_model` on the Work Order (`MediaGenerationRequest`) if available to your harness; if it targets a web-only tool (`web_manual`) or unavailable engine, leave it pending with its compiled `handoff_packet` for human copy/drop fulfillment.
+   - **Auto**: Choose the best external tool using `skills/aigc-routing/SKILL.md` + the shop's Observed Trust Scorecard.
+   - **Image alias**: `ingest_generated_image` remains as a thin image compatibility alias wrapping `ingest_artifact`.
+3. **Deliver any modality via `ingest_artifact`**:
+   - Submit generated files (`local_path`, `data_uri`, or `source_url`) with freeform `modality`, `engine`, `model_label`, opaque `recipe` JSON, `derived_from` lineage, and `fulfills_request_id`. Visual files pin onto the board; audio/3D/docs pin as structured board notes and appear in Task Outputs.
 
 ## Redraw & Claim Loop ("Whoever produced it redraws it")
 
-- When an operator triggers a redraw on a **harness-native** image from the Crispy web UI, Crispy creates a pending `MediaGenerationRequest` assigned to the original `generator_actor` (unless the operator explicitly reassigned it or chose a built-in model).
-- External harnesses check `list_generation_requests` (`for_me_only: true`), claim a request via `claim_generation_request`, produce the updated image, and pass `fulfills_request_id` to `ingest_generated_image` (or `generate_image`).
+- When an operator triggers a redraw on an artifact from the Crispy web UI, Crispy creates a pending `MediaGenerationRequest` assigned to the original `generator_actor` (when produced by an agent harness) along with a portable `handoff_packet`.
+- External harnesses check `list_generation_requests` (`for_me_only: true`), claim a request via `claim_generation_request`, produce the updated asset externally, and pass `fulfills_request_id` to `ingest_artifact` (or `ingest_generated_image`).
 
 ## Inspiration Library (Social Post Saver)
 
@@ -65,7 +71,7 @@ Store orthogonal Dimension Cards (`identity`, `geometry`, `pose`, `modifier`, `f
 - **`save_reusable_asset`**: Create or update a reusable asset (`metric_spec`, `special_modifications`, `category`, `tags`).
 - **`save_dimension_card`**: Attach or update a washed/locked Dimension Card on a reusable asset.
 - **`render_scale_blueprint`**: Deterministically render a text-free `#FFFFFF` `1254×1254` Pillow geometric blueprint, optionally attaching it to a reusable asset's `geometry` card and/or pinning it to a task board.
-- Pass `dimension_card_refs` on `ingest_generated_image` / `generate_image` to record which Dimension Cards produced an output.
+- Pass `dimension_card_refs` on `ingest_artifact` / `ingest_generated_image` to record which Dimension Cards produced an output.
 
 ## Brand VI Guidance (`#/brand-vi`)
 

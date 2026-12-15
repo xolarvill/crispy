@@ -235,7 +235,7 @@ export function TaskWorkspace({
             onClick={() => setOutputsOpen((open) => !open)}
           >
             <ImageIcon size={14} />
-            {t("Outputs", "成品与重绘")}
+            {t("Outputs", "成品")}
             {task.media_count > 0 && <span className="task-outputs-count">{task.media_count}</span>}
           </Button>
 
@@ -270,9 +270,9 @@ export function TaskWorkspace({
         />
 
         {outputsOpen && (
-          <aside className="task-outputs-drawer" aria-label={t("Outputs & redraws", "成品与重绘")}>
+          <aside className="task-outputs-drawer" aria-label={t("Outputs", "成品")}>
             <div className="task-outputs-drawer-head">
-              <strong>{t("Outputs & Redraws", "成品与重绘")}</strong>
+              <strong>{t("Outputs", "成品")}</strong>
               <IconButton
                 icon={X}
                 label={t("Close outputs drawer", "关闭成品面板")}
@@ -286,6 +286,8 @@ export function TaskWorkspace({
                 demo={demo}
                 refreshKey={refreshKey}
                 open={onOpenPreview}
+                notify={notify}
+                onUpdated={onRefresh}
               />
               <PendingRedrawPanel
                 runId={task.id}

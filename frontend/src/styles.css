@@ -257,14 +257,37 @@ input {
   margin: 0 auto;
   padding: 31px 44px 36px;
 }
+.page-top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 18px;
+  margin-bottom: 0;
+  flex-wrap: wrap;
+}
+.page-top-bar:has(.page-top-actions) {
+  min-height: 36px;
+  margin-bottom: 16px;
+}
+.page-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
 .breadcrumb {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
   color: var(--muted-foreground);
   font-size: 11px;
+  line-height: 16.5px;
   min-height: 18px;
-  margin-bottom: 26px;
+  margin-bottom: 0;
+}
+.breadcrumb:focus {
+  outline: none;
 }
 .breadcrumb a:hover {
   color: var(--link);

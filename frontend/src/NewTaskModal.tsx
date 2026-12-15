@@ -1,7 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { ArrowLeft, Check, FolderClosed, LayoutTemplate, LoaderCircle, Plus } from "lucide-react";
 import { Button } from "./components/ui/button";
-import { IconButton } from "./components/console-controls";
 import { useI18n } from "./i18n";
 import { go } from "./navigation";
 import {
@@ -110,15 +109,11 @@ export function NewTaskModal({
 
   return (
     <>
-      <div className="resource-header">
-        <div className="resource-name">
-          <IconButton
-            icon={ArrowLeft}
-            label={t("Back to tasks", "返回任务列表")}
-            onClick={() => go("/tasks")}
-          />
-          <p className="page-title">{t("New creative task", "新建创作任务")}</p>
-        </div>
+      <div className="page-top-bar">
+        <Button variant="outline" onClick={() => go("/tasks")}>
+          <ArrowLeft size={14} />
+          {t("Back to tasks", "返回任务列表")}
+        </Button>
         <span className="task-project-pill">
           <FolderClosed size={13} />
           {activeProjectName || activeProjectId || "default"}
@@ -126,15 +121,6 @@ export function NewTaskModal({
       </div>
 
       <form className="surface new-task-card" onSubmit={submit}>
-        <div className="new-task-intro">
-          <h2>{t("Start with an idea — refine visually on the board", "从一个想法开始，在画布上把需求写清楚、摆出来")}</h2>
-          <p className="muted">
-            {t(
-              "No API setup or pipeline forms required. You'll get a short TSK-xxx code to share with your agent when you're ready.",
-              "无需配置 API 预检或繁琐流程参数。创建后会立刻生成短编号（如 TSK-042），整理完需求后发给你的 Agent 即可开工。",
-            )}
-          </p>
-        </div>
 
         <label className="new-task-field">
           <span>{t("Task title / idea", "任务标题 / 创意想法")}</span>

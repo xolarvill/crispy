@@ -224,8 +224,8 @@ def test_run_status_explanation_guides_operator_next_steps(client):
     run_id = created["id"]
 
     assert created["status_explanation"]["tone"] == "info"
-    assert created["status_explanation"]["headline"] == "Queued for intake"
-    assert created["status_explanation"]["primary_action"] == "Wait for worker"
+    assert created["status_explanation"]["headline"] == "Legacy worker frozen · Intake"
+    assert created["status_explanation"]["primary_action"] == "Open in workbench"
 
     _run_worker_once()
     waiting = client.get(f"/runs/{run_id}").json()
@@ -986,33 +986,6 @@ def test_dtc_site_image_rejects_unknown_site_surface(client):
     assert "creative_specs.site_surface" in create_resp.text
 
 
-def test_runs_preflight_reports_video_generation_incompatibility(client):
-    patch_resp = client.patch(
-        "/agent-configs/video_generation_agent",
-        json={
-            "video_provider_name": "deepseek",
-            "video_model_name": "deepseek-v3.2",
-            "video_api_base_url": "https://api.deepseek.com/v1/chat/completions",
-        },
-    )
-    assert patch_resp.status_code == 200
-
-    resp = client.post(
-        "/runs/preflight",
-        json={
-            "pipeline_mode": "video_only",
-            "has_image_inputs": False,
-            "has_video_inputs": False,
-        },
-    )
-    assert resp.status_code == 200
-    payload = resp.json()
-    assert payload["ok"] is False
-    assert payload["severity"] == "error"
-    keys = [row["key"] for row in payload["checks"]]
-    assert "video_generation.video_generation" in keys
-
-
 def test_tiktok_shop_preflight_rejects_invalid_style(client):
     resp = client.post(
         "/runs/preflight",
@@ -1114,33 +1087,6 @@ def test_tiktok_shop_evaluation_includes_tiktok_scores(client):
         "generation_feasibility",
     ]:
         assert key in ranked["sub_scores"]
-
-
-def test_runs_preflight_reports_intake_video_understanding_incompatibility(client):
-    patch_resp = client.patch(
-        "/agent-configs/gm_orchestrator",
-        json={
-            "provider_name": "deepseek",
-            "model_name": "deepseek-v3.2",
-            "api_base_url": "https://api.deepseek.com/v1",
-        },
-    )
-    assert patch_resp.status_code == 200
-
-    resp = client.post(
-        "/runs/preflight",
-        json={
-            "pipeline_mode": "copy_image_only",
-            "has_image_inputs": False,
-            "has_video_inputs": True,
-        },
-    )
-    assert resp.status_code == 200
-    payload = resp.json()
-    assert payload["ok"] is False
-    assert payload["severity"] == "error"
-    keys = [row["key"] for row in payload["checks"]]
-    assert "intake.video_understanding" in keys
 
 
 def test_assets_refresh_recovers_external_video_task(client, monkeypatch):
@@ -2351,16 +2297,6 @@ def test_dashboard_variant_board_exposes_compact_social_quality_badges(client):
 
 
 def test_plain_runs_blocks_preflight_errors_before_creating_run(client):
-    patch_resp = client.patch(
-        "/agent-configs/video_generation_agent",
-        json={
-            "video_provider_name": "deepseek",
-            "video_model_name": "deepseek-v3.2",
-            "video_api_base_url": "https://api.deepseek.com/v1/chat/completions",
-        },
-    )
-    assert patch_resp.status_code == 200
-
     resp = client.post(
         "/runs",
         json={
@@ -2370,8 +2306,8 @@ def test_plain_runs_blocks_preflight_errors_before_creating_run(client):
             "product_code": "PLAIN-PF-001",
             "industry_code": "pet",
             "campaign_name": "plain-preflight-campaign",
-            "creative_preset": "meta_square_5s",
-            "pipeline_mode": "video_only",
+            "creative_preset": "marketplace_main_image_pack",
+            "pipeline_mode": "marketplace_main_image",
         },
     )
 
@@ -2380,7 +2316,7 @@ def test_plain_runs_blocks_preflight_errors_before_creating_run(client):
     assert detail["error"] == "preflight_failed"
     assert detail["preflight"]["severity"] == "error"
     assert any(
-        row["key"] == "video_generation.video_generation"
+        row["key"] == "marketplace_main_image.reference_media"
         for row in detail["preflight"]["checks"]
     )
 
