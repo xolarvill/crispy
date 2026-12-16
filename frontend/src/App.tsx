@@ -33,9 +33,8 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Button } from "./components/ui/button";
 import { api, type Run } from "./data";
 import { LocaleSwitch, formatDateTime, useI18n } from "./i18n";
-import { BrandCreativeStudio, type StudioTarget } from "./BrandCreativeStudio";
+import type { StudioTarget } from "./BrandCreativeStudio";
 import { NewTaskModal } from "./NewTaskModal";
-import { TaskWorkspace } from "./TaskWorkspace";
 import {
   fetchTask,
   fetchTasks,
@@ -46,12 +45,6 @@ import {
   taskToRunCompat,
   type TaskSummary,
 } from "./tasks";
-import InspirationsPage from "./InspirationsPage";
-import OperationsPage from "./OperationsPage";
-import BrandViPage from "./BrandViPage";
-import ShopsPage from "./ShopsPage";
-import MediaModelsPage from "./MediaModelsPage";
-import ReusableAssetsPage from "./ReusableAssetsPage";
 import { AnimatedSelection, PolishedAsset, TabPanel } from "./components/polish";
 import { Breadcrumb, IconButton } from "./components/console-controls";
 import { go } from "./navigation";
@@ -64,6 +57,18 @@ import {
 } from "./components/run-media";
 import type { RunMedia } from "./data";
 import type { VideoTarget } from "./video-data";
+const TaskWorkspace = lazy(() =>
+  import("./TaskWorkspace").then((module) => ({ default: module.TaskWorkspace })),
+);
+const BrandCreativeStudio = lazy(() =>
+  import("./BrandCreativeStudio").then((module) => ({ default: module.BrandCreativeStudio })),
+);
+const InspirationsPage = lazy(() => import("./InspirationsPage"));
+const OperationsPage = lazy(() => import("./OperationsPage"));
+const BrandViPage = lazy(() => import("./BrandViPage"));
+const ShopsPage = lazy(() => import("./ShopsPage"));
+const MediaModelsPage = lazy(() => import("./MediaModelsPage"));
+const ReusableAssetsPage = lazy(() => import("./ReusableAssetsPage"));
 const VideoStudio = lazy(() => import("./VideoEditor"));
 type WorkspaceProject = {
   id: string;
@@ -813,6 +818,14 @@ export default function App() {
                 </Button>
               </div>
             )}
+            <Suspense
+              fallback={
+                <div className="empty-state">
+                  <LoaderCircle className="spin" size={24} />
+                  <p>{t("Loading", "正在加载")}</p>
+                </div>
+              }
+            >
             {operation ? (
               <OperationsPage
                 key={operation}
@@ -1219,6 +1232,7 @@ export default function App() {
                 )}
               </>
             )}
+            </Suspense>
             </motion.div>
           </div>
         </main>
@@ -1242,11 +1256,20 @@ export default function App() {
           />
         )}
         {studio && (
-          <BrandCreativeStudio
-            target={studio}
-            close={() => setStudio(null)}
-            notify={setToast}
-          />
+          <Suspense
+            fallback={
+              <div className="toast" role="status">
+                <LoaderCircle size={16} className="spin" />
+                {t("Opening studio…", "正在打开工作室…")}
+              </div>
+            }
+          >
+            <BrandCreativeStudio
+              target={studio}
+              close={() => setStudio(null)}
+              notify={setToast}
+            />
+          </Suspense>
         )}
         {video && <Suspense fallback={<div className="toast" role="status"><LoaderCircle size={16} className="spin" />{t("Opening video editor…", "正在打开视频编辑器…")}</div>}><VideoStudio target={video} close={() => { setVideo(null); setRevision(r => r + 1); }} notify={setToast} /></Suspense>}
         {toast && (
