@@ -24,6 +24,43 @@ from app.schemas.contracts import FeedbackRow
 
 logger = logging.getLogger(__name__)
 
+PLATFORM_CREDENTIAL_ENV_VARS: dict[str, dict[str, str]] = {
+    "shopify": {
+        "store_domain": "CRISPY_API_KEY_SHOPIFY_DOMAIN",
+        "access_token": "CRISPY_API_KEY_SHOPIFY",
+    },
+    "meta": {
+        "access_token": "CRISPY_API_KEY_META",
+        "ad_account_id": "CRISPY_API_KEY_META_ACCOUNT",
+    },
+    "tiktok": {
+        "access_token": "CRISPY_API_KEY_TIKTOK",
+        "advertiser_id": "CRISPY_API_KEY_TIKTOK_ADVERTISER",
+    },
+}
+
+
+def missing_sync_credentials(
+    db: Session,
+    *,
+    workspace: Workspace,
+    platform: str,
+    channel_account_id: str | None = None,
+) -> list[str]:
+    """Return missing required credential keys for a workspace/platform sync."""
+    global_env_vars = PLATFORM_CREDENTIAL_ENV_VARS.get(platform)
+    if not global_env_vars:
+        raise ValueError(f"Unsupported integration platform '{platform}'")
+    values, _ = _resolve_credentials(
+        db,
+        workspace=workspace,
+        platform=platform,
+        explicit_values={},
+        global_env_vars=global_env_vars,
+        channel_account_id=channel_account_id,
+    )
+    return [key for key in global_env_vars if not values.get(key)]
+
 
 def _utcnow() -> datetime:
     return datetime.now(UTC)
@@ -131,7 +168,7 @@ async def sync_shopify(
         workspace=workspace,
         platform="shopify",
         explicit_values={"store_domain": store_domain, "access_token": access_token},
-        global_env_vars={"store_domain": "CRISPY_API_KEY_SHOPIFY_DOMAIN", "access_token": "CRISPY_API_KEY_SHOPIFY"},
+        global_env_vars=PLATFORM_CREDENTIAL_ENV_VARS["shopify"],
         channel_account_id=channel_account_id,
     )
     domain = credentials["store_domain"]
@@ -387,7 +424,7 @@ async def sync_meta(
         workspace=workspace,
         platform="meta",
         explicit_values={"access_token": access_token, "ad_account_id": ad_account_id},
-        global_env_vars={"access_token": "CRISPY_API_KEY_META", "ad_account_id": "CRISPY_API_KEY_META_ACCOUNT"},
+        global_env_vars=PLATFORM_CREDENTIAL_ENV_VARS["meta"],
         channel_account_id=channel_account_id,
     )
     token = credentials["access_token"]
@@ -617,7 +654,7 @@ async def sync_tiktok(
         workspace=workspace,
         platform="tiktok",
         explicit_values={"access_token": access_token, "advertiser_id": advertiser_id},
-        global_env_vars={"access_token": "CRISPY_API_KEY_TIKTOK", "advertiser_id": "CRISPY_API_KEY_TIKTOK_ADVERTISER"},
+        global_env_vars=PLATFORM_CREDENTIAL_ENV_VARS["tiktok"],
         channel_account_id=channel_account_id,
     )
     token = credentials["access_token"]

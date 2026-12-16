@@ -6105,6 +6105,9 @@ def patch_auto_sync_config(
     if payload.meta_auto_sync_minutes is not None:
         workspace.meta_auto_sync_minutes = max(0, payload.meta_auto_sync_minutes)
     db.commit()
+    from app.integrations.auto_sync import auto_sync_scheduler
+
+    auto_sync_scheduler.reset(workspace.id)
     return {
         "workspace_name": workspace_name,
         "shopify_auto_sync_minutes": workspace.shopify_auto_sync_minutes,
