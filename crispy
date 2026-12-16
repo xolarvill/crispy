@@ -1,6 +1,6 @@
 #!/bin/sh
-# Crispy workbench: ./crispy [--detach] [--no-open] [--port N] | ./crispy stop
-# Runs in the foreground and streams logs until Ctrl+C unless --detach is given.
+# Crispy workbench: ./crispy [--detach] [--plain] [--no-open] [--port N] | ./crispy stop
+# Runs in a fullscreen TUI with streaming logs until q/Ctrl+C unless --plain or --detach is given.
 # The API and the built SPA (frontend/dist) are served together on one port.
 cd "$(dirname "$0")" || exit 1
 if [ -x .venv/bin/python ]; then

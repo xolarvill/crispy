@@ -38,6 +38,13 @@ def test_dist_staleness_detection(tmp_path: Path) -> None:
     assert _dist_is_stale(dist_index, root=tmp_path) is True
 
 
+    # Touch vite.config.ts newer than dist -> stale
+    vite_cfg = frontend / "vite.config.ts"
+    vite_cfg.write_text("export default {};\n", encoding="utf-8")
+    os.utime(vite_cfg, (4000, 4000))
+    assert _dist_is_stale(dist_index, root=tmp_path) is True
+
+
 def test_backend_staleness_detection(tmp_path: Path) -> None:
     app_dir = tmp_path / "app" / "api"
     app_dir.mkdir(parents=True)
@@ -106,3 +113,56 @@ def test_clear_session_only_removes_own_pid(tmp_path: Path, monkeypatch) -> None
 
     launcher._clear_session(42)
     assert not session.exists()
+
+
+def test_plain_flag_and_should_use_tui_matrix(monkeypatch) -> None:
+    calls: list[bool] = []
+    monkeypatch.setattr(
+        launcher,
+        "_start_foreground",
+        lambda args: calls.append(bool(args.plain)) or 0,
+    )
+    assert launcher.main(["--plain"]) == 0
+    assert calls == [True]
+
+    monkeypatch.delenv("CRISPY_NO_TUI", raising=False)
+    monkeypatch.setattr(launcher.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(launcher.sys.stdout, "isatty", lambda: True)
+    monkeypatch.setattr(launcher.importlib.util, "find_spec", lambda name: object() if name == "rich" else None)
+
+    plain_args = launcher.argparse.Namespace(plain=True)
+    tui_args = launcher.argparse.Namespace(plain=False)
+
+    assert launcher._should_use_tui(tui_args) is True
+    assert launcher._should_use_tui(plain_args) is False
+
+    monkeypatch.setenv("CRISPY_NO_TUI", "1")
+    assert launcher._should_use_tui(tui_args) is False
+    monkeypatch.delenv("CRISPY_NO_TUI", raising=False)
+
+    monkeypatch.setattr(launcher.sys.stdout, "isatty", lambda: False)
+    assert launcher._should_use_tui(tui_args) is False
+    monkeypatch.setattr(launcher.sys.stdout, "isatty", lambda: True)
+
+    monkeypatch.setattr(launcher.importlib.util, "find_spec", lambda name: None)
+    assert launcher._should_use_tui(tui_args) is False
+
+
+def test_stop_falls_back_to_server_pid_when_launcher_pid_is_gone(tmp_path: Path, monkeypatch) -> None:
+    runtime = tmp_path / "runtime"
+    runtime.mkdir()
+    (runtime / "session.json").write_text('{"pid": 1111, "server_pid": 2222}\n', encoding="utf-8")
+    monkeypatch.setattr(launcher, "RUNTIME", runtime)
+
+    killed: list[tuple[int, int]] = []
+
+    def fake_kill(pid: int, sig: int) -> None:
+        killed.append((pid, sig))
+        if pid == 1111:
+            raise ProcessLookupError()
+
+    monkeypatch.setattr(launcher.os, "kill", fake_kill)
+
+    assert launcher.stop() == 0
+    assert killed == [(1111, 15), (2222, 15)]
+    assert not (runtime / "session.json").exists()

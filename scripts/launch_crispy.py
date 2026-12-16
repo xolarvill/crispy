@@ -15,6 +15,7 @@ and ``frontend/node_modules`` exist.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import socket
@@ -94,6 +95,7 @@ def _dist_is_stale(dist: Path, *, root: Path = ROOT) -> bool:
     watched_files = [
         frontend_dir / "index.html",
         frontend_dir / "package.json",
+        frontend_dir / "vite.config.ts",
     ]
     for path in watched_files:
         if path.is_file() and path.stat().st_mtime > dist_mtime:
@@ -106,31 +108,45 @@ def _dist_is_stale(dist: Path, *, root: Path = ROOT) -> bool:
     return False
 
 
-def build_frontend(*, root: Path = ROOT) -> bool:
-    """Build frontend/dist when missing or stale; returns True when a bundle exists afterwards."""
+def _frontend_build_commands(*, root: Path = ROOT) -> tuple[bool, list[list[str]]]:
+    """Return (ok, commands) to build frontend/dist when missing or stale."""
     dist = root / "frontend" / "dist" / "index.html"
     if not _dist_is_stale(dist, root=root):
-        return True
+        return True, []
     node = _node()
     vite = root / "frontend" / "node_modules" / "vite" / "bin" / "vite.js"
     if node is None or not vite.is_file():
         if dist.is_file():
-            return True
+            return True, []
         print(
             "frontend/dist is missing. Install Node.js and pnpm, then run "
             "`cd frontend && pnpm install --frozen-lockfile && pnpm run build`, "
             "or use the Vite dev server (`cd frontend && pnpm run dev`) against the API.",
             file=sys.stderr,
         )
-        return False
-    print("Building frontend/dist")
+        return False, []
+    commands: list[list[str]] = []
     prepare_script = root / "frontend" / "scripts" / "prepare-video-editor.mjs"
     if prepare_script.is_file():
-        prep = subprocess.run([str(node), str(prepare_script)], cwd=root / "frontend")
-        if prep.returncode != 0:
+        commands.append([str(node), str(prepare_script)])
+    commands.append([str(node), str(vite), "build"])
+    return True, commands
+
+
+def build_frontend(*, root: Path = ROOT) -> bool:
+    """Build frontend/dist when missing or stale; returns True when a bundle exists afterwards."""
+    dist = root / "frontend" / "dist" / "index.html"
+    ok, commands = _frontend_build_commands(root=root)
+    if not ok:
+        return False
+    if not commands:
+        return True
+    print("Building frontend/dist")
+    for cmd in commands:
+        result = subprocess.run(cmd, cwd=root / "frontend")
+        if result.returncode != 0:
             return False
-    result = subprocess.run([str(node), str(vite), "build"], cwd=root / "frontend")
-    return result.returncode == 0 and dist.is_file()
+    return dist.is_file()
 
 
 def _venv_python() -> Path | None:
@@ -167,11 +183,12 @@ def _open(url: str) -> None:
         pass
 
 
-def _write_session(pid: int, url: str) -> None:
+def _write_session(pid: int, url: str, *, server_pid: int | None = None) -> None:
     RUNTIME.mkdir(parents=True, exist_ok=True)
-    (RUNTIME / "session.json").write_text(
-        json.dumps({"pid": pid, "base_url": url, "started_at": time.time()}) + "\n", encoding="utf-8"
-    )
+    payload: dict[str, object] = {"pid": pid, "base_url": url, "started_at": time.time()}
+    if server_pid is not None:
+        payload["server_pid"] = server_pid
+    (RUNTIME / "session.json").write_text(json.dumps(payload) + "\n", encoding="utf-8")
 
 
 def _clear_session(pid: int) -> None:
@@ -217,15 +234,29 @@ def _reuse(url: str, args: argparse.Namespace) -> int:
     return 0
 
 
+def _should_use_tui(args: argparse.Namespace) -> bool:
+    """Return True when foreground mode should render inside a fullscreen alternate-screen TUI."""
+    if getattr(args, "plain", False):
+        return False
+    if os.environ.get("CRISPY_NO_TUI") == "1":
+        return False
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return False
+    return importlib.util.find_spec("rich") is not None
+
+
 def _start_foreground(args: argparse.Namespace) -> int:
-    status, existing = _prepare(args)
-    if status:
-        return status
-    if existing:
-        return _reuse(existing, args)
+    dist = ROOT / "frontend" / "dist" / "index.html"
+    had_dist = dist.is_file()
+    needs_build = (not args.no_build) and _dist_is_stale(dist, root=ROOT)
+
+    if not needs_build:
+        existing = _fresh_running(had_dist)
+        if existing:
+            return _reuse(existing, args)
 
     try:
-        import uvicorn
+        import uvicorn  # noqa: F401
     except ImportError:
         _reexec_in_venv()
         print(
@@ -235,16 +266,51 @@ def _start_foreground(args: argparse.Namespace) -> int:
         )
         return 1
 
+    if os.getcwd() != str(ROOT):
+        os.chdir(ROOT)
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+
+    if _should_use_tui(args):
+        build_commands: list[list[str]] = []
+        if needs_build:
+            ok, build_commands = _frontend_build_commands(root=ROOT)
+            if not ok:
+                return 1
+        if _running():
+            stop()
+        port = _free_port(args.port)
+        url = f"http://127.0.0.1:{port}"
+        from scripts.crispy_tui import run_tui
+
+        return run_tui(
+            server_cmd=_server_command(port),
+            url=url,
+            port=port,
+            cwd=ROOT,
+            log_path=RUNTIME / "server.log",
+            no_open=args.no_open,
+            health_check=_health,
+            open_browser=_open,
+            write_session=lambda pid, u, spid: _write_session(pid, u, server_pid=spid),
+            clear_session=_clear_session,
+            build_commands=build_commands or None,
+            build_cwd=ROOT / "frontend",
+        )
+
+    status, existing = _prepare(args)
+    if status:
+        return status
+    if existing:
+        return _reuse(existing, args)
+
+    import uvicorn
+
     port = _free_port(args.port)
     url = f"http://127.0.0.1:{port}"
     _write_session(os.getpid(), url)
     threading.Thread(target=_open_when_ready, args=(url, args.no_open), daemon=True).start()
     print(f"Crispy workbench: {url}  (Ctrl+C to stop)")
-
-    if os.getcwd() != str(ROOT):
-        os.chdir(ROOT)
-    if str(ROOT) not in sys.path:
-        sys.path.insert(0, str(ROOT))
 
     server = uvicorn.Server(uvicorn.Config("app.main:app", host="127.0.0.1", port=port))
     code = 0
@@ -307,6 +373,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--no-open", action="store_true", help="Do not open the browser")
     parser.add_argument("--no-build", action="store_true", help="Do not build frontend/dist when missing")
+    parser.add_argument("--plain", action="store_true", help="Stream plain logs without the fullscreen TUI")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--detach", action="store_true", help="Run in the background, print the URL, and exit")
     mode.add_argument("--foreground", action="store_true", help="Run in this terminal (default)")
@@ -315,14 +382,19 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def stop() -> int:
-    pid = _session().get("pid")
+    session = _session()
+    pid = session.get("pid")
+    server_pid = session.get("server_pid")
     if not isinstance(pid, int):
         print("crispy is not running")
         return 1
-    try:
-        os.kill(pid, 15)
-    except OSError:
-        pass
+    for target in (pid, server_pid):
+        if isinstance(target, int):
+            try:
+                os.kill(target, 15)
+                break
+            except OSError:
+                continue
     (RUNTIME / "session.json").unlink(missing_ok=True)
     print(f"stopped {pid}")
     return 0
