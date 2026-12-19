@@ -904,6 +904,7 @@ class InspirationItem(Base):
     category: Mapped[str] = mapped_column(String(64), default="general", nullable=False, index=True)
     tags: Mapped[list] = mapped_column(json_type(), default=list, nullable=False)
     credit_name: Mapped[str] = mapped_column(String(160), default="", nullable=False)
+    model: Mapped[str] = mapped_column(String(160), default="", nullable=False)
     credit_url: Mapped[str] = mapped_column(String(1024), default="", nullable=False)
     notes: Mapped[str] = mapped_column(Text, default="", nullable=False)
     is_hidden: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
