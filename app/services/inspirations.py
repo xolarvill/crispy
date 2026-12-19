@@ -205,6 +205,7 @@ def serialize_inspiration(row: InspirationItem) -> dict[str, Any]:
         "category": row.category,
         "tags": list(row.tags or []),
         "credit_name": row.credit_name,
+        "model": row.model,
         "credit_url": row.credit_url,
         "notes": row.notes,
         "sort_order": row.sort_order,
@@ -365,6 +366,8 @@ def _apply_validated_fields(row: InspirationItem, payload: dict[str, Any], *, pa
         if not title:
             raise InspirationValidationError("title is required")
         row.title = title[:160]
+    if not partial or "model" in payload:
+        row.model = str(payload.get("model") or "").strip()[:160]
 
     has_media_items = "media_items" in payload and payload["media_items"] is not None
     if has_media_items:
