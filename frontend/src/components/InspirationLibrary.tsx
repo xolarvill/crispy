@@ -1307,6 +1307,7 @@ export function InspirationLibrary({
                               {lightboxItem.credit_name
                                 ? `${t("Credit: ", "出处：")}${lightboxItem.credit_name}`
                                 : t("No credit noted", "未标注出处")}
+                      {lightboxItem.model ? " · ${t("Model: ", "模型：" )}${lightboxItem.model}" : ""}
                             </span>
                           )}
                         </div>
@@ -1692,7 +1693,20 @@ export function InspirationLibrary({
                           />
                         </Field>
 
-                        <Field label={t("Source URL (optional)", "出处链接（可选）")}>
+                        <Field label={t("Model (optional)", "生成模型（可选）")}>
+            <input
+              type="text"
+              maxLength={160}
+              value={editor.model}
+              onChange={(event) =>
+                setEditor((prev) =>
+                  prev ? { ...prev, model: event.target.value } : prev,
+                )
+              }
+              placeholder={t("e.g. Midjourney v6 / Flux / Sora", "例如 Midjourney v6 / Flux / Sora")}
+            />
+          </Field>
+          <Field label={t("Source URL (optional)", "出处链接（可选）")}>
                           <input
                             type="text"
                             maxLength={1024}
