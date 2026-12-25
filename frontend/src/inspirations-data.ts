@@ -165,6 +165,7 @@ export function filterInspirations(
       item.prompt,
       item.category,
       item.credit_name,
+      item.model,
       item.notes,
       item.tags.join(" "),
     ]
@@ -193,7 +194,7 @@ export function demoDefaultInspirations(locale: Locale): InspirationItem[] {
       category: zh ? "商品主图" : "Product hero",
       tags: zh ? ["目录照", "浅灰底", "柔光", "电商主图"] : ["catalog", "soft light", "hero"],
       credit_name: zh ? "crispy 内置库" : "crispy starter set",
-    model: "",
+      model: "",
       credit_url: "",
       notes: zh
         ? "浅底目录照 · 完整识别商品结构与轮廓，适合首图与产品卡。"
@@ -218,7 +219,7 @@ export function demoDefaultInspirations(locale: Locale): InspirationItem[] {
       category: zh ? "场景演示" : "In use",
       tags: zh ? ["动作近景", "人手交互", "侧光", "竖幅"] : ["close-up", "action", "side light"],
       credit_name: zh ? "crispy 内置库" : "crispy starter set",
-    model: "",
+      model: "",
       credit_url: "",
       notes: zh
         ? "动作近景 · 看清产品如何工作与接触面细节。"
@@ -243,7 +244,7 @@ export function demoDefaultInspirations(locale: Locale): InspirationItem[] {
       category: zh ? "材质细节" : "Material detail",
       tags: zh ? ["微距", "釉面质感", "工艺细节", "低对比"] : ["texture", "craft", "macro"],
       credit_name: zh ? "crispy 内置库" : "crispy starter set",
-    model: "",
+      model: "",
       credit_url: "",
       notes: zh
         ? "局部摄影 · 呈现触感、光线过渡与工艺细节。"
@@ -268,7 +269,7 @@ export function demoDefaultInspirations(locale: Locale): InspirationItem[] {
       category: zh ? "场景演示" : "In use",
       tags: zh ? ["生活方式", "自然晨光", "空间尺度", "家居场景"] : ["lifestyle", "morning light", "scale"],
       credit_name: zh ? "crispy 内置库" : "crispy starter set",
-    model: "",
+      model: "",
       credit_url: "",
       notes: zh
         ? "生活方式摄影 · 交代真实空间与比例尺度。"
@@ -299,7 +300,7 @@ export function demoDefaultInspirations(locale: Locale): InspirationItem[] {
       category: zh ? "社媒封面" : "Social cover",
       tags: zh ? ["3:4 竖版", "标题留白", "小红书/社媒", "窗光"] : ["3:4 vertical", "headline room", "social"],
       credit_name: zh ? "crispy 内置库" : "crispy starter set",
-    model: "",
+      model: "",
       credit_url: "",
       notes: zh
         ? "竖版图文 · 为后期排版标题与角标预留干净空间。"
@@ -324,7 +325,7 @@ export function demoDefaultInspirations(locale: Locale): InspirationItem[] {
       category: zh ? "插画风格" : "Illustration",
       tags: zh ? ["木刻版画", "明暗对比", "局部暖色", "故事感"] : ["woodcut", "high contrast", "storytelling"],
       credit_name: zh ? "crispy 内置库" : "crispy starter set",
-    model: "",
+      model: "",
       credit_url: "",
       notes: zh
         ? "木刻版画 · 通过强明暗与单一暖色焦点建立叙事感。"

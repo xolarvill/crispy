@@ -218,6 +218,7 @@ def apply_runtime_migrations(target_engine) -> None:
     _add_column_if_missing(target_engine, "content_schedule", "publish_error", "ALTER TABLE content_schedule ADD COLUMN publish_error TEXT")
     _add_column_if_missing(target_engine, "content_schedule", "published_at", "ALTER TABLE content_schedule ADD COLUMN published_at DATETIME")
     _add_column_if_missing(target_engine, "inspiration_item", "media_items", "ALTER TABLE inspiration_item ADD COLUMN media_items JSON")
+    _add_column_if_missing(target_engine, "inspiration_item", "model", "ALTER TABLE inspiration_item ADD COLUMN model VARCHAR(160) DEFAULT ''")
     _add_column_if_missing(target_engine, "media_generation_request", "preferred_engine", "ALTER TABLE media_generation_request ADD COLUMN preferred_engine VARCHAR(128)")
     _add_column_if_missing(target_engine, "media_generation_request", "preferred_model", "ALTER TABLE media_generation_request ADD COLUMN preferred_model VARCHAR(128)")
     _add_column_if_missing(target_engine, "media_generation_request", "handoff_packet", "ALTER TABLE media_generation_request ADD COLUMN handoff_packet JSON")
