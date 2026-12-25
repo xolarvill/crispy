@@ -42,6 +42,7 @@ class InspirationCreateRequest(BaseModel):
     category: str = Field(default="general", min_length=1, max_length=64)
     tags: list[str] = Field(default_factory=list, max_length=20)
     credit_name: str = Field(default="", max_length=160)
+    model: str = Field(default="", max_length=160)
     credit_url: str = Field(default="", max_length=1024)
     notes: str = Field(default="", max_length=2000)
     sort_order: int = 0
@@ -59,6 +60,7 @@ class InspirationUpdateRequest(BaseModel):
     category: str | None = Field(default=None, min_length=1, max_length=64)
     tags: list[str] | None = Field(default=None, max_length=20)
     credit_name: str | None = Field(default=None, max_length=160)
+    model: str | None = Field(default=None, max_length=160)
     credit_url: str | None = Field(default=None, max_length=1024)
     notes: str | None = Field(default=None, max_length=2000)
     sort_order: int | None = None
