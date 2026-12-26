@@ -63,6 +63,7 @@ Use these tools to turn social media posts or visual references directly into re
 - **`delete_inspiration`**: Delete a custom inspiration item (or soft-hide a seeded default item).
 - **`resolve_social_urls`**: Batch-resolve up to 50 X/Twitter status URLs (using fxtwitter with vxtwitter fallback, paced retries on HTTP `429`/`5xx`, canonical URL normalization, and `already_saved` checks against Crispy's DB) without saving yet.
 - **`batch_save_inspirations`**: Batch-save up to 50 inspirations in one call with optional `source_url` auto-resolution, canonical URL deduplication (`skip_duplicates: true`), pooled concurrent downloads with rate-limit pacing (`concurrency`, `request_delay_ms`), partial-error continuation (`continue_on_error`), and a single DB commit. Set `include_images: true` only when you need up to 4 inline `ImageContent` previews back (defaults to `false` for speed).
+- **`export_inspirations` / `import_inspirations` / `sync_inspirations_folder`**: WAL-safe, portable cross-platform bundles (`manifest.json` + content-addressed `media/<sha256[:16]><ext>`, folder or `.zip`) for syncing the Inspiration Library between Windows and macOS without sharing `crispy.db`. Supports `conflict_strategy` (`update_newer`, `skip`, `overwrite`) and incremental media copying.
 
 ## Reusable Asset Dimension Cards (AIGC Certainty)
 

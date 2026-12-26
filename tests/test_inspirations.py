@@ -682,3 +682,176 @@ def test_resolve_social_urls_and_batch_source_url(client, monkeypatch, tmp_path)
     assert created["title"] == "Minimalist studio lamp"
     assert created["category"] == "lighting"
     assert Path(created["media_url"]).read_bytes() == png_bytes
+
+
+def test_folder_export_import_conflicts_and_two_way_sync(db_session, monkeypatch, tmp_path):
+    from datetime import datetime, timedelta, timezone
+    from app.data.models import InspirationItem
+    from app.services.inspiration_sync import (
+        export_inspirations_bundle,
+        import_inspirations_bundle,
+        sync_inspirations_folder,
+    )
+
+    assets_dir = tmp_path / "assets_a"
+    monkeypatch.setattr(get_settings(), "assets_dir", assets_dir)
+    bundle_dir = tmp_path / "shared_bundle"
+
+    img_bytes_a = b"\x89PNG\r\n\x1a\nwin-machine-img"
+    uploaded = inspirations_service.save_inspiration_upload(filename="a.png", content=img_bytes_a)
+    win_item = inspirations_service.create_inspiration(
+        db_session,
+        {
+            "title": "Windows Card",
+            "media_type": "image",
+            "media_url": uploaded["media_url"],
+            "category": "海报设计",
+            "tags": ["win", "poster"],
+            "credit_name": "@win",
+            "credit_url": "https://x.com/win/status/1",
+            "notes": "From Windows",
+        },
+    )
+
+    # Export to shared folder
+    exp = export_inspirations_bundle(db_session, bundle_dir)
+    assert exp["item_count"] == 1
+    assert exp["media_files_copied"] == 1
+    assert (bundle_dir / "manifest.json").is_file()
+
+    # Incremental second export reuses existing media blob
+    exp2 = export_inspirations_bundle(db_session, bundle_dir)
+    assert exp2["media_files_copied"] == 0
+    assert exp2["media_files_reused"] == 1
+
+    # Simulate Mac machine: wipe DB + switch assets_dir
+    db_session.query(InspirationItem).delete()
+    db_session.commit()
+    mac_assets = tmp_path / "assets_mac"
+    monkeypatch.setattr(get_settings(), "assets_dir", mac_assets)
+
+    imp = import_inspirations_bundle(db_session, bundle_dir)
+    assert imp["summary"]["created_count"] == 1
+    assert imp["summary"]["media_files_imported"] == 1
+    restored = db_session.get(InspirationItem, win_item.id)
+    assert restored is not None
+    assert restored.title == "Windows Card"
+    assert Path(restored.media_url).read_bytes() == img_bytes_a
+
+    # Re-import is idempotent
+    imp_again = import_inspirations_bundle(db_session, bundle_dir)
+    assert imp_again["summary"]["created_count"] == 0
+    assert imp_again["summary"]["updated_count"] == 0
+    assert imp_again["summary"]["skipped_count"] == 1
+
+    # Add a newer Mac-only card and sync back to shared folder (must preserve Windows card!)
+    img_bytes_mac = b"\x89PNG\r\n\x1a\nmac-machine-img"
+    mac_up = inspirations_service.save_inspiration_upload(filename="mac.png", content=img_bytes_mac)
+    mac_item = inspirations_service.create_inspiration(
+        db_session,
+        {
+            "title": "Mac Card",
+            "media_type": "image",
+            "media_url": mac_up["media_url"],
+            "category": "插画风格",
+            "credit_url": "https://x.com/mac/status/2",
+        },
+    )
+    # Also update Windows card on Mac with a future timestamp to test update_newer
+    restored.prompt = "Refined prompt on Mac"
+    restored.updated_at = datetime.now(timezone.utc) + timedelta(minutes=5)
+    db_session.commit()
+
+    sync_res = sync_inspirations_folder(db_session, bundle_dir, conflict_strategy="update_newer")
+    assert sync_res["export"]["item_count"] == 2
+
+    # Conflict strategy: skip vs overwrite
+    overwrite_test_row = db_session.get(InspirationItem, win_item.id)
+    assert overwrite_test_row is not None
+    overwrite_test_row.title = "Local Edited"
+    overwrite_test_row.updated_at = datetime.now(timezone.utc) + timedelta(minutes=10)
+    db_session.commit()
+
+    skipped = import_inspirations_bundle(db_session, bundle_dir, conflict_strategy="skip")
+    assert skipped["summary"]["skipped_count"] == 2
+
+    newer = import_inspirations_bundle(db_session, bundle_dir, conflict_strategy="update_newer")
+    assert newer["summary"]["updated_count"] == 0
+    assert db_session.get(InspirationItem, win_item.id).title == "Local Edited"
+
+    overwritten = import_inspirations_bundle(db_session, bundle_dir, conflict_strategy="overwrite")
+    assert overwritten["summary"]["updated_count"] == 2
+    assert db_session.get(InspirationItem, win_item.id).title == "Windows Card"
+    assert db_session.get(InspirationItem, mac_item.id).title == "Mac Card"
+
+
+def test_zip_export_import_endpoints_and_zip_slip_rejection(client, monkeypatch, tmp_path):
+    import io
+    import zipfile
+
+    assets_dir = tmp_path / "assets_zip_exp"
+    monkeypatch.setattr(get_settings(), "assets_dir", assets_dir)
+
+    png_bytes = b"\x89PNG\r\n\x1a\nzip-roundtrip"
+    up = client.post(
+        "/inspirations/upload",
+        files={"file": ("shot.png", png_bytes, "image/png")},
+    ).json()
+
+    created = client.post(
+        "/inspirations",
+        json={
+            "title": "Zip Local Card",
+            "media_items": [
+                {"media_type": "image", "media_url": up["media_url"]},
+                {"media_type": "image", "media_url": "https://cdn.example.com/remote.jpg"},
+            ],
+            "category": "海报设计",
+            "tags": ["zip"],
+            "credit_url": "https://x.com/zip/status/99",
+        },
+    ).json()
+
+    exp_resp = client.get("/inspirations/export")
+    assert exp_resp.status_code == 200
+    assert exp_resp.headers["content-type"].startswith("application/zip")
+    zip_bytes = exp_resp.content
+
+    # Delete original item + switch assets_dir to simulate fresh machine
+    client.delete(f"/inspirations/{created['id']}")
+    assets_dir_2 = tmp_path / "assets_zip_imp"
+    monkeypatch.setattr(get_settings(), "assets_dir", assets_dir_2)
+
+    imp_resp = client.post(
+        "/inspirations/import-bundle",
+        files={"file": ("crispy-inspirations.zip", zip_bytes, "application/zip")},
+    )
+    assert imp_resp.status_code == 200
+    assert imp_resp.json()["summary"]["created_count"] == 1
+    assert imp_resp.json()["summary"]["media_files_imported"] == 1
+
+    listed = client.get("/inspirations").json()["items"]
+    assert len(listed) == 1
+    assert listed[0]["id"] == created["id"]
+    media_items = listed[0]["media_items"]
+    assert len(media_items) == 2
+    assert Path(media_items[0]["media_url"]).read_bytes() == png_bytes
+    assert media_items[1]["media_url"] == "https://cdn.example.com/remote.jpg"
+
+    # Reject malformed zip
+    bad_resp = client.post(
+        "/inspirations/import-bundle",
+        files={"file": ("bad.zip", b"not-a-zip", "application/zip")},
+    )
+    assert bad_resp.status_code == 400
+
+    # Reject zip-slip traversal entry
+    slip_buf = io.BytesIO()
+    with zipfile.ZipFile(slip_buf, "w") as zf:
+        zf.writestr("manifest.json", '{"schema_version": 1, "items": []}')
+        zf.writestr("../evil.png", png_bytes)
+    slip_resp = client.post(
+        "/inspirations/import-bundle",
+        files={"file": ("slip.zip", slip_buf.getvalue(), "application/zip")},
+    )
+    assert slip_resp.status_code == 400

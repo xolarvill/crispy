@@ -15,6 +15,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
+  Download,
   ExternalLink,
   Film,
   Image as ImageIcon,
@@ -46,6 +47,8 @@ import {
   fetchInspirations,
   filterInspirations,
   getItemMediaList,
+  importInspirationsBundle,
+  inspirationExportUrl,
   resetDefaultInspirations,
   resolveInspirationMediaUrl,
   updateInspiration,
@@ -213,6 +216,8 @@ export function InspirationLibrary({
   const [uploading, setUploading] = useState(false);
   const [editorError, setEditorError] = useState("");
   const [confirmReset, setConfirmReset] = useState(false);
+  const [importingBundle, setImportingBundle] = useState(false);
+  const bundleInputRef = useRef<HTMLInputElement>(null);
 
   const loadLive = useCallback(
     async (signal?: AbortSignal) => {
@@ -596,6 +601,38 @@ export function InspirationLibrary({
     }
   }
 
+  async function handleImportBundleFile(file: File | undefined) {
+    if (!file || demo || importingBundle) return;
+    setImportingBundle(true);
+    setError("");
+    try {
+      const res = await importInspirationsBundle(file, "update_newer");
+      await loadLive();
+      const s = res.summary;
+      notify?.(
+        t(
+          `Imported: +${s.created_count} new, ${s.updated_count} updated, ${s.skipped_count} skipped`,
+          `导入完成：新增 ${s.created_count}，更新 ${s.updated_count}，跳过 ${s.skipped_count}`,
+        ),
+      );
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setImportingBundle(false);
+      if (bundleInputRef.current) bundleInputRef.current.value = "";
+    }
+  }
+
+  function handleExportBundle() {
+    if (demo) return;
+    const link = document.createElement("a");
+    link.href = inspirationExportUrl();
+    link.download = "crispy-inspirations.zip";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  }
+
   const editorPreviewMedia = editor ? editor.media_items[0] : undefined;
   const activeLightboxMedia = lightboxMedia[lightboxIndex] ?? lightboxMedia[0];
   const cardMotion = reduced
@@ -659,6 +696,38 @@ export function InspirationLibrary({
 
         {mode === "manage" && (
           <div className="inspiration-header-actions">
+            {!demo && (
+              <>
+                <input
+                  ref={bundleInputRef}
+                  type="file"
+                  accept=".zip,application/zip"
+                  style={{ display: "none" }}
+                  onChange={(event) => void handleImportBundleFile(event.target.files?.[0])}
+                />
+                <Button
+                  variant="outline"
+                  onClick={handleExportBundle}
+                  title={t("Export portable .zip bundle", "导出跨设备 .zip 灵感包")}
+                >
+                  <Download size={14} />
+                  {t("Export", "导出")}
+                </Button>
+                <Button
+                  variant="outline"
+                  disabled={importingBundle}
+                  onClick={() => bundleInputRef.current?.click()}
+                  title={t("Import portable .zip bundle", "导入跨设备 .zip 灵感包")}
+                >
+                  {importingBundle ? (
+                    <LoaderCircle size={14} className="spin" />
+                  ) : (
+                    <Upload size={14} />
+                  )}
+                  {t("Import", "导入")}
+                </Button>
+              </>
+            )}
             {hasCustomizedDefaults && (
               <Button
                 variant="outline"

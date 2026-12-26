@@ -1,14 +1,24 @@
 """REST API routes for the editable Inspiration Library ("灵感库")."""
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Literal
+import zipfile
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from app.data.session import get_db
 from app.services.inspiration_import import MAX_BATCH_ITEMS, resolve_social_urls
+from app.services.inspiration_sync import (
+    export_inspirations_bundle,
+    export_inspirations_zip,
+    import_inspirations_bundle,
+    import_inspirations_zip,
+    sync_inspirations_folder,
+)
 from app.services.inspirations import (
     InspirationValidationError,
     batch_create_inspirations,
@@ -114,6 +124,13 @@ class ResolveSocialUrlsRequest(BaseModel):
     request_delay_ms: int = Field(default=600, ge=0, le=5000)
 
 
+class InspirationFolderSyncRequest(BaseModel):
+    folder_path: str = Field(min_length=1, max_length=1024)
+    direction: Literal["export", "import", "sync"] = "sync"
+    conflict_strategy: Literal["update_newer", "skip", "overwrite"] = "update_newer"
+    merge_existing: bool = True
+
+
 @router.get("")
 def get_inspirations(
     category: str | None = Query(default=None),
@@ -203,6 +220,70 @@ def post_resolve_social_urls(
             request_delay_ms=payload.request_delay_ms,
         )
     except (InspirationValidationError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/export")
+def get_export_inspirations(
+    category: str | None = Query(default=None),
+    include_hidden: bool = Query(default=False),
+    db: Session = Depends(get_db),
+) -> Response:
+    try:
+        zip_bytes, _summary = export_inspirations_zip(
+            db,
+            category=category,
+            include_hidden=include_hidden,
+        )
+    except InspirationValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return Response(
+        content=zip_bytes or b"",
+        media_type="application/zip",
+        headers={"Content-Disposition": 'attachment; filename="crispy-inspirations.zip"'},
+    )
+
+
+@router.post("/import-bundle")
+async def post_import_inspirations_bundle(
+    file: UploadFile = File(...),
+    conflict_strategy: Literal["update_newer", "skip", "overwrite"] = Query(default="update_newer"),
+    db: Session = Depends(get_db),
+) -> dict:
+    content = await file.read()
+    try:
+        return import_inspirations_zip(db, content, conflict_strategy=conflict_strategy)
+    except (InspirationValidationError, zipfile.BadZipFile) as exc:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/sync-folder")
+def post_sync_inspirations_folder(
+    payload: InspirationFolderSyncRequest,
+    db: Session = Depends(get_db),
+) -> dict:
+    folder = Path(payload.folder_path)
+    try:
+        if payload.direction == "export":
+            return export_inspirations_bundle(
+                db,
+                folder,
+                merge_existing=payload.merge_existing,
+            )
+        if payload.direction == "import":
+            return import_inspirations_bundle(
+                db,
+                folder,
+                conflict_strategy=payload.conflict_strategy,
+            )
+        return sync_inspirations_folder(
+            db,
+            folder,
+            conflict_strategy=payload.conflict_strategy,
+        )
+    except (InspirationValidationError, OSError, ValueError) as exc:
+        db.rollback()
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 

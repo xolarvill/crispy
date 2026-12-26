@@ -371,3 +371,43 @@ export function uploadInspirationMedia(file: File): Promise<InspirationUploadRes
     body: form,
   });
 }
+
+export type InspirationBundleImportResult = {
+  created: { id: string; title: string }[];
+  updated: { id: string; title: string }[];
+  skipped: { id: string; title: string; reason: string }[];
+  errors: { index: number; title?: string; error: string }[];
+  warnings: string[];
+  summary: {
+    total_in_bundle: number;
+    created_count: number;
+    updated_count: number;
+    skipped_count: number;
+    error_count: number;
+    media_files_imported: number;
+  };
+};
+
+export function inspirationExportUrl(category?: string): string {
+  const params = new URLSearchParams();
+  if (category && category !== "all") {
+    params.set("category", category);
+  }
+  const qs = params.toString();
+  return qs ? `/api/inspirations/export?${qs}` : "/api/inspirations/export";
+}
+
+export function importInspirationsBundle(
+  file: File,
+  conflictStrategy: "update_newer" | "skip" | "overwrite" = "update_newer",
+): Promise<InspirationBundleImportResult> {
+  const form = new FormData();
+  form.append("file", file);
+  return api<InspirationBundleImportResult>(
+    `/inspirations/import-bundle?conflict_strategy=${encodeURIComponent(conflictStrategy)}`,
+    {
+      method: "POST",
+      body: form,
+    },
+  );
+}
