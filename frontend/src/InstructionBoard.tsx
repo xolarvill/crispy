@@ -11,6 +11,8 @@ import {
   useEffect,
   useRef,
   useState,
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
 } from "react";
 import {
   createShapeId,
@@ -434,6 +436,70 @@ export function InstructionBoard({
   const [trace, setTrace] = useState<BoardEvent[]>([]);
   const [traceError, setTraceError] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
+    try {
+      const saved = Number(window.localStorage.getItem("crispy:board-sidebar-width"));
+      if (Number.isFinite(saved) && saved >= 220 && saved <= 560) {
+        return saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 312;
+  });
+  const [sidebarResizing, setSidebarResizing] = useState(false);
+  const bodyRef = useRef<HTMLDivElement>(null);
+
+  const SIDEBAR_DEFAULT_WIDTH = 312;
+  const SIDEBAR_MIN_WIDTH = 220;
+  const SIDEBAR_MAX_WIDTH = 560;
+  const SIDEBAR_WIDTH_STORAGE_KEY = "crispy:board-sidebar-width";
+
+  const startSidebarResize = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const startX = event.clientX;
+      const startWidth = sidebarWidth;
+      const maxWidth = Math.max(
+        SIDEBAR_MIN_WIDTH,
+        Math.min(SIDEBAR_MAX_WIDTH, (bodyRef.current?.clientWidth ?? 1200) - 360),
+      );
+      let latestWidth = startWidth;
+      setSidebarResizing(true);
+      const prevCursor = document.body.style.cursor;
+      const prevUserSelect = document.body.style.userSelect;
+      document.body.style.cursor = "col-resize";
+      document.body.style.userSelect = "none";
+
+      const onMove = (moveEvent: PointerEvent) => {
+        const next = Math.round(
+          Math.max(SIDEBAR_MIN_WIDTH, Math.min(maxWidth, startWidth + (moveEvent.clientX - startX))),
+        );
+        latestWidth = next;
+        setSidebarWidth(next);
+      };
+
+      const onEnd = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onEnd);
+        window.removeEventListener("pointercancel", onEnd);
+        document.body.style.cursor = prevCursor;
+        document.body.style.userSelect = prevUserSelect;
+        setSidebarResizing(false);
+        try {
+          window.localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, String(latestWidth));
+        } catch {
+          // ignore storage errors
+        }
+      };
+
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onEnd);
+      window.addEventListener("pointercancel", onEnd);
+    },
+    [sidebarWidth],
+  );
   const [sidebarTab, setSidebarTab] = useState<"board" | "assets" | "agent">("board");
   const [assetFilter, setAssetFilter] = useState<"all" | "on_board" | "unused">("all");
   const [inspectorDismissedId, setInspectorDismissedId] = useState<TLShapeId | null>(null);
@@ -2421,12 +2487,34 @@ export function InstructionBoard({
         </header>
 
         <div
-          className={`board-body${sidebarOpen ? "" : " is-sidebar-collapsed"}`}
+          ref={bodyRef}
+          className={`board-body${sidebarOpen ? "" : " is-sidebar-collapsed"}${sidebarResizing ? " is-resizing" : ""}`}
+          style={
+            sidebarOpen
+              ? ({ "--board-sidebar-width": `${sidebarWidth}px` } as CSSProperties)
+              : undefined
+          }
           inert={!!composition}
           aria-hidden={!!composition}
         >
           {sidebarOpen ? (
           <aside className="board-sidebar">
+            <div
+              className="board-sidebar-resizer"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label={t("Resize sidebar", "拖拽调整侧栏宽度")}
+              title={t("Drag to resize · Double-click to reset", "拖拽调整宽度 · 双击重置")}
+              onPointerDown={startSidebarResize}
+              onDoubleClick={() => {
+                setSidebarWidth(SIDEBAR_DEFAULT_WIDTH);
+                try {
+                  window.localStorage.removeItem(SIDEBAR_WIDTH_STORAGE_KEY);
+                } catch {
+                  // ignore storage errors
+                }
+              }}
+            />
             <input
               ref={uploadInputRef}
               type="file"
@@ -3169,16 +3257,15 @@ export function InstructionBoard({
               }}
             />
             {editor ? (
-              <BoardToolbar
-                editor={editor}
-                onAddBriefCard={(section) => void addBriefCard(section)}
-              />
-            ) : null}
-            {editor ? (
               <QuickConnect editor={editor} onNotice={setNotice} />
             ) : null}
             {editor ? (
-              <div className="board-save-cluster">
+              <div className="board-canvas-top-overlay">
+                <BoardToolbar
+                  editor={editor}
+                  onAddBriefCard={(section) => void addBriefCard(section)}
+                />
+                <div className="board-save-cluster">
                 <span
                   className={`board-save-state${
                     autoSaveState === "conflict" || autoSaveState === "error"
@@ -3233,6 +3320,7 @@ export function InstructionBoard({
                       : t("Save now", "立即保存")}
                   </Button>
                 ) : null}
+                </div>
               </div>
             ) : null}
             {!shapes.length && !loading ? (
