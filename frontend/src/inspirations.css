@@ -715,6 +715,20 @@
   font-variant-numeric: tabular-nums;
 }
 
+.inspiration-model-chip {
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid #e4e0d8;
+  background: #fbf7ee;
+  color: #8a6a2f;
+  white-space: nowrap;
+  flex-shrink: 0;
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 button.inspiration-tag-chip:hover {
   background: #e9e6e0;
   color: var(--foreground);

@@ -1057,6 +1057,8 @@ def attach_inspiration_to_task(
             fields.append({"label": "Category", "value": row.category})
         if row.credit_name or row.credit_url:
             fields.append({"label": "Credit", "value": row.credit_name or row.credit_url})
+        if row.model:
+            fields.append({"label": "Model", "value": row.model})
         prompt_card = {
             "title": f"Reference Prompt · {row.title}"[:120],
             "body": prompt_text[:2000],

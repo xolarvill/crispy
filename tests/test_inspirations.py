@@ -808,6 +808,7 @@ def test_zip_export_import_endpoints_and_zip_slip_rejection(client, monkeypatch,
             ],
             "category": "海报设计",
             "tags": ["zip"],
+            "model": "Midjourney v6",
             "credit_url": "https://x.com/zip/status/99",
         },
     ).json()
@@ -833,6 +834,7 @@ def test_zip_export_import_endpoints_and_zip_slip_rejection(client, monkeypatch,
     listed = client.get("/inspirations").json()["items"]
     assert len(listed) == 1
     assert listed[0]["id"] == created["id"]
+    assert listed[0]["model"] == "Midjourney v6"
     media_items = listed[0]["media_items"]
     assert len(media_items) == 2
     assert Path(media_items[0]["media_url"]).read_bytes() == png_bytes
@@ -855,3 +857,79 @@ def test_zip_export_import_endpoints_and_zip_slip_rejection(client, monkeypatch,
         files={"file": ("slip.zip", slip_buf.getvalue(), "application/zip")},
     )
     assert slip_resp.status_code == 400
+
+
+def test_inspiration_model_field_create_update_and_search(client, monkeypatch, tmp_path):
+    monkeypatch.setattr(get_settings(), "assets_dir", tmp_path / "assets")
+
+    created = client.post(
+        "/inspirations",
+        json={
+            "title": "Flux 风格街拍参考",
+            "media_type": "image",
+            "media_url": "/dress.jpg",
+            "category": "摄影参考",
+            "credit_name": "Studio",
+            "model": "Flux 1.1 Pro",
+        },
+    )
+    assert created.status_code == 201
+    item = created.json()
+    assert item["model"] == "Flux 1.1 Pro"
+
+    # Search matches the model field (case-insensitive)
+    found = client.get("/inspirations", params={"q": "flux 1.1"})
+    assert found.status_code == 200
+    assert [row["id"] for row in found.json()["items"]] == [item["id"]]
+
+    # Update model via PATCH
+    patched = client.patch(f"/inspirations/{item['id']}", json={"model": "Midjourney v6"})
+    assert patched.status_code == 200
+    assert patched.json()["model"] == "Midjourney v6"
+
+    # Unrelated partial update keeps the stored model
+    renamed = client.patch(f"/inspirations/{item['id']}", json={"title": "改名后的参考"})
+    assert renamed.status_code == 200
+    assert renamed.json()["model"] == "Midjourney v6"
+
+    # Model can be cleared back to empty
+    cleared = client.patch(f"/inspirations/{item['id']}", json={"model": ""})
+    assert cleared.status_code == 200
+    assert cleared.json()["model"] == ""
+
+
+def test_runtime_migration_adds_inspiration_model_column(tmp_path):
+    from sqlalchemy import create_engine, inspect, text
+
+    from app.data.base import Base
+    from app.data.session import apply_runtime_migrations
+
+    legacy_path = tmp_path / "legacy.db"
+    legacy_engine = create_engine(f"sqlite:///{legacy_path.as_posix()}")
+    try:
+        # Simulate a pre-existing database created before inspiration_item.model existed
+        Base.metadata.create_all(bind=legacy_engine)
+        with legacy_engine.begin() as conn:
+            conn.execute(text("ALTER TABLE inspiration_item DROP COLUMN model"))
+            conn.execute(
+                text(
+                    "INSERT INTO inspiration_item ("
+                    "id, title, media_type, media_url, poster_url, media_items, prompt, "
+                    "category, tags, credit_name, credit_url, notes, is_hidden, is_customized, "
+                    "sort_order, created_at, updated_at"
+                    ") VALUES ('legacy-1', 'old row', 'image', '', '', '[]', '', 'general', '[]', "
+                    "'', '', '', 0, 0, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+                )
+            )
+        assert "model" not in {col["name"] for col in inspect(legacy_engine).get_columns("inspiration_item")}
+
+        apply_runtime_migrations(legacy_engine)
+        columns = {col["name"] for col in inspect(legacy_engine).get_columns("inspiration_item")}
+        assert "model" in columns
+        with legacy_engine.connect() as conn:
+            value = conn.execute(
+                text("SELECT model FROM inspiration_item WHERE id = 'legacy-1'")
+            ).scalar_one()
+        assert value == ""
+    finally:
+        legacy_engine.dispose()

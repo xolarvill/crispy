@@ -161,7 +161,7 @@ SERVER_INSTRUCTIONS = (
     "resolve_social_urls (paced, fxtwitter/vxtwitter fallback, dedup check) and batch_save_inspirations "
     "(pooled downloads, dedup, single commit, optional source_url auto-resolve). For single items, call "
     "save_inspiration with title, optional prompt, direct media_url (or local_path/data_uri) or media_items, "
-    "credit_name, credit_url, category, tags, and notes.\n"
+    "credit_name, model (generation model), credit_url, category, tags, and notes.\n"
     "Shop project isolation rule:\n"
     "9. Local shop context, research, drafts, and deliverables live under git-ignored projects/<id>/ folders "
     "(modeled after projects/example/). Call list_projects / select_project / init_project to inspect or "
@@ -521,6 +521,7 @@ class SaveInspirationArgs(_McpArgs):
     category: str = Field(default="general", min_length=1, max_length=64, description="Category name.")
     tags: list[str] = Field(default_factory=list, max_length=20, description="Tag strings.")
     credit_name: str = Field(default="", max_length=160, description="Original author / account / creator attribution.")
+    model: str = Field(default="", max_length=160, description="Generation model used, e.g. Midjourney v6 / Flux / Sora.")
     credit_url: str = Field(default="", max_length=1024, description="Original social post or source page URL.")
     notes: str = Field(default="", max_length=2000, description="Usage notes or style annotations.")
     download_media: bool = Field(
@@ -543,6 +544,7 @@ class UpdateInspirationArgs(_McpArgs):
     category: str | None = Field(default=None, min_length=1, max_length=64)
     tags: list[str] | None = Field(default=None, max_length=20)
     credit_name: str | None = Field(default=None, max_length=160)
+    model: str | None = Field(default=None, max_length=160)
     credit_url: str | None = Field(default=None, max_length=1024)
     notes: str | None = Field(default=None, max_length=2000)
     download_media: bool = Field(default=True)
@@ -585,6 +587,7 @@ class BatchInspirationItemInput(_McpArgs):
     category: str = Field(default="general", min_length=1, max_length=64)
     tags: list[str] = Field(default_factory=list, max_length=20)
     credit_name: str = Field(default="", max_length=160)
+    model: str = Field(default="", max_length=160)
     credit_url: str = Field(default="", max_length=1024)
     notes: str = Field(default="", max_length=2000)
     download_media: bool | None = Field(default=None)
@@ -1631,6 +1634,7 @@ def call_tool(
                         "category": parsed.category,
                         "tags": parsed.tags,
                         "credit_name": parsed.credit_name,
+                        "model": parsed.model,
                         "credit_url": parsed.credit_url,
                         "notes": parsed.notes,
                     },
@@ -1653,7 +1657,7 @@ def call_tool(
     if name == "update_inspiration":
         parsed = UpdateInspirationArgs.model_validate(raw_args)
         updates: dict[str, Any] = {}
-        for field in ("title", "prompt", "category", "tags", "credit_name", "credit_url", "notes"):
+        for field in ("title", "prompt", "category", "tags", "credit_name", "model", "credit_url", "notes"):
             val = getattr(parsed, field)
             if val is not None:
                 updates[field] = val

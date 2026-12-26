@@ -249,6 +249,7 @@ def _prepare_export_data(
                 "category": row.category or "general",
                 "tags": list(row.tags or []),
                 "credit_name": row.credit_name or "",
+                "model": row.model or "",
                 "credit_url": row.credit_url or "",
                 "notes": row.notes or "",
                 "sort_order": int(row.sort_order or 0),
@@ -510,6 +511,7 @@ def import_inspirations_bundle(
                 "category": str(entry.get("category") or "general"),
                 "tags": entry.get("tags") if isinstance(entry.get("tags"), list) else [],
                 "credit_name": str(entry.get("credit_name") or ""),
+                "model": str(entry.get("model") or ""),
                 "credit_url": str(entry.get("credit_url") or ""),
                 "notes": str(entry.get("notes") or ""),
                 "sort_order": int(entry.get("sort_order") or 0),
@@ -552,16 +554,19 @@ def import_inspirations_bundle(
                     )
                     fills_prompt = bool(payload["prompt"].strip()) and not (existing_row.prompt or "").strip()
                     fills_notes = bool(payload["notes"].strip()) and not (existing_row.notes or "").strip()
-                    if not is_newer and not fills_prompt and not fills_notes:
+                    fills_model = bool(payload["model"].strip()) and not (existing_row.model or "").strip()
+                    if not is_newer and not fills_prompt and not fills_notes and not fills_model:
                         skipped.append({"id": existing_row.id, "title": existing_row.title, "reason": "local_newer_or_equal"})
                         continue
                     if not is_newer:
-                        # Only fill empty prompt/notes without clobbering newer local metadata.
+                        # Only fill empty prompt/notes/model without clobbering newer local metadata.
                         fill_patch: dict[str, Any] = {}
                         if fills_prompt:
                             fill_patch["prompt"] = payload["prompt"]
                         if fills_notes:
                             fill_patch["notes"] = payload["notes"]
+                        if fills_model:
+                            fill_patch["model"] = payload["model"]
                         _apply_validated_fields(existing_row, fill_patch, partial=True)
                     else:
                         _apply_validated_fields(existing_row, payload, partial=False)

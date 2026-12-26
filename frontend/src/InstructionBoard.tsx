@@ -4500,6 +4500,9 @@ function InspirationPickerModal({
                       ) : selectedItem.credit_name ? (
                         <span>{selectedItem.credit_name}</span>
                       ) : null}
+                      {selectedItem.model ? (
+                        <span>{`${t("Model: ", "模型：")}${selectedItem.model}`}</span>
+                      ) : null}
                     </div>
                   </div>
                   {mediaList.length > 1 ? (

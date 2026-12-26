@@ -70,6 +70,7 @@ type EditorState = {
   category: string;
   tagsText: string;
   credit_name: string;
+  model: string;
   credit_url: string;
   notes: string;
 };
@@ -86,6 +87,7 @@ function emptyEditor(defaultCategory = ""): EditorState {
     category: defaultCategory,
     tagsText: "",
     credit_name: "",
+    model: "",
     credit_url: "",
     notes: "",
   };
@@ -103,6 +105,7 @@ function itemToEditor(item: InspirationItem): EditorState {
     category: item.category,
     tagsText: item.tags.join(", "),
     credit_name: item.credit_name,
+    model: item.model ?? "",
     credit_url: item.credit_url,
     notes: item.notes,
   };
@@ -475,6 +478,7 @@ export function InspirationLibrary({
       category: editor.category.trim() || t("General", "未分类"),
       tags: parseTagsInput(editor.tagsText),
       credit_name: editor.credit_name.trim(),
+      model: editor.model.trim(),
       credit_url: editor.credit_url.trim(),
       notes: editor.notes.trim(),
     };
@@ -1111,6 +1115,14 @@ export function InspirationLibrary({
                             +{item.tags.length - 2}
                           </span>
                         )}
+                        {item.model && (
+                          <span
+                            className="inspiration-model-chip"
+                            title={`${t("Model: ", "模型：")}${item.model}`}
+                          >
+                            {item.model}
+                          </span>
+                        )}
                       </div>
                       <div className="inspiration-meta-row">
                         <div className="inspiration-credit">
@@ -1202,6 +1214,9 @@ export function InspirationLibrary({
                         <Dialog.Description className="inspiration-drawer-desc">
                           {lightboxItem.category}
                           {lightboxItem.credit_name ? ` · ${lightboxItem.credit_name}` : ""}
+                          {lightboxItem.model
+                            ? ` · ${t("Model: ", "模型：")}${lightboxItem.model}`
+                            : ""}
                           {lightboxMedia.length > 1
                             ? ` · ${lightboxIndex + 1} / ${lightboxMedia.length}`
                             : ""}
@@ -1377,6 +1392,9 @@ export function InspirationLibrary({
                                 ? `${t("Credit: ", "出处：")}${lightboxItem.credit_name}`
                                 : t("No credit noted", "未标注出处")}
                             </span>
+                          )}
+                          {lightboxItem.model && (
+                            <span>{`${t("Model: ", "模型：")}${lightboxItem.model}`}</span>
                           )}
                         </div>
 
@@ -1758,6 +1776,20 @@ export function InspirationLibrary({
                               )
                             }
                             placeholder={t("e.g. @studio / Midjourney", "例如：@摄影师 / 网站名称")}
+                          />
+                        </Field>
+
+                        <Field label={t("Model (optional)", "生成模型（可选）")}>
+                          <input
+                            type="text"
+                            maxLength={160}
+                            value={editor.model}
+                            onChange={(event) =>
+                              setEditor((prev) =>
+                                prev ? { ...prev, model: event.target.value } : prev,
+                              )
+                            }
+                            placeholder={t("e.g. Midjourney v6 / Flux / Sora", "例如 Midjourney v6 / Flux / Sora")}
                           />
                         </Field>
 

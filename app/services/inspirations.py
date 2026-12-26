@@ -219,6 +219,7 @@ def serialize_inspiration(row: InspirationItem) -> dict[str, Any]:
         "category": row.category,
         "tags": list(row.tags or []),
         "credit_name": row.credit_name,
+        "model": row.model or "",
         "credit_url": row.credit_url,
         "notes": row.notes,
         "sort_order": row.sort_order,
@@ -259,6 +260,7 @@ def ensure_default_inspirations(db: Session) -> None:
                 category=seed["category"],
                 tags=list(seed["tags"]),
                 credit_name=seed["credit_name"],
+                model=seed.get("model", ""),
                 credit_url=seed["credit_url"],
                 notes=seed["notes"],
                 sort_order=seed["sort_order"],
@@ -355,6 +357,7 @@ def list_inspirations(
                     row.prompt,
                     row.category,
                     row.credit_name,
+                    row.model or "",
                     row.notes,
                     " ".join(str(tag) for tag in (row.tags or [])),
                 ]
@@ -379,6 +382,8 @@ def _apply_validated_fields(row: InspirationItem, payload: dict[str, Any], *, pa
         if not title:
             raise InspirationValidationError("title is required")
         row.title = title[:160]
+    if not partial or "model" in payload:
+        row.model = str(payload.get("model") or "").strip()[:160]
 
     has_media_items = "media_items" in payload and payload["media_items"] is not None
     if has_media_items:
@@ -546,6 +551,7 @@ def reset_default_inspirations(db: Session) -> dict[str, Any]:
         row.category = seed["category"]
         row.tags = list(seed["tags"])
         row.credit_name = seed["credit_name"]
+        row.model = seed.get("model", "")
         row.credit_url = seed["credit_url"]
         row.notes = seed["notes"]
         row.sort_order = seed["sort_order"]
