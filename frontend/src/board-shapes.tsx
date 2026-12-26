@@ -90,6 +90,7 @@ import {
   inferBriefMediaHue,
   nodeVisualCssVars,
 } from "./board-visual";
+import { CameraLightingStage } from "./components/CameraLightingVisual";
 
 export const ASSET_SHAPE = "board-asset" as const;
 export const REGION_SHAPE = "board-region" as const;
@@ -610,7 +611,7 @@ function BriefCardContent({
     const bodyOverflow = Math.max(0, bodyEl.scrollHeight - bodyEl.clientHeight);
     const overflow = Math.max(notesOverflow, bodyOverflow);
     if (overflow > 2) {
-      const targetH = Math.min(960, Math.ceil(shape.props.h + overflow + 6));
+      const targetH = Math.min(1320, Math.ceil(shape.props.h + overflow + 6));
       if (targetH > shape.props.h + 2) {
         editor.updateShape({
           id: shape.id,
@@ -1151,6 +1152,11 @@ function BriefCardContent({
 
               return (
                 <>
+                  <CameraLightingStage
+                    state={st}
+                    zh={zh}
+                    onApplyPatch={(patch) => updateCameraLighting(patch)}
+                  />
                   <div className="board-cam-top-grid">
                     <div className="board-cam-dial-col">
                       <div
@@ -1311,6 +1317,13 @@ function BriefCardContent({
                           aria-pressed={st.colorTemp === opt.key}
                           onClick={() => updateCameraLighting({ colorTemp: opt.key })}
                         >
+                          <span
+                            className="board-cam-temp-dot"
+                            style={{
+                              background: `linear-gradient(135deg, ${opt.keyColor} 0%, ${opt.ambientColor} 100%)`,
+                            }}
+                            aria-hidden="true"
+                          />
                           {zh ? opt.shortZh : opt.shortEn}
                         </button>
                       ))}
