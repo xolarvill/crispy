@@ -14,6 +14,8 @@ import {
 } from "react";
 import {
   createShapeId,
+  DefaultColorStyle,
+  DefaultDashStyle,
   renderPlaintextFromRichText,
   Tldraw,
   useValue,
@@ -21,6 +23,11 @@ import {
   type TLShape,
   type TLShapeId,
 } from "tldraw";
+import {
+  inferBriefMediaHue,
+  paletteForNode,
+  TURN_LEGEND_STEPS,
+} from "./board-visual";
 import "tldraw/tldraw.css";
 import {
   AlignHorizontalSpaceAround,
@@ -110,6 +117,7 @@ import {
   STAGE_SHAPE,
   boardShapeUtils,
   boardTools,
+  metaOf,
 } from "./board-shapes";
 import { loadScene, readScene } from "./board-mapping";
 import {
@@ -2718,6 +2726,19 @@ export function InstructionBoard({
                             props.caption?.trim() ||
                             props.uri.split(/[\\/]/).pop() ||
                             t(`Asset ${idx + 1}`, `素材 ${idx + 1}`);
+                          const isVideoAsset =
+                            props.mediaKind === "video" || isVideoUri(props.uri);
+                          const assetMeta = metaOf(shape);
+                          const assetHue = isVideoAsset ? "video" : "image";
+                          const assetTurn =
+                            typeof assetMeta.generationTurn === "number"
+                              ? assetMeta.generationTurn
+                              : null;
+                          const assetPalette = paletteForNode(
+                            assetHue,
+                            assetMeta.createdBy,
+                            assetTurn,
+                          );
                           return (
                             <button
                               key={shape.id}
@@ -2729,13 +2750,16 @@ export function InstructionBoard({
                               }}
                             >
                               <span className="board-outline-thumb">
-                                {props.mediaKind === "video" || isVideoUri(props.uri) ? (
+                                {isVideoAsset ? (
                                   <Video size={13} />
                                 ) : (
                                   <img src={mediaUrl(props.uri)} alt={displayLabel} loading="lazy" />
                                 )}
                               </span>
-                              <span className="board-outline-mark">
+                              <span
+                                className="board-outline-mark"
+                                style={{ background: assetPalette.badge }}
+                              >
                                 {circledMark(props.mark)}
                               </span>
                               <span className="board-outline-meta">
@@ -2746,6 +2770,18 @@ export function InstructionBoard({
                                   </small>
                                 ) : null}
                               </span>
+                              {assetTurn && assetTurn >= 1 ? (
+                                <span
+                                  className="board-turn-badge"
+                                  style={{
+                                    background: assetPalette.tint,
+                                    color: assetPalette.ink,
+                                    borderColor: assetPalette.border,
+                                  }}
+                                >
+                                  {`T${assetTurn}`}
+                                </span>
+                              ) : null}
                             </button>
                           );
                         })}
@@ -3210,6 +3246,35 @@ export function InstructionBoard({
                 </span>
               </div>
             ) : null}
+            <details className="board-visual-legend">
+              <summary>{t("Visual key", "图例")}</summary>
+              <div className="board-visual-legend-body">
+                <div className="board-legend-row">
+                  <span className="board-legend-chip is-image">{t("Image", "图片")}</span>
+                  <span className="board-legend-chip is-text">{t("Text", "文字")}</span>
+                  <span className="board-legend-chip is-video">{t("Video", "视频")}</span>
+                </div>
+                <div className="board-legend-row">
+                  <span className="board-legend-stroke is-solid">{t("Human", "人工")}</span>
+                  <span className="board-legend-stroke is-dotted">{t("Agent", "AI")}</span>
+                </div>
+                <div className="board-legend-row board-legend-turns">
+                  {TURN_LEGEND_STEPS.map((step) => {
+                    const p = paletteForNode(step.hue, "agent:legend", step.turn);
+                    return (
+                      <span
+                        key={step.label}
+                        className="board-legend-turn"
+                        style={{ background: p.badge }}
+                        title={t(`Turn ${step.turn}`, `第 ${step.turn} 轮`)}
+                      >
+                        {step.label}
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
+            </details>
           </div>
         </div>
 
@@ -3938,6 +4003,20 @@ function QuickConnect({
       const target = findTarget(event);
       if (target) {
         const drop = toPage(event);
+        const sourceShape = editor.getShape(current.sourceId);
+        let arrowHue: "image" | "text" | "video" = "image";
+        if (sourceShape?.type === ASSET_SHAPE) {
+          arrowHue =
+            (sourceShape.props as { mediaKind?: string }).mediaKind === "video"
+              ? "video"
+              : "image";
+        } else if (sourceShape?.type === BRIEF_SHAPE) {
+          const bp = sourceShape.props as { section: string; fieldsJson?: string };
+          arrowHue = inferBriefMediaHue(bp.section, bp.fieldsJson);
+        } else if (sourceShape?.type === "note" || sourceShape?.type === "text") {
+          arrowHue = "text";
+        }
+        const arrowColor = paletteForNode(arrowHue, "human", null).tldraw;
         const arrowId = createShapeId();
         editor.run(() => {
           editor.createShape({
@@ -3951,6 +4030,8 @@ function QuickConnect({
                 x: drop.x - current.startPage.x,
                 y: drop.y - current.startPage.y,
               },
+              color: arrowColor as never,
+              dash: "solid" as never,
             },
           });
           editor.createBindings([
@@ -4214,7 +4295,14 @@ function BoardToolbar({
             className={`board-tool${active ? " is-active" : ""}`}
             aria-pressed={active}
             title={t(entry.label[0], entry.label[1])}
-            onClick={() => editor.setCurrentTool(entry.id)}
+            onClick={() => {
+              if (entry.id === "note" || entry.id === "text") {
+                editor.setStyleForNextShapes(DefaultColorStyle, "orange");
+              } else if (entry.id === "draw" || entry.id === "arrow") {
+                editor.setStyleForNextShapes(DefaultDashStyle, "solid");
+              }
+              editor.setCurrentTool(entry.id);
+            }}
           >
             <Icon size={16} />
           </button>

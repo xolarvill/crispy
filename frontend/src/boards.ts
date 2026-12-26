@@ -33,6 +33,8 @@ type BoardNodeBase = {
   y: number;
   /** "human" or "agent:<name>"; omitted means the operator wrote it. */
   created_by?: string;
+  /** Optional monotonic generation round stamped by agent sessions (1, 2, 3...). */
+  generation_turn?: number | null;
 };
 
 export type BoardAssetItem = BoardNodeBase & {
@@ -121,6 +123,7 @@ export type BoardLink = {
   port?: string;
   dataType?: string | null;
   created_by?: string;
+  generation_turn?: number | null;
 };
 
 export type BoardScene = {
