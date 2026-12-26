@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import base64
 import binascii
+from concurrent.futures import ThreadPoolExecutor
 import io
 import re
+import time
 import uuid
 from pathlib import Path
 from typing import Any
@@ -17,6 +19,15 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.data.models import InspirationItem
+from app.services.inspiration_import import (
+    MAX_BATCH_ITEMS,
+    RequestPacer,
+    _RETRYABLE_STATUS_CODES,
+    _retry_delay_seconds,
+    canonicalize_inspiration_url,
+    load_existing_canonical_urls,
+    resolve_x_post,
+)
 
 ALLOWED_MEDIA_TYPES = ("image", "video")
 ALLOWED_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".avif"}
@@ -87,7 +98,10 @@ def _validate_url(value: str | None, *, field_name: str) -> str:
             raise InspirationValidationError(f"{field_name} must be a valid http(s) URL")
         return cleaned
     if scheme:
-        raise InspirationValidationError(f"{field_name} uses an unsupported URL scheme")
+        # Allow Windows drive-letter paths (e.g. C:\...) to fall through to assets_dir check.
+        is_windows_drive = len(scheme) == 1 and cleaned[1:2] == ":" and cleaned[2:3] in ("\\", "/")
+        if not is_windows_drive:
+            raise InspirationValidationError(f"{field_name} uses an unsupported URL scheme")
     if cleaned.startswith("//"):
         raise InspirationValidationError(f"{field_name} cannot use protocol-relative URLs")
     if cleaned.startswith("/"):
@@ -625,6 +639,60 @@ def _resolve_ext_for_remote_media(
     return None
 
 
+def _stream_remote_media(
+    client: httpx.Client,
+    url: str,
+    *,
+    pacer: RequestPacer | None = None,
+    max_retries: int = 2,
+    retry_base_delay: float = 1.0,
+) -> tuple[bytes | None, str, str | None]:
+    """Stream remote HTTP(S) media with pacing and retry/backoff on 429/5xx."""
+    attempts = max(0, int(max_retries)) + 1
+    last_warning: str | None = None
+    for attempt in range(attempts):
+        if pacer is not None:
+            pacer.wait()
+        try:
+            with client.stream("GET", url) as resp:
+                if resp.status_code in _RETRYABLE_STATUS_CODES and attempt + 1 < attempts:
+                    wait_for = _retry_delay_seconds(resp, attempt, base_delay=retry_base_delay)
+                    last_warning = f"HTTP {resp.status_code}"
+                    time.sleep(wait_for)
+                    continue
+                resp.raise_for_status()
+                content_type = (resp.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
+                if content_type.startswith("text/") or content_type == "application/json":
+                    return (
+                        None,
+                        content_type,
+                        (
+                            f"Remote URL returned non-media content ({content_type}); "
+                            "kept original URL. Pass the direct image/video URL in media_url "
+                            "and the post URL in credit_url."
+                        ),
+                    )
+                chunks: list[bytes] = []
+                total = 0
+                for chunk in resp.iter_bytes():
+                    total += len(chunk)
+                    if total > MAX_UPLOAD_BYTES:
+                        return (
+                            None,
+                            content_type,
+                            "Remote media exceeded the 50 MB limit; kept remote URL.",
+                        )
+                    chunks.append(chunk)
+                return b"".join(chunks), content_type, None
+        except httpx.HTTPError as exc:
+            last_warning = f"Failed to download remote media ({exc}); kept remote URL."
+            if attempt + 1 < attempts:
+                time.sleep(_retry_delay_seconds(None, attempt, base_delay=retry_base_delay))
+                continue
+            return None, "", last_warning
+    return None, "", last_warning or "Failed to download remote media; kept remote URL."
+
+
 def ingest_inspiration_media(
     *,
     local_path: str | None = None,
@@ -633,6 +701,10 @@ def ingest_inspiration_media(
     media_type: str | None = None,
     download_media: bool = True,
     root: Path | None = None,
+    client: httpx.Client | None = None,
+    pacer: RequestPacer | None = None,
+    max_retries: int = 2,
+    retry_base_delay: float = 1.0,
 ) -> dict[str, Any]:
     """Resolve and optionally persist local, data-URI, or remote HTTP media for an inspiration item."""
     clean_local = (local_path or "").strip()
@@ -706,38 +778,34 @@ def ingest_inspiration_media(
         inferred_type = _infer_media_type_from_url(validated_url, explicit_type)
         if validated_url.lower().startswith(("http://", "https://")) and download_media:
             try:
-                chunks: list[bytes] = []
-                total = 0
-                with httpx.Client(
-                    timeout=20.0,
-                    follow_redirects=True,
-                    headers={"User-Agent": "crispy-workbench-mcp/0.1"},
-                ) as client:
-                    with client.stream("GET", validated_url) as resp:
-                        resp.raise_for_status()
-                        content_type = (resp.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
-                        if content_type.startswith("text/") or content_type == "application/json":
-                            return {
-                                "media_url": validated_url,
-                                "media_type": inferred_type,
-                                "media_downloaded": False,
-                                "download_warning": (
-                                    f"Remote URL returned non-media content ({content_type}); "
-                                    "kept original URL. Pass the direct image/video URL in media_url "
-                                    "and the post URL in credit_url."
-                                ),
-                            }
-                        for chunk in resp.iter_bytes():
-                            total += len(chunk)
-                            if total > MAX_UPLOAD_BYTES:
-                                return {
-                                    "media_url": validated_url,
-                                    "media_type": inferred_type,
-                                    "media_downloaded": False,
-                                    "download_warning": "Remote media exceeded the 50 MB limit; kept remote URL.",
-                                }
-                            chunks.append(chunk)
-                raw = b"".join(chunks)
+                if client is not None:
+                    raw, content_type, stream_warning = _stream_remote_media(
+                        client,
+                        validated_url,
+                        pacer=pacer,
+                        max_retries=max_retries,
+                        retry_base_delay=retry_base_delay,
+                    )
+                else:
+                    with httpx.Client(
+                        timeout=20.0,
+                        follow_redirects=True,
+                        headers={"User-Agent": "crispy-workbench-mcp/0.1"},
+                    ) as owned_client:
+                        raw, content_type, stream_warning = _stream_remote_media(
+                            owned_client,
+                            validated_url,
+                            pacer=pacer,
+                            max_retries=max_retries,
+                            retry_base_delay=retry_base_delay,
+                        )
+                if raw is None:
+                    return {
+                        "media_url": validated_url,
+                        "media_type": inferred_type,
+                        "media_downloaded": False,
+                        "download_warning": stream_warning,
+                    }
                 ext = _resolve_ext_for_remote_media(
                     content_type=content_type,
                     url=validated_url,
@@ -783,4 +851,391 @@ def ingest_inspiration_media(
         "media_type": explicit_type or "image",
         "media_downloaded": False,
         "download_warning": None,
+    }
+
+
+def _unlink_saved_files(paths: list[str]) -> None:
+    inspirations_dir = (get_settings().assets_dir / "inspirations").resolve()
+    for raw_path in dict.fromkeys(paths):
+        cleaned = (raw_path or "").strip()
+        if not cleaned or cleaned.startswith(("http://", "https://", "data:", "blob:")):
+            continue
+        candidate = Path(cleaned).expanduser()
+        resolved = candidate.resolve() if candidate.is_absolute() else (Path.cwd() / candidate).resolve()
+        if resolved.is_relative_to(inspirations_dir) and resolved.is_file():
+            resolved.unlink(missing_ok=True)
+
+
+def _ingest_single_item_media(
+    payload: dict[str, Any],
+    *,
+    default_download_media: bool,
+    root: Path | None,
+    client: httpx.Client,
+    pacer: RequestPacer,
+    max_retries: int,
+) -> tuple[dict[str, Any], bool, list[str], list[str]]:
+    """Ingest media entries for one batch item. Returns (normalized_fields, any_downloaded, warnings, saved_paths)."""
+    item_download = (
+        bool(payload["download_media"])
+        if payload.get("download_media") is not None
+        else default_download_media
+    )
+    raw_media_items = payload.get("media_items")
+    has_single = any(
+        payload.get(k) not in (None, "")
+        for k in ("local_path", "data_uri", "media_url", "poster_local_path", "poster_url")
+    )
+    saved_paths: list[str] = []
+    warnings: list[str] = []
+    any_downloaded = False
+
+    if raw_media_items is not None:
+        if has_single:
+            raise InspirationValidationError(
+                "Provide either media_items or top-level media_url/local_path/data_uri, not both"
+            )
+        ingested_list: list[dict[str, str]] = []
+        for entry in raw_media_items:
+            if not isinstance(entry, dict):
+                raise InspirationValidationError("Each media_items entry must be an object")
+            if not (entry.get("local_path") or entry.get("data_uri") or entry.get("media_url")):
+                raise InspirationValidationError(
+                    "Each media_items entry must provide local_path, data_uri, or media_url"
+                )
+            ingested = ingest_inspiration_media(
+                local_path=entry.get("local_path"),
+                data_uri=entry.get("data_uri"),
+                media_url=entry.get("media_url"),
+                media_type=entry.get("media_type"),
+                download_media=item_download,
+                root=root,
+                client=client,
+                pacer=pacer,
+                max_retries=max_retries,
+            )
+            if ingested["media_downloaded"]:
+                any_downloaded = True
+                saved_paths.append(ingested["media_url"])
+            poster_ingested = (
+                ingest_inspiration_media(
+                    local_path=entry.get("poster_local_path"),
+                    media_url=entry.get("poster_url"),
+                    media_type="image",
+                    download_media=item_download,
+                    root=root,
+                    client=client,
+                    pacer=pacer,
+                    max_retries=max_retries,
+                )
+                if (entry.get("poster_local_path") or entry.get("poster_url"))
+                else {"media_url": "", "media_downloaded": False, "download_warning": None}
+            )
+            if poster_ingested.get("media_downloaded"):
+                saved_paths.append(poster_ingested["media_url"])
+            for warn in (ingested.get("download_warning"), poster_ingested.get("download_warning")):
+                if warn:
+                    warnings.append(str(warn))
+            ingested_list.append(
+                {
+                    "media_type": ingested["media_type"],
+                    "media_url": ingested["media_url"],
+                    "poster_url": poster_ingested["media_url"],
+                }
+            )
+        primary_type = (
+            ingested_list[0]["media_type"]
+            if ingested_list
+            else (str(payload.get("media_type") or "image").strip().lower() or "image")
+        )
+        primary_url = ingested_list[0]["media_url"] if ingested_list else ""
+        primary_poster = ingested_list[0]["poster_url"] if ingested_list else ""
+        return (
+            {
+                "media_type": primary_type,
+                "media_url": primary_url,
+                "poster_url": primary_poster,
+                "media_items": ingested_list,
+            },
+            any_downloaded,
+            warnings,
+            saved_paths,
+        )
+
+    ingested = ingest_inspiration_media(
+        local_path=payload.get("local_path"),
+        data_uri=payload.get("data_uri"),
+        media_url=payload.get("media_url"),
+        media_type=payload.get("media_type"),
+        download_media=item_download,
+        root=root,
+        client=client,
+        pacer=pacer,
+        max_retries=max_retries,
+    )
+    if ingested["media_downloaded"]:
+        any_downloaded = True
+        saved_paths.append(ingested["media_url"])
+    poster_ingested = (
+        ingest_inspiration_media(
+            local_path=payload.get("poster_local_path"),
+            media_url=payload.get("poster_url"),
+            media_type="image",
+            download_media=item_download,
+            root=root,
+            client=client,
+            pacer=pacer,
+            max_retries=max_retries,
+        )
+        if (payload.get("poster_local_path") or payload.get("poster_url"))
+        else {"media_url": "", "media_downloaded": False, "download_warning": None}
+    )
+    if poster_ingested.get("media_downloaded"):
+        saved_paths.append(poster_ingested["media_url"])
+    for warn in (ingested.get("download_warning"), poster_ingested.get("download_warning")):
+        if warn:
+            warnings.append(str(warn))
+    primary_type = ingested["media_type"]
+    primary_url = ingested["media_url"]
+    primary_poster = poster_ingested["media_url"]
+    media_items_list = (
+        [{"media_type": primary_type, "media_url": primary_url, "poster_url": primary_poster}]
+        if primary_url
+        else []
+    )
+    return (
+        {
+            "media_type": primary_type,
+            "media_url": primary_url,
+            "poster_url": primary_poster,
+            "media_items": media_items_list,
+        },
+        any_downloaded,
+        warnings,
+        saved_paths,
+    )
+
+
+def batch_create_inspirations(
+    db: Session,
+    items: list[dict[str, Any]],
+    *,
+    download_media: bool = True,
+    skip_duplicates: bool = True,
+    continue_on_error: bool = True,
+    concurrency: int = 3,
+    request_delay_ms: int = 200,
+    max_retries: int = 2,
+    root: Path | None = None,
+) -> dict[str, Any]:
+    """Batch-create inspirations with optional URL resolution, dedup, pooled downloads, and single commit."""
+    if not items:
+        raise InspirationValidationError("items must contain at least 1 entry")
+    if len(items) > MAX_BATCH_ITEMS:
+        raise InspirationValidationError(f"items exceeds maximum batch size of {MAX_BATCH_ITEMS}")
+
+    existing_by_canonical = load_existing_canonical_urls(db) if skip_duplicates else {}
+    seen_in_batch: set[str] = set()
+    pacer = RequestPacer(delay_seconds=max(0, request_delay_ms) / 1000.0)
+    workers = max(1, min(int(concurrency), 8))
+    limits = httpx.Limits(max_connections=16, max_keepalive_connections=8)
+    headers = {"User-Agent": "crispy-workbench-mcp/0.1"}
+
+    skipped: list[dict[str, Any]] = []
+    errors: list[dict[str, Any]] = []
+    warnings: list[dict[str, Any]] = []
+    all_saved_paths: list[str] = []
+
+    def _abort_or_record(index: int, message: str, *, item_ref: str = "") -> None:
+        errors.append({"index": index, "ref": item_ref, "error": message})
+        if not continue_on_error:
+            _unlink_saved_files(all_saved_paths)
+            raise InspirationValidationError(f"Batch item {index} failed: {message}")
+
+    def _prepare_item(http_client: httpx.Client, index: int, raw: dict[str, Any]) -> tuple[int, dict[str, Any] | None, str | None]:
+        payload = dict(raw or {})
+        source_url = str(payload.get("source_url") or "").strip()
+        explicit_credit_url = str(payload.get("credit_url") or "").strip()
+        ref = source_url or explicit_credit_url or str(payload.get("title") or f"item#{index}")
+
+        has_explicit_media = payload.get("media_items") is not None or any(
+            payload.get(k) not in (None, "") for k in ("media_url", "local_path", "data_uri")
+        )
+        has_title = bool(str(payload.get("title") or "").strip())
+
+        if source_url and (not has_explicit_media or not has_title):
+            try:
+                resolved = resolve_x_post(
+                    source_url,
+                    client=http_client,
+                    pacer=pacer,
+                    max_retries=max_retries,
+                )
+            except Exception as exc:
+                return index, None, f"Failed to resolve source_url '{source_url}': {exc}"
+            if not explicit_credit_url:
+                payload["credit_url"] = resolved.get("canonical_url") or canonicalize_inspiration_url(source_url)
+            if not str(payload.get("credit_name") or "").strip():
+                payload["credit_name"] = resolved.get("credit_name") or ""
+            if not has_title:
+                payload["title"] = resolved.get("suggested_title") or "X post"
+            if not has_explicit_media and resolved.get("media_items"):
+                payload["media_items"] = list(resolved["media_items"])
+            if not str(payload.get("notes") or "").strip() and resolved.get("text"):
+                payload["notes"] = str(resolved["text"])[:2000]
+        elif source_url and not explicit_credit_url:
+            payload["credit_url"] = canonicalize_inspiration_url(source_url)
+
+        payload["_ref"] = ref
+        return index, payload, None
+
+    with httpx.Client(timeout=25.0, follow_redirects=True, limits=limits, headers=headers) as http_client:
+        # Phase 1: resolve source_url metadata where needed (preserving order).
+        # Check dedup before calling resolve_x_post when canonical source/credit URL already exists.
+        to_resolve: list[tuple[int, dict[str, Any]]] = []
+        prepared_map: dict[int, dict[str, Any]] = {}
+        for idx, raw in enumerate(items):
+            if not isinstance(raw, dict):
+                _abort_or_record(idx, "Each item must be an object")
+                continue
+            source_url = str(raw.get("source_url") or "").strip()
+            credit_url = str(raw.get("credit_url") or "").strip()
+            pre_canon = canonicalize_inspiration_url(credit_url or source_url)
+            if skip_duplicates and pre_canon:
+                existing_id = existing_by_canonical.get(pre_canon)
+                if existing_id is not None:
+                    skipped.append(
+                        {
+                            "index": idx,
+                            "reason": "duplicate_existing",
+                            "canonical_url": pre_canon,
+                            "existing_item_id": existing_id,
+                        }
+                    )
+                    continue
+                if pre_canon in seen_in_batch:
+                    skipped.append(
+                        {
+                            "index": idx,
+                            "reason": "duplicate_in_batch",
+                            "canonical_url": pre_canon,
+                            "existing_item_id": None,
+                        }
+                    )
+                    continue
+            to_resolve.append((idx, raw))
+
+        if to_resolve:
+            resolve_workers = min(workers, 4, len(to_resolve))
+            if resolve_workers <= 1:
+                resolve_results = [_prepare_item(http_client, idx, raw) for idx, raw in to_resolve]
+            else:
+                with ThreadPoolExecutor(max_workers=resolve_workers) as pool:
+                    resolve_results = list(
+                        pool.map(lambda pair: _prepare_item(http_client, pair[0], pair[1]), to_resolve)
+                    )
+            for idx, payload, err in resolve_results:
+                if err or payload is None:
+                    _abort_or_record(idx, err or "Failed to prepare item")
+                    continue
+                canon = canonicalize_inspiration_url(payload.get("credit_url"))
+                if skip_duplicates and canon:
+                    existing_id = existing_by_canonical.get(canon)
+                    if existing_id is not None:
+                        skipped.append(
+                            {
+                                "index": idx,
+                                "reason": "duplicate_existing",
+                                "canonical_url": canon,
+                                "existing_item_id": existing_id,
+                            }
+                        )
+                        continue
+                    if canon in seen_in_batch:
+                        skipped.append(
+                            {
+                                "index": idx,
+                                "reason": "duplicate_in_batch",
+                                "canonical_url": canon,
+                                "existing_item_id": None,
+                            }
+                        )
+                        continue
+                    seen_in_batch.add(canon)
+                prepared_map[idx] = payload
+
+        # Phase 2: validate core metadata before downloading and ingest media concurrently.
+        work_items: list[tuple[int, dict[str, Any]]] = sorted(prepared_map.items(), key=lambda kv: kv[0])
+
+        def _ingest_one(pair: tuple[int, dict[str, Any]]) -> tuple[int, dict[str, Any] | None, bool, list[str], list[str], str | None]:
+            idx, payload = pair
+            try:
+                title = str(payload.get("title") or "").strip()
+                if not title:
+                    raise InspirationValidationError("title is required (or provide a resolvable source_url)")
+                media_fields, any_dl, item_warnings, saved_paths = _ingest_single_item_media(
+                    payload,
+                    default_download_media=download_media,
+                    root=root,
+                    client=http_client,
+                    pacer=pacer,
+                    max_retries=max_retries,
+                )
+                merged = {**payload, **media_fields, "title": title}
+                return idx, merged, any_dl, item_warnings, saved_paths, None
+            except Exception as exc:
+                return idx, None, False, [], [], str(exc)
+
+        ingested_results: list[tuple[int, dict[str, Any] | None, bool, list[str], list[str], str | None]]
+        if work_items:
+            dl_workers = min(workers, len(work_items))
+            if dl_workers <= 1:
+                ingested_results = [_ingest_one(pair) for pair in work_items]
+            else:
+                with ThreadPoolExecutor(max_workers=dl_workers) as pool:
+                    ingested_results = list(pool.map(_ingest_one, work_items))
+        else:
+            ingested_results = []
+
+    # Phase 3: validate ORM rows and commit once.
+    rows_to_insert: list[InspirationItem] = []
+    media_downloaded_count = 0
+    for idx, merged, any_dl, item_warnings, saved_paths, err in ingested_results:
+        all_saved_paths.extend(saved_paths)
+        if err or merged is None:
+            _unlink_saved_files(saved_paths)
+            _abort_or_record(idx, err or "Failed to ingest item", item_ref=str(prepared_map[idx].get("_ref") or ""))
+            continue
+        row = InspirationItem(seed_key=None, is_hidden=False, is_customized=False)
+        try:
+            _apply_validated_fields(row, merged, partial=False)
+        except (InspirationValidationError, ValueError) as exc:
+            _unlink_saved_files(saved_paths)
+            _abort_or_record(idx, str(exc), item_ref=str(merged.get("_ref") or ""))
+            continue
+        rows_to_insert.append(row)
+        if any_dl:
+            media_downloaded_count += 1
+        for warn in item_warnings:
+            warnings.append({"index": idx, "ref": str(merged.get("_ref") or ""), "warning": warn})
+
+    if rows_to_insert:
+        db.add_all(rows_to_insert)
+        db.commit()
+        for row in rows_to_insert:
+            db.refresh(row)
+
+    created = [serialize_inspiration(row) for row in rows_to_insert]
+    return {
+        "created": created,
+        "skipped": skipped,
+        "errors": errors,
+        "warnings": warnings,
+        "summary": {
+            "requested": len(items),
+            "created_count": len(created),
+            "skipped_count": len(skipped),
+            "error_count": len(errors),
+            "media_downloaded_count": media_downloaded_count,
+        },
     }

@@ -81,8 +81,20 @@ from app.services.dimension_cards import (  # noqa: E402
     update_reusable_asset,
     upsert_dimension_card,
 )
+from app.services.inspiration_import import (  # noqa: E402
+    MAX_BATCH_ITEMS,
+    resolve_social_urls,
+)
+from app.services.inspiration_sync import (  # noqa: E402
+    export_inspirations_bundle,
+    export_inspirations_zip,
+    import_inspirations_bundle,
+    import_inspirations_zip,
+    sync_inspirations_folder,
+)
 from app.services.inspirations import (  # noqa: E402
     InspirationValidationError,
+    batch_create_inspirations,
     create_inspiration,
     delete_inspiration,
     ingest_inspiration_media,
@@ -144,10 +156,12 @@ SERVER_INSTRUCTIONS = (
     "(or unassigned), claim with claim_generation_request, and pass fulfills_request_id when "
     "submitting the replacement artifact.\n"
     "Inspiration library (social post saver) rule:\n"
-    "8. When asked to archive a social media post or creative reference into Crispy's inspiration library, "
-    "optionally call list_inspirations first to inspect existing categories/tags, then call save_inspiration "
-    "with title, optional prompt, direct media_url (or local_path/data_uri) or media_items, credit_name, "
-    "model (generation model), credit_url, category, tags, and notes.\n"
+    "8. When asked to archive social media posts or creative references into Crispy's inspiration library, "
+    "optionally call list_inspirations first to inspect existing categories/tags. For multiple URLs, use "
+    "resolve_social_urls (paced, fxtwitter/vxtwitter fallback, dedup check) and batch_save_inspirations "
+    "(pooled downloads, dedup, single commit, optional source_url auto-resolve). For single items, call "
+    "save_inspiration with title, optional prompt, direct media_url (or local_path/data_uri) or media_items, "
+    "credit_name, model (generation model), credit_url, category, tags, and notes.\n"
     "Shop project isolation rule:\n"
     "9. Local shop context, research, drafts, and deliverables live under git-ignored projects/<id>/ folders "
     "(modeled after projects/example/). Call list_projects / select_project / init_project to inspect or "
@@ -540,6 +554,103 @@ class DeleteInspirationArgs(_McpArgs):
     item_id: str = Field(min_length=1, description="Inspiration item ID to delete (or hide if seeded default).")
 
 
+class ResolveSocialUrlsArgs(_McpArgs):
+    urls: list[str] = Field(
+        min_length=1,
+        max_length=MAX_BATCH_ITEMS,
+        description="Social post URLs to resolve (currently X/Twitter status URLs).",
+    )
+    concurrency: int = Field(default=2, ge=1, le=4, description="Max concurrent resolver workers.")
+    request_delay_ms: int = Field(
+        default=600,
+        ge=0,
+        le=5000,
+        description="Minimum spacing between outbound requests in milliseconds to avoid 429 limits.",
+    )
+
+
+class BatchInspirationItemInput(_McpArgs):
+    source_url: str | None = Field(
+        default=None,
+        max_length=1024,
+        description="Optional X/Twitter post URL to auto-resolve media, author, and fallback title/notes.",
+    )
+    title: str | None = Field(default=None, max_length=160, description="Short descriptive card title.")
+    prompt: str = Field(default="", max_length=32000, description="Optional reusable prompt text.")
+    media_url: str | None = Field(default=None, description="Direct HTTP(S) image/video URL or root-relative path.")
+    local_path: str | None = Field(default=None, description="Local file path to an image or video to archive.")
+    data_uri: str | None = Field(default=None, description="Base64 data URI (data:image/... or data:video/...).")
+    media_type: Literal["image", "video"] | None = Field(default=None)
+    poster_url: str | None = Field(default=None)
+    poster_local_path: str | None = Field(default=None)
+    media_items: list[McpMediaInput] | None = Field(default=None, max_length=20)
+    category: str = Field(default="general", min_length=1, max_length=64)
+    tags: list[str] = Field(default_factory=list, max_length=20)
+    credit_name: str = Field(default="", max_length=160)
+    model: str = Field(default="", max_length=160)
+    credit_url: str = Field(default="", max_length=1024)
+    notes: str = Field(default="", max_length=2000)
+    download_media: bool | None = Field(default=None)
+
+
+class BatchSaveInspirationsArgs(_McpArgs):
+    items: list[BatchInspirationItemInput] = Field(min_length=1, max_length=MAX_BATCH_ITEMS)
+    download_media: bool = Field(
+        default=True,
+        description="Download remote HTTP(S) media locally into Crispy assets with graceful fallback.",
+    )
+    skip_duplicates: bool = Field(
+        default=True,
+        description="Skip items whose canonical credit_url/source_url already exists in DB or earlier in the batch.",
+    )
+    continue_on_error: bool = Field(
+        default=True,
+        description="Record per-item errors and keep saving valid items instead of aborting the batch.",
+    )
+    concurrency: int = Field(default=3, ge=1, le=8, description="Max concurrent download/resolve workers.")
+    request_delay_ms: int = Field(
+        default=200,
+        ge=0,
+        le=5000,
+        description="Minimum spacing between outbound requests in milliseconds to avoid 429 limits.",
+    )
+    include_images: bool = Field(
+        default=False,
+        description="When true, attach up to 4 saved local images as ImageContent (false keeps batch responses fast).",
+    )
+
+
+class ExportInspirationsArgs(_McpArgs):
+    target_path: str = Field(min_length=1, max_length=1024, description="Destination folder or .zip archive path.")
+    merge_existing: bool = Field(
+        default=True,
+        description="For folder exports, merge with an existing manifest.json instead of overwriting other machines' items.",
+    )
+    category: str = Field(default="", description="Optional exact category filter.")
+    tags: list[str] = Field(default_factory=list, description="Optional tag filters.")
+    include_hidden: bool = Field(default=False, description="Include hidden default items.")
+
+
+class ImportInspirationsArgs(_McpArgs):
+    source_path: str = Field(min_length=1, max_length=1024, description="Source bundle folder or .zip archive path.")
+    conflict_strategy: Literal["update_newer", "skip", "overwrite"] = Field(
+        default="update_newer",
+        description="How to handle items matched by ID or canonical credit_url.",
+    )
+
+
+class SyncInspirationsFolderArgs(_McpArgs):
+    folder_path: str = Field(
+        min_length=1,
+        max_length=1024,
+        description="Shared folder path (e.g. Syncthing / iCloud / OneDrive / Dropbox).",
+    )
+    conflict_strategy: Literal["update_newer", "skip", "overwrite"] = Field(
+        default="update_newer",
+        description="Conflict strategy during the import phase.",
+    )
+
+
 class ListReusableAssetsArgs(_McpArgs):
     workspace_project_id: str = Field(default="", description="Optional shop project ID filter.")
     include_shared: bool = Field(default=True, description="Include shared workspace-wide assets.")
@@ -747,6 +858,36 @@ _WORKBENCH_SPECS: list[tuple[str, type[BaseModel], bool, str]] = [
         DeleteInspirationArgs,
         False,
         "Delete a custom Inspiration Library item (or soft-hide a seeded default item).",
+    ),
+    (
+        "resolve_social_urls",
+        ResolveSocialUrlsArgs,
+        True,
+        "Batch-resolve X/Twitter post URLs (fxtwitter with vxtwitter fallback, paced retries, canonical dedup check) without saving.",
+    ),
+    (
+        "batch_save_inspirations",
+        BatchSaveInspirationsArgs,
+        False,
+        "Batch-save up to 50 inspirations in one call with optional source_url auto-resolution, dedup, pooled downloads, and single DB commit.",
+    ),
+    (
+        "export_inspirations",
+        ExportInspirationsArgs,
+        False,
+        "Export the Inspiration Library to a portable folder or .zip bundle (manifest.json + content-addressed media/).",
+    ),
+    (
+        "import_inspirations",
+        ImportInspirationsArgs,
+        False,
+        "Import inspirations from a portable folder or .zip bundle idempotently (dedup by ID / canonical credit_url).",
+    ),
+    (
+        "sync_inspirations_folder",
+        SyncInspirationsFolderArgs,
+        False,
+        "Two-way sync inspirations with a shared folder (import then merge-export) for WAL-safe Windows/macOS sharing.",
     ),
     (
         "list_reusable_assets",
@@ -1600,6 +1741,117 @@ def call_tool(
             result = delete_inspiration(db, parsed.item_id.strip())
             if result is None:
                 return _error_result(f"inspiration item '{parsed.item_id}' not found")
+            return _ok_result({"ok": True, **result}, root=config.root)
+
+    if name == "resolve_social_urls":
+        parsed = ResolveSocialUrlsArgs.model_validate(raw_args)
+        with SessionLocal() as db:
+            try:
+                result = resolve_social_urls(
+                    db,
+                    parsed.urls,
+                    concurrency=parsed.concurrency,
+                    request_delay_ms=parsed.request_delay_ms,
+                )
+            except (InspirationValidationError, ValueError) as exc:
+                return _error_result(str(exc))
+            return _ok_result({"ok": True, **result}, root=config.root)
+
+    if name == "batch_save_inspirations":
+        parsed = BatchSaveInspirationsArgs.model_validate(raw_args)
+        with SessionLocal() as db:
+            try:
+                result = batch_create_inspirations(
+                    db,
+                    [item.model_dump() for item in parsed.items],
+                    download_media=parsed.download_media,
+                    skip_duplicates=parsed.skip_duplicates,
+                    continue_on_error=parsed.continue_on_error,
+                    concurrency=parsed.concurrency,
+                    request_delay_ms=parsed.request_delay_ms,
+                    root=config.root,
+                )
+            except (InspirationValidationError, ValueError) as exc:
+                db.rollback()
+                return _error_result(str(exc))
+            images: list[str] | None = None
+            if parsed.include_images:
+                collected: list[str] = []
+                for created_item in result.get("created") or []:
+                    for path in _local_image_paths_for_mcp(created_item) or []:
+                        collected.append(path)
+                        if len(collected) >= 4:
+                            break
+                    if len(collected) >= 4:
+                        break
+                images = collected or None
+            return _ok_result({"ok": True, **result}, images=images, root=config.root)
+
+    if name == "export_inspirations":
+        parsed = ExportInspirationsArgs.model_validate(raw_args)
+        target_path = Path(parsed.target_path)
+        with SessionLocal() as db:
+            try:
+                if target_path.suffix.lower() == ".zip":
+                    _, result = export_inspirations_zip(
+                        db,
+                        output_path=target_path,
+                        category=parsed.category or None,
+                        tags=parsed.tags or None,
+                        include_hidden=parsed.include_hidden,
+                        root=config.root,
+                    )
+                else:
+                    result = export_inspirations_bundle(
+                        db,
+                        target_path,
+                        category=parsed.category or None,
+                        tags=parsed.tags or None,
+                        include_hidden=parsed.include_hidden,
+                        merge_existing=parsed.merge_existing,
+                        root=config.root,
+                    )
+            except (InspirationValidationError, OSError, ValueError) as exc:
+                return _error_result(str(exc))
+            return _ok_result({"ok": True, **result}, root=config.root)
+
+    if name == "import_inspirations":
+        parsed = ImportInspirationsArgs.model_validate(raw_args)
+        source_path = Path(parsed.source_path)
+        with SessionLocal() as db:
+            try:
+                if source_path.suffix.lower() == ".zip":
+                    result = import_inspirations_zip(
+                        db,
+                        source_path,
+                        conflict_strategy=parsed.conflict_strategy,
+                        root=config.root,
+                    )
+                else:
+                    result = import_inspirations_bundle(
+                        db,
+                        source_path,
+                        conflict_strategy=parsed.conflict_strategy,
+                        root=config.root,
+                    )
+            except (InspirationValidationError, OSError, ValueError) as exc:
+                db.rollback()
+                return _error_result(str(exc))
+            return _ok_result({"ok": True, **result}, root=config.root)
+
+    if name == "sync_inspirations_folder":
+        parsed = SyncInspirationsFolderArgs.model_validate(raw_args)
+        with SessionLocal() as db:
+            try:
+                result = sync_inspirations_folder(
+                    db,
+                    Path(parsed.folder_path),
+                    conflict_strategy=parsed.conflict_strategy,
+                    root=config.root,
+                )
+            except (InspirationValidationError, OSError, ValueError) as exc:
+                db.rollback()
+                return _error_result(str(exc))
             return _ok_result({"ok": True, **result}, root=config.root)
 
     if name == "list_reusable_assets":

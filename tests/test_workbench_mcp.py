@@ -713,3 +713,214 @@ def test_workbench_harness_task_workflow_and_snapshot_handoff(
     )
     assert not done_res.isError
     assert _payload(done_res)["status"] == "needs_review"
+
+
+def test_workbench_mcp_batch_inspirations_and_social_resolve(
+    client, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from app.mcp.workbench import tool_definitions
+
+    assets_dir = tmp_path / "assets"
+    monkeypatch.setattr(get_settings(), "assets_dir", assets_dir)
+    png_payload = _png_bytes((40, 140, 180))
+
+    tool_names = {t.name for t in tool_definitions()}
+    assert {"resolve_social_urls", "batch_save_inspirations"}.issubset(tool_names)
+
+    class FakeJsonResp:
+        def __init__(self, status_code: int, payload: dict):
+            self.status_code = status_code
+            self.headers = {"content-type": "application/json"}
+            self._payload = payload
+
+        def json(self):
+            return self._payload
+
+    class FakeStreamResp:
+        def __init__(self, status_code: int, content_type: str, body: bytes):
+            self.status_code = status_code
+            self.headers = {"content-type": content_type}
+            self._body = body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise httpx.HTTPStatusError("err", request=None, response=None)  # type: ignore[arg-type]
+
+        def iter_bytes(self):
+            yield self._body
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def get(self, url: str):
+            if "api.fxtwitter.com/creator/status/555" in url:
+                return FakeJsonResp(
+                    200,
+                    {
+                        "tweet": {
+                            "id": "555",
+                            "text": "Warm ceramic editorial shot",
+                            "author": {"screen_name": "creator", "name": "Creator"},
+                            "media": {
+                                "all": [
+                                    {"type": "photo", "url": "https://pbs.twimg.com/media/555.png"}
+                                ]
+                            },
+                        }
+                    },
+                )
+            return FakeJsonResp(404, {})
+
+        def stream(self, method: str, url: str):
+            return FakeStreamResp(200, "image/png", png_payload)
+
+    monkeypatch.setattr(httpx, "Client", FakeClient)
+
+    cfg = WorkbenchMcpConfig(actor="antigravity", root=ROOT)
+    state: dict = {"run_id": None, "board_id": None}
+
+    resolved_res = call_tool(
+        cfg,
+        state,
+        "resolve_social_urls",
+        {
+            "urls": ["https://x.com/creator/status/555?s=20"],
+            "concurrency": 1,
+            "request_delay_ms": 0,
+        },
+    )
+    assert not resolved_res.isError
+    resolved_data = _payload(resolved_res)
+    assert resolved_data["summary"]["resolved_count"] == 1
+    assert resolved_data["items"][0]["canonical_url"] == "https://x.com/creator/status/555"
+    assert resolved_data["items"][0]["already_saved"] is False
+
+    local_img = tmp_path / "mcp_batch.png"
+    local_img.write_bytes(png_payload)
+
+    batch_res = call_tool(
+        cfg,
+        state,
+        "batch_save_inspirations",
+        {
+            "include_images": False,
+            "request_delay_ms": 0,
+            "concurrency": 1,
+            "items": [
+                {
+                    "source_url": "https://x.com/creator/status/555?s=20",
+                    "category": "editorial",
+                    "tags": ["ceramic"],
+                },
+                {
+                    "title": "Local MCP batch card",
+                    "local_path": str(local_img),
+                    "category": "studio",
+                },
+            ],
+        },
+    )
+    assert not batch_res.isError
+    assert not any(getattr(b, "type", None) == "image" for b in batch_res.content)
+    batch_data = _payload(batch_res)
+    assert batch_data["summary"]["created_count"] == 2
+    assert batch_data["summary"]["skipped_count"] == 0
+    assert batch_data["summary"]["media_downloaded_count"] == 2
+
+    # Repeat call skips the duplicate X source_url
+    dup_res = call_tool(
+        cfg,
+        state,
+        "batch_save_inspirations",
+        {
+            "request_delay_ms": 0,
+            "concurrency": 1,
+            "items": [
+                {"source_url": "https://twitter.com/creator/status/555?t=again"},
+            ],
+        },
+    )
+    assert not dup_res.isError
+    dup_data = _payload(dup_res)
+    assert dup_data["summary"]["created_count"] == 0
+    assert dup_data["summary"]["skipped_count"] == 1
+    assert dup_data["skipped"][0]["reason"] == "duplicate_existing"
+
+
+def test_workbench_mcp_inspiration_export_import_and_sync(
+    client, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from app.mcp.workbench import tool_definitions
+
+    tool_names = {t.name for t in tool_definitions()}
+    assert {
+        "export_inspirations",
+        "import_inspirations",
+        "sync_inspirations_folder",
+    }.issubset(tool_names)
+
+    assets_a = tmp_path / "mcp_assets_a"
+    monkeypatch.setattr(get_settings(), "assets_dir", assets_a)
+
+    img = tmp_path / "sync_ref.png"
+    img_bytes = _png_bytes((90, 180, 110))
+    img.write_bytes(img_bytes)
+
+    cfg = WorkbenchMcpConfig(actor="antigravity", root=ROOT)
+    state: dict = {"run_id": None, "board_id": None}
+
+    saved = call_tool(
+        cfg,
+        state,
+        "save_inspiration",
+        {
+            "title": "MCP Sync Card",
+            "local_path": str(img),
+            "category": "poster",
+            "credit_url": "https://x.com/sync/status/777",
+        },
+    )
+    assert not saved.isError
+    item_id = _payload(saved)["item"]["id"]
+
+    zip_path = tmp_path / "bundle.zip"
+    exp_zip = call_tool(cfg, state, "export_inspirations", {"target_path": str(zip_path)})
+    assert not exp_zip.isError
+    assert zip_path.is_file()
+    assert _payload(exp_zip)["item_count"] == 1
+
+    # Sync with a shared folder
+    shared_dir = tmp_path / "shared_sync"
+    synced = call_tool(cfg, state, "sync_inspirations_folder", {"folder_path": str(shared_dir)})
+    assert not synced.isError
+    assert (shared_dir / "manifest.json").is_file()
+    assert _payload(synced)["export"]["item_count"] == 1
+
+    # Delete and re-import from zip
+    deleted = call_tool(cfg, state, "delete_inspiration", {"item_id": item_id})
+    assert not deleted.isError
+
+    assets_b = tmp_path / "mcp_assets_b"
+    monkeypatch.setattr(get_settings(), "assets_dir", assets_b)
+    imported = call_tool(cfg, state, "import_inspirations", {"source_path": str(zip_path)})
+    assert not imported.isError
+    assert _payload(imported)["summary"]["created_count"] == 1
+    assert _payload(imported)["summary"]["media_files_imported"] == 1
+
+    listed = client.get("/inspirations").json()["items"]
+    assert len(listed) == 1
+    assert listed[0]["id"] == item_id
+    assert Path(listed[0]["media_url"]).read_bytes() == img_bytes
