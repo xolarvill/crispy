@@ -525,3 +525,61 @@ def test_read_tools_commit_read_events_without_bumping_revision(client):
     assert events[0].payload["assets"] == 1
     assert events[3].payload["images"] == [board_data["snapshot_uri"]]
     db.close()
+
+
+def test_board_tools_assign_monotonic_generation_turns(client):
+    run_id = create_run(client, "TOOL-TURNS")
+    img1 = write_png(run_id, "t1.png")
+    img2 = write_png(run_id, "t2.png")
+    seed_media(run_id, [img1, img2])
+
+    save_human(
+        client,
+        run_id,
+        scene=base_scene(
+            items=[
+                {
+                    "type": "note",
+                    "id": "human_n1",
+                    "text": "Human direction",
+                    "x": 0,
+                    "y": 0,
+                    "w": 220,
+                    "h": 100,
+                }
+            ],
+            links=[],
+        ),
+    )
+
+    # Agent turn 1
+    db1, s1 = session_for(run_id, actor="agent_a", stage_task_id="turn-1")
+    r_note = s1.execute("create_note", {"text": "First draft plan"})
+    r_brief = s1.execute("create_brief_card", {"section": "copy", "title": "Copy v1", "body": "Draft"})
+    r_asset1 = s1.execute("place_assets", {"items": [{"uri": img1, "role": "output", "caption": "v1"}]})
+    assert r_note.ok and r_brief.ok and r_asset1.ok
+    b1 = s1.commit(summary="turn 1")
+    db1.commit()
+    a1_id = r_asset1.data["nodes"][0]["node_id"]
+    doc1 = b1.document
+    by_id1 = {item["id"]: item for item in doc1["items"]}
+    assert by_id1["human_n1"].get("generation_turn") is None
+    assert by_id1[r_note.data["node_id"]]["generation_turn"] == 1
+    assert by_id1[r_brief.data["id"]]["generation_turn"] == 1
+    assert by_id1[a1_id]["generation_turn"] == 1
+    db1.close()
+
+    # Agent turn 2 linked from turn 1 asset
+    db2, s2 = session_for(run_id, actor="agent_a", stage_task_id="turn-2")
+    r_asset2 = s2.execute(
+        "place_assets",
+        {"link_from": a1_id, "items": [{"uri": img2, "role": "output", "caption": "v2"}]},
+    )
+    assert r_asset2.ok
+    b2 = s2.commit(summary="turn 2")
+    db2.commit()
+    a2_id = r_asset2.data["nodes"][0]["node_id"]
+    by_id2 = {item["id"]: item for item in b2.document["items"]}
+    assert by_id2[a2_id]["generation_turn"] == 2
+    assert b2.document["links"][0]["generation_turn"] == 2
+    db2.close()

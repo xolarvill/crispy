@@ -53,6 +53,8 @@ class _Node(BaseModel):
     y: float = 0
     # "human" for operator work, "agent:<agent_name>" for canvas-tool writes.
     created_by: str = Field(default="human", max_length=128)
+    # Optional monotonic generation round stamped by agent sessions (1, 2, 3...).
+    generation_turn: int | None = Field(default=None, ge=0, le=999)
 
 
 class BoardFrameNode(_Node):
@@ -179,6 +181,7 @@ class BoardLink(BaseModel):
     port: str = Field(default="", max_length=64)
     dataType: BoardDataType | None = None
     created_by: str = Field(default="human", max_length=128)
+    generation_turn: int | None = Field(default=None, ge=0, le=999)
 
     @model_validator(mode="after")
     def _data_edges_are_wired(self) -> "BoardLink":

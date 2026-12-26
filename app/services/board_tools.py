@@ -481,6 +481,7 @@ class BoardToolSession:
         self._pins = 0
         self._composes = 0
         self._shots = 0
+        self._session_turn: int | None = None
         self._scene_dirty = False
         self._tab_created = False
         self._events_recorded = False
@@ -520,6 +521,7 @@ class BoardToolSession:
         self._pins = 0
         self._composes = 0
         self._shots = 0
+        self._session_turn: int | None = None
         self._scene_dirty = False
         self._events_recorded = False
 
@@ -802,6 +804,29 @@ class BoardToolSession:
                 f"this pass may pin {MAX_PINS_PER_PASS} assets; {MAX_PINS_PER_PASS - self._pins} left"
             )
 
+    def _resolve_generation_turn(self, *, linked_from_id: str | None = None) -> int | None:
+        if _actor_kind(self.actor) != "agent":
+            return None
+        if self._session_turn is None:
+            max_explicit = 0
+            legacy_tokens: set[str] = set()
+            for item in [*self.scene.items, *self.scene.links]:
+                explicit = getattr(item, "generation_turn", None)
+                if explicit is not None and explicit > max_explicit:
+                    max_explicit = int(explicit)
+                elif _actor_kind(getattr(item, "created_by", "")) == "agent":
+                    parts = str(getattr(item, "id", "")).split("_")
+                    if len(parts) >= 3 and parts[1]:
+                        legacy_tokens.add(parts[1])
+            self._session_turn = max(max_explicit, len(legacy_tokens)) + 1
+        turn = self._session_turn
+        if linked_from_id:
+            source = next((n for n in self.scene.items if n.id == linked_from_id), None)
+            src_turn = getattr(source, "generation_turn", None) if source is not None else None
+            if src_turn is not None and int(src_turn) >= turn:
+                turn = int(src_turn) + 1
+        return turn
+
     def _add_link(self, from_id: str, to_id: str, *, label: str = "") -> BoardLink | None:
         for link in self.scene.links:
             if link.from_ == from_id and link.to == to_id and link.label == label:
@@ -814,6 +839,7 @@ class BoardToolSession:
             to=to_id,
             label=label,
             created_by=self.actor,
+            generation_turn=self._resolve_generation_turn(linked_from_id=from_id),
         )
         self.scene.links.append(link)
         return link
@@ -961,6 +987,7 @@ class BoardToolSession:
         width: float | None,
         x: float,
         y: float,
+        linked_from_id: str | None = None,
     ) -> BoardAssetNode:
         self._require_items()
         node_w, node_h = self._display_size(uri, kind, width)
@@ -977,6 +1004,7 @@ class BoardToolSession:
             w=node_w,
             h=node_h,
             created_by=self.actor,
+            generation_turn=self._resolve_generation_turn(linked_from_id=linked_from_id),
         )
         self.scene.items.append(node)
         return node
@@ -1314,6 +1342,7 @@ class BoardToolSession:
             w=280,
             h=height,
             created_by=self.actor,
+            generation_turn=self._resolve_generation_turn(),
         )
         self.scene.items.append(node)
         return ToolResult(
@@ -1341,6 +1370,7 @@ class BoardToolSession:
             note=args.note.strip(),
             intent=args.intent,
             created_by=self.actor,
+            generation_turn=self._resolve_generation_turn(),
         )
         self.scene.items.append(node)
         return ToolResult(
@@ -1416,6 +1446,7 @@ class BoardToolSession:
                 width=item.width,
                 x=x,
                 y=y,
+                linked_from_id=source_node.id if source_node is not None else None,
             )
             self._pins += 1
             placed.append(node)
@@ -1591,6 +1622,7 @@ class BoardToolSession:
             w=BRIEF_CARD_WIDTH,
             h=round(float(args.h), 1),
             created_by=self.actor,
+            generation_turn=self._resolve_generation_turn(),
         )
         self.scene.items.append(node)
         return ToolResult(ok=True, data=self._node_brief(node, "full"))

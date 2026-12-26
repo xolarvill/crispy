@@ -85,6 +85,12 @@ import {
   type TextureCueKey,
 } from "./camera-lighting";
 import { currentLocale } from "./i18n";
+import {
+  formatTurnBadge,
+  inferBriefMediaHue,
+  nodeVisualCssVars,
+} from "./board-visual";
+import { CameraLightingStage } from "./components/CameraLightingVisual";
 
 export const ASSET_SHAPE = "board-asset" as const;
 export const REGION_SHAPE = "board-region" as const;
@@ -107,6 +113,8 @@ export type BoardMeta = {
   linkDataType?: string | null;
   /** "human" or "agent:<agent_name>"; absent means the operator wrote it. */
   createdBy?: string;
+  /** Optional monotonic generation round stamped by agent sessions (1, 2, 3...). */
+  generationTurn?: number;
   /** Agent intent for notes/regions: question, finding, defect, keep, … */
   intent?: string;
 };
@@ -203,11 +211,22 @@ export class BoardAssetShapeUtil extends BaseBoxShapeUtil<BoardAssetShape> {
     const { w, h, uri, mark, caption, mediaKind } = shape.props;
     const meta = metaOf(shape);
     const agent = meta.createdBy?.startsWith("agent:");
+    const turn = typeof meta.generationTurn === "number" ? meta.generationTurn : null;
+    const hue = mediaKind === "video" ? "video" : "image";
+    const visualVars = nodeVisualCssVars(hue, meta.createdBy, turn);
+    const badgeLabel = formatTurnBadge(meta.createdBy, turn);
+    const turnClass = turn && turn >= 1 ? ` is-turn-${Math.min(4, turn)}` : "";
     return (
       <HTMLContainer
-        className={`board-asset-shape${agent ? " is-agent" : ""}`}
-        style={{ width: w, height: h }}
-        title={agent ? meta.createdBy : undefined}
+        className={`board-asset-shape is-media-${hue}${agent ? " is-agent" : ""}${turnClass}`}
+        style={{ width: w, height: h, ...visualVars }}
+        title={
+          agent
+            ? `${meta.createdBy}${turn && turn >= 1 ? ` · T${turn}` : ""}`
+            : turn && turn >= 1
+              ? `T${turn}`
+              : undefined
+        }
       >
         <div className="board-asset-frame">
           {mediaKind === "video" ? (
@@ -229,7 +248,14 @@ export class BoardAssetShapeUtil extends BaseBoxShapeUtil<BoardAssetShape> {
           )}
         </div>
         <span className="board-asset-mark">{circledMark(mark)}</span>
-        {agent ? <span className="board-agent-badge">A</span> : null}
+        <span className="board-asset-badges">
+          {mediaKind === "video" ? (
+            <span className="board-media-badge">
+              {currentLocale() === "zh" ? "视频" : "VID"}
+            </span>
+          ) : null}
+          {badgeLabel ? <span className="board-agent-badge">{badgeLabel}</span> : null}
+        </span>
         {caption ? <span className="board-asset-caption">{caption}</span> : null}
       </HTMLContainer>
     );
@@ -272,12 +298,21 @@ export class BoardRegionShapeUtil extends BaseBoxShapeUtil<BoardRegionShape> {
     const empty = !shape.props.note.trim();
     const meta = metaOf(shape);
     const agent = meta.createdBy?.startsWith("agent:");
+    const turn = typeof meta.generationTurn === "number" ? meta.generationTurn : null;
+    const parentShape = this.editor.getShape(shape.parentId);
+    const parentHue =
+      parentShape?.type === ASSET_SHAPE &&
+      (parentShape.props as BoardAssetShapeProps).mediaKind === "video"
+        ? "video"
+        : "image";
+    const visualVars = nodeVisualCssVars(parentHue, meta.createdBy, turn);
+    const badgeLabel = formatTurnBadge(meta.createdBy, turn);
     return (
       <HTMLContainer
-        className={`board-region-shape${empty ? " is-empty" : ""}${
+        className={`board-region-shape is-media-${parentHue}${empty ? " is-empty" : ""}${
           agent ? " is-agent" : ""
         }${meta.intent ? ` is-${meta.intent}` : ""}`}
-        style={{ width: shape.props.w, height: shape.props.h }}
+        style={{ width: shape.props.w, height: shape.props.h, ...visualVars }}
         title={agent ? meta.createdBy : undefined}
       >
         <span className="board-region-label">
@@ -287,7 +322,7 @@ export class BoardRegionShapeUtil extends BaseBoxShapeUtil<BoardRegionShape> {
               : "Add a note"
             : shape.props.note}
         </span>
-        {agent ? <span className="board-agent-badge">A</span> : null}
+        {badgeLabel ? <span className="board-agent-badge">{badgeLabel}</span> : null}
       </HTMLContainer>
     );
   }
@@ -320,10 +355,14 @@ export class BoardStageShapeUtil extends BaseBoxShapeUtil<BoardStageShape> {
   }
 
   component(shape: BoardStageShape) {
+    const meta = metaOf(shape);
+    const agent = meta.createdBy?.startsWith("agent:");
+    const turn = typeof meta.generationTurn === "number" ? meta.generationTurn : null;
+    const visualVars = nodeVisualCssVars("text", meta.createdBy, turn);
     return (
       <HTMLContainer
-        className="board-stage-shape"
-        style={{ width: shape.props.w, height: shape.props.h }}
+        className={`board-stage-shape${agent ? " is-agent" : ""}`}
+        style={{ width: shape.props.w, height: shape.props.h, ...visualVars }}
       >
         <span className="board-stage-kicker">
           {currentLocale() === "zh" ? "阶段" : "Stage"}
@@ -572,7 +611,7 @@ function BriefCardContent({
     const bodyOverflow = Math.max(0, bodyEl.scrollHeight - bodyEl.clientHeight);
     const overflow = Math.max(notesOverflow, bodyOverflow);
     if (overflow > 2) {
-      const targetH = Math.min(960, Math.ceil(shape.props.h + overflow + 6));
+      const targetH = Math.min(1320, Math.ceil(shape.props.h + overflow + 6));
       if (targetH > shape.props.h + 2) {
         editor.updateShape({
           id: shape.id,
@@ -585,12 +624,21 @@ function BriefCardContent({
 
   const imagePresets = OUTPUT_CHANNEL_PRESETS.filter((p) => p.mediaType === "image");
   const videoPresets = OUTPUT_CHANNEL_PRESETS.filter((p) => p.mediaType === "video");
+  const briefHue = inferBriefMediaHue(section, fieldsJson);
+  const briefTurn = typeof meta.generationTurn === "number" ? meta.generationTurn : null;
+  const briefVisualVars = nodeVisualCssVars(briefHue, meta.createdBy, briefTurn);
+  const briefBadge = formatTurnBadge(meta.createdBy, briefTurn);
+  const briefTurnClass = briefTurn && briefTurn >= 1 ? ` is-turn-${Math.min(4, briefTurn)}` : "";
 
   return (
     <HTMLContainer
-      className={`board-brief-shape is-${section}${agent ? " is-agent" : ""}`}
-      style={{ width: w, height: h }}
-      title={agent ? meta.createdBy : undefined}
+      className={`board-brief-shape is-${section} is-media-${briefHue}${agent ? " is-agent" : ""}${briefTurnClass}`}
+      style={{ width: w, height: h, ...briefVisualVars }}
+      title={
+        agent
+          ? `${meta.createdBy}${briefTurn && briefTurn >= 1 ? ` · T${briefTurn}` : ""}`
+          : undefined
+      }
     >
       <div className="board-brief-header">
         <span className="board-brief-pill">
@@ -610,7 +658,7 @@ function BriefCardContent({
               {formatCameraLightingSummary(parsedCameraLighting.state, zh)}
             </span>
           ) : null}
-          {agent ? <span className="board-brief-agent">A</span> : null}
+          {briefBadge ? <span className="board-brief-agent">{briefBadge}</span> : null}
         </div>
       </div>
       <div
@@ -1104,6 +1152,11 @@ function BriefCardContent({
 
               return (
                 <>
+                  <CameraLightingStage
+                    state={st}
+                    zh={zh}
+                    onApplyPatch={(patch) => updateCameraLighting(patch)}
+                  />
                   <div className="board-cam-top-grid">
                     <div className="board-cam-dial-col">
                       <div
@@ -1264,6 +1317,13 @@ function BriefCardContent({
                           aria-pressed={st.colorTemp === opt.key}
                           onClick={() => updateCameraLighting({ colorTemp: opt.key })}
                         >
+                          <span
+                            className="board-cam-temp-dot"
+                            style={{
+                              background: `linear-gradient(135deg, ${opt.keyColor} 0%, ${opt.ambientColor} 100%)`,
+                            }}
+                            aria-hidden="true"
+                          />
                           {zh ? opt.shortZh : opt.shortEn}
                         </button>
                       ))}

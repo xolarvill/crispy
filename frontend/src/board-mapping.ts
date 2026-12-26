@@ -44,6 +44,15 @@ import type {
   BriefSection,
 } from "./boards";
 import { newBoardId } from "./boards";
+import {
+  computeSceneTurnMap,
+  inferAssetMediaHue,
+  inferBriefMediaHue,
+  isAgentCreated,
+  paletteForNode,
+  provenanceStrokeStyle,
+  type BoardMediaHue,
+} from "./board-visual";
 
 export type ReadResult = {
   scene: BoardScene;
@@ -145,28 +154,48 @@ function withMeta(
   kind: BoardMeta["boardKind"],
   createdBy?: string,
   intent?: string,
+  generationTurn?: number | null,
 ): Partial<BoardMeta> {
   return {
     boardId,
     boardKind: kind,
     ...(createdBy ? { createdBy } : {}),
     ...(intent ? { intent } : {}),
+    ...(typeof generationTurn === "number" && generationTurn >= 1
+      ? { generationTurn }
+      : {}),
   };
 }
 
-/** Native tldraw shapes carry provenance in colour; agents get their own hue. */
-function noteColor(createdBy?: string, intent?: string) {
-  if (!createdBy?.startsWith("agent:")) return "yellow";
-  return intent === "question" ? "light-red" : "light-violet";
+/** Native tldraw shapes carry media hue & turn darkening; agents get dotted strokes. */
+function noteColor(createdBy?: string, intent?: string, turn?: number | null) {
+  if (isAgentCreated(createdBy) && intent === "question") return "light-red";
+  return paletteForNode("text", createdBy, turn).tldraw;
 }
 
-function textColor(createdBy?: string) {
-  return createdBy?.startsWith("agent:") ? "violet" : "black";
+function textColor(createdBy?: string, turn?: number | null) {
+  return paletteForNode("text", createdBy, turn).tldraw;
+}
+
+function inferLinkHue(link: BoardLink, items: BoardItem[]): BoardMediaHue {
+  if (link.dataType === "video") return "video";
+  if (link.dataType === "image") return "image";
+  if (link.dataType === "text") return "text";
+  const source = items.find((item) => item.id === link.from);
+  if (source?.type === "asset") return inferAssetMediaHue(source.uri);
+  if (source?.type === "brief") return inferBriefMediaHue(source.section, source.fields);
+  if (source?.type === "note" || source?.type === "text" || source?.type === "sketch") {
+    return "text";
+  }
+  return "image";
 }
 
 /** Create every shape for a scene. Returns board node id → shape id. */
 export function loadScene(editor: Editor, scene: BoardScene) {
   const shapeByNode = new Map<string, TLShapeId>();
+  const turnMap = computeSceneTurnMap(scene);
+  const turnOf = (id: string, explicit?: number | null) =>
+    typeof explicit === "number" && explicit >= 1 ? explicit : (turnMap.get(id) ?? null);
 
   editor.run(
     () => {
@@ -196,7 +225,13 @@ export function loadScene(editor: Editor, scene: BoardScene) {
             ...(resolvedParentId ? { parentId: resolvedParentId } : {}),
             x: item.x,
             y: item.y,
-            meta: withMeta(item.id, "frame", item.created_by),
+            meta: withMeta(
+              item.id,
+              "frame",
+              item.created_by,
+              undefined,
+              turnOf(item.id, item.generation_turn),
+            ),
             props: {
               w: Math.max(1, item.w || 640),
               h: Math.max(1, item.h || 480),
@@ -221,7 +256,13 @@ export function loadScene(editor: Editor, scene: BoardScene) {
             ...(parentId ? { parentId } : {}),
             x: item.x,
             y: item.y,
-            meta: withMeta(item.id, "asset", item.created_by),
+            meta: withMeta(
+              item.id,
+              "asset",
+              item.created_by,
+              undefined,
+              turnOf(item.id, item.generation_turn),
+            ),
             props: {
               w: item.w,
               h: item.h,
@@ -255,7 +296,13 @@ export function loadScene(editor: Editor, scene: BoardScene) {
             parentId: assetShapeId,
             x: item.x * width,
             y: item.y * height,
-            meta: withMeta(item.id, "region", item.created_by, item.intent),
+            meta: withMeta(
+              item.id,
+              "region",
+              item.created_by,
+              item.intent,
+              turnOf(item.id, item.generation_turn),
+            ),
             props: {
               w: Math.max(8, item.w * width),
               h: Math.max(8, item.h * height),
@@ -272,10 +319,20 @@ export function loadScene(editor: Editor, scene: BoardScene) {
             ...(parentId ? { parentId } : {}),
             x: item.x,
             y: item.y,
-            meta: withMeta(item.id, "note", item.created_by, item.intent),
+            meta: withMeta(
+              item.id,
+              "note",
+              item.created_by,
+              item.intent,
+              turnOf(item.id, item.generation_turn),
+            ),
             props: {
               richText: toRichText(item.text),
-              color: noteColor(item.created_by, item.intent) as never,
+              color: noteColor(
+                item.created_by,
+                item.intent,
+                turnOf(item.id, item.generation_turn),
+              ) as never,
             },
           });
           shapeByNode.set(item.id, shapeId);
@@ -287,10 +344,19 @@ export function loadScene(editor: Editor, scene: BoardScene) {
             ...(parentId ? { parentId } : {}),
             x: item.x,
             y: item.y,
-            meta: withMeta(item.id, "text", item.created_by),
+            meta: withMeta(
+              item.id,
+              "text",
+              item.created_by,
+              undefined,
+              turnOf(item.id, item.generation_turn),
+            ),
             props: {
               richText: toRichText(item.text),
-              color: textColor(item.created_by) as never,
+              color: textColor(
+                item.created_by,
+                turnOf(item.id, item.generation_turn),
+              ) as never,
               autoSize: true,
               w: 360,
               size: fontToSize(item.fontSize) as "s" | "m" | "l" | "xl",
@@ -298,7 +364,10 @@ export function loadScene(editor: Editor, scene: BoardScene) {
           });
           shapeByNode.set(item.id, shapeId);
         } else if (item.type === "sketch") {
-          shapeByNode.set(item.id, createSketchShape(editor, item, parentId));
+          shapeByNode.set(
+            item.id,
+            createSketchShape(editor, item, parentId, turnOf(item.id, item.generation_turn)),
+          );
         } else if (item.type === "stage") {
           const shapeId = createShapeId();
           editor.createShape({
@@ -307,7 +376,13 @@ export function loadScene(editor: Editor, scene: BoardScene) {
             ...(parentId ? { parentId } : {}),
             x: item.x,
             y: item.y,
-            meta: withMeta(item.id, "stage", item.created_by),
+            meta: withMeta(
+              item.id,
+              "stage",
+              item.created_by,
+              undefined,
+              turnOf(item.id, item.generation_turn),
+            ),
             props: {
               w: item.w,
               h: item.h,
@@ -323,7 +398,13 @@ export function loadScene(editor: Editor, scene: BoardScene) {
             ...(parentId ? { parentId } : {}),
             x: item.x,
             y: item.y,
-            meta: withMeta(item.id, "brief", item.created_by),
+            meta: withMeta(
+              item.id,
+              "brief",
+              item.created_by,
+              undefined,
+              turnOf(item.id, item.generation_turn),
+            ),
             props: {
               w: BRIEF_CARD_WIDTH,
               h: item.h,
@@ -341,7 +422,14 @@ export function loadScene(editor: Editor, scene: BoardScene) {
         const from = shapeByNode.get(link.from);
         const to = shapeByNode.get(link.to);
         if (!from || !to) continue;
-        createLinkArrow(editor, link, from, to);
+        createLinkArrow(
+          editor,
+          link,
+          from,
+          to,
+          inferLinkHue(link, scene.items),
+          turnOf(link.id, link.generation_turn),
+        );
       }
     },
     { history: "ignore" },
@@ -357,6 +445,7 @@ function createSketchShape(
   editor: Editor,
   item: BoardSketchItem,
   parentId?: TLShapeId,
+  turn?: number | null,
 ): TLShapeId {
   const points = item.points.map(([x, y]) => ({ x, y }));
   const originX = Math.min(...points.map((point) => point.x));
@@ -373,11 +462,11 @@ function createSketchShape(
     ...(parentId ? { parentId } : {}),
     x: originX,
     y: originY,
-    meta: withMeta(item.id, "sketch", item.created_by),
+    meta: withMeta(item.id, "sketch", item.created_by, undefined, turn),
     props: {
       color: colorName(item.color) as never,
       fill: "none",
-      dash: "draw",
+      dash: provenanceStrokeStyle(item.created_by) as never,
       size: widthToSize(item.width) as never,
       segments: [{ type: "free", path, dim: 2 }],
       isComplete: true,
@@ -396,11 +485,14 @@ function createLinkArrow(
   link: BoardLink,
   from: TLShapeId,
   to: TLShapeId,
+  hue: BoardMediaHue,
+  turn?: number | null,
 ) {
   const fromBounds = editor.getShapePageBounds(from);
   const toBounds = editor.getShapePageBounds(to);
   if (!fromBounds || !toBounds) return;
   const arrowId = createShapeId();
+  const palette = paletteForNode(hue, link.created_by, turn);
   editor.createShape({
     id: arrowId,
     type: "arrow",
@@ -413,13 +505,14 @@ function createLinkArrow(
       linkPort: link.port ?? "",
       linkDataType: link.dataType ?? null,
       ...(link.created_by ? { createdBy: link.created_by } : {}),
+      ...(typeof turn === "number" && turn >= 1 ? { generationTurn: turn } : {}),
     } satisfies BoardMeta,
     props: {
       start: { x: fromBounds.maxX, y: fromBounds.center.y },
       end: { x: toBounds.minX, y: toBounds.center.y },
       richText: toRichText(link.label),
-      color: (link.kind === "data" ? "blue" : "black") as never,
-      dash: (link.kind === "data" ? "solid" : "dashed") as never,
+      color: palette.tldraw as never,
+      dash: provenanceStrokeStyle(link.created_by) as never,
       arrowheadEnd: "arrow",
     },
   });
@@ -496,6 +589,10 @@ export function readScene(
 
   // Pass 1: frames first so any child shape (or nested frame) resolves its parent id.
   const frameEntries: { shape: TLShape; item: BoardFrameItem }[] = [];
+  const turnMetaOf = (shape: TLShape) =>
+    typeof metaOf(shape).generationTurn === "number"
+      ? { generation_turn: metaOf(shape).generationTurn }
+      : {};
   for (const shape of shapes) {
     if (shape.type === "frame") {
       const props = shape.props as { w?: number; h?: number; name?: string };
@@ -510,6 +607,7 @@ export function readScene(
         h: Math.max(1, Number(props.h ?? 480)),
         title: String(props.name ?? "").slice(0, 160),
         created_by: metaOf(shape).createdBy,
+        ...turnMetaOf(shape),
       };
       frameEntries.push({ shape, item: frameItem });
       items.push(frameItem);
@@ -550,6 +648,7 @@ export function readScene(
         role: props.role,
         caption: props.caption,
         created_by: metaOf(shape).createdBy,
+        ...turnMetaOf(shape),
       });
     }
   }
@@ -577,6 +676,7 @@ export function readScene(
         text,
         created_by: metaOf(shape).createdBy,
         intent: metaOf(shape).intent,
+        ...turnMetaOf(shape),
       } satisfies BoardNoteItem);
     } else if (shape.type === "text") {
       const text = renderPlaintextFromRichText(
@@ -596,6 +696,7 @@ export function readScene(
         text,
         fontSize: SIZE_TO_FONT[size] ?? 18,
         created_by: metaOf(shape).createdBy,
+        ...turnMetaOf(shape),
       } satisfies BoardTextItem);
     } else if (shape.type === "draw") {
       const id = idFor(shape, "s");
@@ -625,6 +726,7 @@ export function readScene(
         color: colorHex(props.color),
         width: SIZE_TO_WIDTH[props.size] ?? 2,
         created_by: metaOf(shape).createdBy,
+        ...turnMetaOf(shape),
       } satisfies BoardSketchItem);
     } else if (shape.type === REGION_SHAPE) {
       const props = shape.props as {
@@ -665,6 +767,7 @@ export function readScene(
         note,
         created_by: metaOf(shape).createdBy,
         intent: metaOf(shape).intent,
+        ...turnMetaOf(shape),
       } satisfies BoardRegionItem);
     } else if (shape.type === STAGE_SHAPE) {
       const props = shape.props as { w: number; h: number; stage: string };
@@ -681,6 +784,7 @@ export function readScene(
         stage: props.stage,
         params: {},
         created_by: metaOf(shape).createdBy,
+        ...turnMetaOf(shape),
       });
     } else if (shape.type === BRIEF_SHAPE) {
       const props = shape.props as {
@@ -723,6 +827,7 @@ export function readScene(
         body: (props.body || "").slice(0, 2000),
         fields,
         created_by: metaOf(shape).createdBy,
+        ...turnMetaOf(shape),
       } satisfies BoardBriefItem);
     }
     void kind;
@@ -769,6 +874,7 @@ export function readScene(
       port: meta.linkKind === "data" ? meta.linkPort ?? "in" : undefined,
       dataType: meta.linkKind === "data" ? meta.linkDataType ?? undefined : undefined,
       created_by: meta.createdBy,
+      ...turnMetaOf(shape),
     });
   }
 

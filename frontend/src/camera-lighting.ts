@@ -69,15 +69,26 @@ export type OptionItem<K extends string> = {
   shortZh: string;
   promptEn: string;
   promptZh: string;
+  visualTipEn?: string;
+  visualTipZh?: string;
 };
 
-export const LENS_OPTIONS: OptionItem<LensKey>[] = [
+export type LensOptionItem = OptionItem<LensKey> & {
+  fovScale: number;
+  bgBlur: number;
+};
+
+export const LENS_OPTIONS: LensOptionItem[] = [
   {
     key: "24mm_phone",
     shortEn: "24mm Phone",
     shortZh: "24mm 手机前置",
     promptEn: "front-facing smartphone camera feel (24mm wide perspective)",
     promptZh: "手机前置直出质感（24mm 广角视角）",
+    visualTipEn: "Wide context, deeper focus, slight near-perspective exaggeration.",
+    visualTipZh: "视野开阔、景深较深，近大远小的手机直出透视感。",
+    fovScale: 0.78,
+    bgBlur: 0.5,
   },
   {
     key: "35mm",
@@ -85,6 +96,10 @@ export const LENS_OPTIONS: OptionItem<LensKey>[] = [
     shortZh: "35mm",
     promptEn: "35mm lens with natural depth-of-field falloff",
     promptZh: "35mm 景深衰减",
+    visualTipEn: "Balanced story framing with gentle background falloff.",
+    visualTipZh: "环境与主体兼顾，自然电影感景深过渡。",
+    fovScale: 0.92,
+    bgBlur: 1.5,
   },
   {
     key: "50mm",
@@ -92,6 +107,10 @@ export const LENS_OPTIONS: OptionItem<LensKey>[] = [
     shortZh: "50mm",
     promptEn: "50mm prime lens with creamy subject separation",
     promptZh: "50mm 定焦柔和景深虚化",
+    visualTipEn: "Human-eye perspective with clean, creamy subject separation.",
+    visualTipZh: "接近人眼透视，主体突出、背景柔和虚化。",
+    fovScale: 1.05,
+    bgBlur: 3,
   },
   {
     key: "85mm",
@@ -99,6 +118,10 @@ export const LENS_OPTIONS: OptionItem<LensKey>[] = [
     shortZh: "85mm",
     promptEn: "85mm compressed perspective with crisp optical focus",
     promptZh: "85mm 中长焦空间压缩与清晰聚焦",
+    visualTipEn: "Strong background compression and tight portrait/hero focus.",
+    visualTipZh: "明显压缩空间、背景柔散，适合人像与商业主图。",
+    fovScale: 1.22,
+    bgBlur: 5.5,
   },
   {
     key: "macro",
@@ -106,16 +129,31 @@ export const LENS_OPTIONS: OptionItem<LensKey>[] = [
     shortZh: "微距",
     promptEn: "close-focus macro optics highlighting fine surface craft",
     promptZh: "微距特写呈现材质细节",
+    visualTipEn: "Razor-thin focus plane isolating micro-texture and craft.",
+    visualTipZh: "极浅景深放大材质肌理、反光与工艺细节。",
+    fovScale: 1.48,
+    bgBlur: 7,
   },
 ];
 
-export const ANGLE_OPTIONS: OptionItem<AngleKey>[] = [
+export type AngleOptionItem = OptionItem<AngleKey> & {
+  horizonY: number;
+  subjectOffsetY: number;
+  tiltDeg: number;
+};
+
+export const ANGLE_OPTIONS: AngleOptionItem[] = [
   {
     key: "eye_level",
     shortEn: "Eye",
     shortZh: "平视",
     promptEn: "eye-level framing",
     promptZh: "平视自然构图",
+    visualTipEn: "Neutral horizon for honest, relatable product or portrait presence.",
+    visualTipZh: "地平线居中，呈现平实自然的亲近视角。",
+    horizonY: 96,
+    subjectOffsetY: 0,
+    tiltDeg: 0,
   },
   {
     key: "three_quarter",
@@ -123,6 +161,11 @@ export const ANGLE_OPTIONS: OptionItem<AngleKey>[] = [
     shortZh: "3/4",
     promptEn: "three-quarter editorial angle",
     promptZh: "3/4 立体视角",
+    visualTipEn: "Shows front and side planes together for sculpted depth.",
+    visualTipZh: "兼顾正面与侧面结构，立体感与杂志感最强。",
+    horizonY: 90,
+    subjectOffsetY: -2,
+    tiltDeg: 0,
   },
   {
     key: "low_angle",
@@ -130,6 +173,11 @@ export const ANGLE_OPTIONS: OptionItem<AngleKey>[] = [
     shortZh: "仰拍",
     promptEn: "subtle low-angle hero framing",
     promptZh: "微仰拍突出主体张力",
+    visualTipEn: "Low horizon makes the subject feel taller and monumental.",
+    visualTipZh: "压低地平线，增强主体的力量感与主角张力。",
+    horizonY: 112,
+    subjectOffsetY: -8,
+    tiltDeg: 0,
   },
   {
     key: "high_flatlay",
@@ -137,6 +185,11 @@ export const ANGLE_OPTIONS: OptionItem<AngleKey>[] = [
     shortZh: "俯拍",
     promptEn: "elevated high-angle tabletop framing",
     promptZh: "高角度俯拍陈列感",
+    visualTipEn: "Elevated horizon exposes tabletop layout and shadow shape.",
+    visualTipZh: "抬高机位交代桌面陈列关系与完整投影轮廓。",
+    horizonY: 66,
+    subjectOffsetY: 10,
+    tiltDeg: 0,
   },
   {
     key: "handheld",
@@ -144,6 +197,11 @@ export const ANGLE_OPTIONS: OptionItem<AngleKey>[] = [
     shortZh: "手持",
     promptEn: "candid handheld framing",
     promptZh: "真实手持即兴视角",
+    visualTipEn: "Subtle Dutch tilt conveys spontaneous, lived-in UGC energy.",
+    visualTipZh: "轻微倾斜与呼吸感，强化真实随手拍氛围。",
+    horizonY: 94,
+    subjectOffsetY: 2,
+    tiltDeg: -3.2,
   },
 ];
 
@@ -151,6 +209,9 @@ export type LightDirectionItem = OptionItem<LightDirectionKey> & {
   angleDeg: number;
   cx: number;
   cy: number;
+  keyVec: [number, number];
+  shadowVec: [number, number];
+  isBacklit?: boolean;
 };
 
 const DIAL_CENTER = 54;
@@ -171,7 +232,11 @@ export const LIGHT_DIRECTIONS: LightDirectionItem[] = [
     shortZh: "正面光",
     promptEn: "front-facing ambient fill",
     promptZh: "正面自然来光",
+    visualTipEn: "Even front illumination minimizes harsh shadow textures.",
+    visualTipZh: "正面均匀受光，弱化阴影与纹理起伏。",
     angleDeg: 0,
+    keyVec: [0, -0.35],
+    shadowVec: [0, 0.25],
     ...dialPoint(0),
   },
   {
@@ -180,7 +245,11 @@ export const LIGHT_DIRECTIONS: LightDirectionItem[] = [
     shortZh: "前左光",
     promptEn: "single-side 45° front-left key light",
     promptZh: "左前 45° 单侧主光",
+    visualTipEn: "Classic Rembrandt-style modeling: bright left face, sculpted right shadow.",
+    visualTipZh: "经典伦勃朗式 45° 塑形：左侧提亮、右侧形成立体暗面。",
     angleDeg: -45,
+    keyVec: [-0.55, -0.4],
+    shadowVec: [0.85, 0.2],
     ...dialPoint(-45),
   },
   {
@@ -189,7 +258,11 @@ export const LIGHT_DIRECTIONS: LightDirectionItem[] = [
     shortZh: "左侧光",
     promptEn: "left side directional light",
     promptZh: "左侧方向光",
+    visualTipEn: "High-contrast split lighting carves texture across the surface.",
+    visualTipZh: "强明暗对比的侧向分割光，最容易凸显表面肌理。",
     angleDeg: -90,
+    keyVec: [-0.88, -0.15],
+    shadowVec: [1.15, 0.08],
     ...dialPoint(-90),
   },
   {
@@ -198,7 +271,12 @@ export const LIGHT_DIRECTIONS: LightDirectionItem[] = [
     shortZh: "左逆光",
     promptEn: "back-left three-quarter rim light",
     promptZh: "左后轮廓逆光",
+    visualTipEn: "Carves a luminous left-back rim while keeping the front moody.",
+    visualTipZh: "从左后方勾亮边缘轮廓，正面保留戏剧性暗部。",
     angleDeg: -135,
+    keyVec: [-0.72, -0.68],
+    shadowVec: [0.65, 0.52],
+    isBacklit: true,
     ...dialPoint(-135),
   },
   {
@@ -207,7 +285,12 @@ export const LIGHT_DIRECTIONS: LightDirectionItem[] = [
     shortZh: "正逆光",
     promptEn: "backlit rim separation",
     promptZh: "正后方轮廓逆光",
+    visualTipEn: "Halo rim separates the silhouette cleanly against a darker backdrop.",
+    visualTipZh: "正后方勾出亮边轮廓，主体从暗背景中浮现。",
     angleDeg: 180,
+    keyVec: [0, -0.82],
+    shadowVec: [0, 0.68],
+    isBacklit: true,
     ...dialPoint(180),
   },
   {
@@ -216,7 +299,12 @@ export const LIGHT_DIRECTIONS: LightDirectionItem[] = [
     shortZh: "右逆光",
     promptEn: "back-right rim kicker",
     promptZh: "右后轮廓补光",
+    visualTipEn: "Kicks a crisp highlight along the right shoulder and edge.",
+    visualTipZh: "右后方斜射轮廓光，提亮右侧边缘层次。",
     angleDeg: 135,
+    keyVec: [0.72, -0.68],
+    shadowVec: [-0.65, 0.52],
+    isBacklit: true,
     ...dialPoint(135),
   },
   {
@@ -225,7 +313,11 @@ export const LIGHT_DIRECTIONS: LightDirectionItem[] = [
     shortZh: "右侧光",
     promptEn: "right side directional light",
     promptZh: "右侧方向光",
+    visualTipEn: "Dramatic right-side key throwing long shadows to the left.",
+    visualTipZh: "右侧方向光塑形，在左侧拉出清晰长投影。",
     angleDeg: 90,
+    keyVec: [0.88, -0.15],
+    shadowVec: [-1.15, 0.08],
     ...dialPoint(90),
   },
   {
@@ -234,7 +326,11 @@ export const LIGHT_DIRECTIONS: LightDirectionItem[] = [
     shortZh: "前右光",
     promptEn: "front-right 45° key light",
     promptZh: "右前 45° 主光",
+    visualTipEn: "Balanced 45° right key for flattering commercial dimensionality.",
+    visualTipZh: "右前 45° 主光，商业感与立体过渡自然柔和。",
     angleDeg: 45,
+    keyVec: [0.55, -0.4],
+    shadowVec: [-0.85, 0.2],
     ...dialPoint(45),
   },
 ];
@@ -245,13 +341,22 @@ export function secondaryLightDirection(primary: LightDirectionKey): LightDirect
   return LIGHT_DIRECTIONS[nextIdx];
 }
 
-export const LIGHT_QUALITY_OPTIONS: OptionItem<LightQualityKey>[] = [
+export type LightQualityOptionItem = OptionItem<LightQualityKey> & {
+  shadowBlur: number;
+  contrast: number;
+};
+
+export const LIGHT_QUALITY_OPTIONS: LightQualityOptionItem[] = [
   {
     key: "soft_window",
     shortEn: "Soft window",
     shortZh: "单侧柔窗光",
     promptEn: "soft diffused window light",
     promptZh: "单侧柔窗光",
+    visualTipEn: "Broad diffused falloff with feathered, gentle shadow edges.",
+    visualTipZh: "大面积漫射光包裹主体，阴影边缘逐渐淡开。",
+    shadowBlur: 10,
+    contrast: 0.72,
   },
   {
     key: "dusk_practical",
@@ -259,6 +364,10 @@ export const LIGHT_QUALITY_OPTIONS: OptionItem<LightQualityKey>[] = [
     shortZh: "黄昏+暖灯",
     promptEn: "dusk blue-grey window light layered with 3200K warm bedside practical lamp",
     promptZh: "黄昏蓝灰窗光叠加 3200K 暖黄床头灯",
+    visualTipEn: "Cool twilight shadows balanced by a glowing warm practical lamp.",
+    visualTipZh: "冷灰蓝环境暗部碰撞 3200K 暖灯点光源氛围。",
+    shadowBlur: 8,
+    contrast: 0.9,
   },
   {
     key: "ambient_raw",
@@ -266,6 +375,10 @@ export const LIGHT_QUALITY_OPTIONS: OptionItem<LightQualityKey>[] = [
     shortZh: "原生环境光",
     promptEn: "unpolished natural indoor ambient light",
     promptZh: "未修饰的原生室内环境光",
+    visualTipEn: "Flatter, unpolished indoor bounce with authentic everyday realism.",
+    visualTipZh: "低反差自然室内漫反射，无明显布光痕迹。",
+    shadowBlur: 14,
+    contrast: 0.48,
   },
   {
     key: "softbox_rim",
@@ -273,6 +386,10 @@ export const LIGHT_QUALITY_OPTIONS: OptionItem<LightQualityKey>[] = [
     shortZh: "棚拍柔光箱",
     promptEn: "calibrated studio softbox with crisp rim separation",
     promptZh: "商业棚拍主柔光箱配轮廓分离光",
+    visualTipEn: "Clean rectangular specular highlight paired with crisp edge separation.",
+    visualTipZh: "规整柔光箱高光与锐利轮廓分离，商业质感强。",
+    shadowBlur: 6,
+    contrast: 0.92,
   },
   {
     key: "hard_sun",
@@ -280,16 +397,35 @@ export const LIGHT_QUALITY_OPTIONS: OptionItem<LightQualityKey>[] = [
     shortZh: "自然晴日",
     promptEn: "clean directional natural sunlight with soft shadow edges",
     promptZh: "自然通透日光带清晰柔和投影",
+    visualTipEn: "Directional sun beam with bright specular crest and crisp cast shadow.",
+    visualTipZh: "清晰直射光束与鲜明投影边缘，明暗通透。",
+    shadowBlur: 2.5,
+    contrast: 1.0,
   },
 ];
 
-export const COLOR_TEMP_OPTIONS: OptionItem<ColorTempKey>[] = [
+export type ColorTempOptionItem = OptionItem<ColorTempKey> & {
+  kelvinLabel: string;
+  keyColor: string;
+  ambientColor: string;
+  backdropTop: string;
+  backdropBottom: string;
+};
+
+export const COLOR_TEMP_OPTIONS: ColorTempOptionItem[] = [
   {
     key: "cool_neutral_5200k",
     shortEn: "5200K Cool",
     shortZh: "略冷 5200K",
     promptEn: "neutral slightly cool white balance (~5200K)",
     promptZh: "中性略冷白平衡（约 5200K）",
+    visualTipEn: "Clean, slightly cool editorial neutral tone.",
+    visualTipZh: "清冷克制的中性编辑色调。",
+    kelvinLabel: "5200K",
+    keyColor: "#e6f0ff",
+    ambientColor: "#64748b",
+    backdropTop: "#1f2937",
+    backdropBottom: "#0f172a",
   },
   {
     key: "dual_cool_3200k",
@@ -297,6 +433,13 @@ export const COLOR_TEMP_OPTIONS: OptionItem<ColorTempKey>[] = [
     shortZh: "冷灰+3200K",
     promptEn: "cool twilight grey-blue contrast against 3200K amber warmth",
     promptZh: "冷灰蓝暮色与 3200K 暖黄双色温层次",
+    visualTipEn: "Cinematic cold-blue ambient vs. warm amber key contrast.",
+    visualTipZh: "冷灰蓝背景与 3200K 琥珀暖光的电影级双色温对撞。",
+    kelvinLabel: "3200K/6500K",
+    keyColor: "#fbbf24",
+    ambientColor: "#3b82f6",
+    backdropTop: "#1e293b",
+    backdropBottom: "#0b1324",
   },
   {
     key: "daylight_5600k",
@@ -304,6 +447,13 @@ export const COLOR_TEMP_OPTIONS: OptionItem<ColorTempKey>[] = [
     shortZh: "标准 5600K",
     promptEn: "color-accurate 5600K daylight balance",
     promptZh: "准确还原 5600K 日光白平衡",
+    visualTipEn: "True-to-life commercial white balance for accurate product colors.",
+    visualTipZh: "标准日光白平衡，准确还原商品固有色。",
+    kelvinLabel: "5600K",
+    keyColor: "#fffdf7",
+    ambientColor: "#94a3b8",
+    backdropTop: "#2b2f36",
+    backdropBottom: "#17191d",
   },
   {
     key: "warm_golden_4200k",
@@ -311,6 +461,13 @@ export const COLOR_TEMP_OPTIONS: OptionItem<ColorTempKey>[] = [
     shortZh: "暖调 4200K",
     promptEn: "warm golden-hour 4200K balance",
     promptZh: "温柔暖金 4200K 色温",
+    visualTipEn: "Soft golden-hour warmth across highlights and skin tones.",
+    visualTipZh: "柔和暖金高光，自带日落生活方式温度。",
+    kelvinLabel: "4200K",
+    keyColor: "#fde68a",
+    ambientColor: "#b45309",
+    backdropTop: "#2d2219",
+    backdropBottom: "#17110d",
   },
   {
     key: "auto_natural",
@@ -318,6 +475,13 @@ export const COLOR_TEMP_OPTIONS: OptionItem<ColorTempKey>[] = [
     shortZh: "直出白平衡",
     promptEn: "authentic smartphone auto white balance",
     promptZh: "真实直出自动白平衡",
+    visualTipEn: "Slightly imperfect auto WB for candid, unedited believability.",
+    visualTipZh: "带轻微环境色倾向的自动白平衡，真实不刻意。",
+    kelvinLabel: "AUTO",
+    keyColor: "#f5f5f4",
+    ambientColor: "#78716c",
+    backdropTop: "#292524",
+    backdropBottom: "#161412",
   },
 ];
 
@@ -328,6 +492,8 @@ export const TEXTURE_OPTIONS: OptionItem<TextureCueKey>[] = [
     shortZh: "暗部保留细节",
     promptEn: "rich shadow detail preserved",
     promptZh: "暗部保留细节",
+    visualTipEn: "Lifts deep blacks so fabric folds and edges remain legible.",
+    visualTipZh: "适度抬升死黑暗部，保留轮廓与织物细节。",
   },
   {
     key: "subtle_grain",
@@ -335,6 +501,8 @@ export const TEXTURE_OPTIONS: OptionItem<TextureCueKey>[] = [
     shortZh: "轻微高感颗粒",
     promptEn: "subtle high-ISO organic film grain",
     promptZh: "轻微高感颗粒",
+    visualTipEn: "Adds fine analog luminance grain to break digital smoothness.",
+    visualTipZh: "叠加细微胶片颗粒，打破 AI 塑料光滑感。",
   },
   {
     key: "bokeh_orbs",
@@ -342,6 +510,8 @@ export const TEXTURE_OPTIONS: OptionItem<TextureCueKey>[] = [
     shortZh: "背景散景光斑",
     promptEn: "soft background bokeh light orbs",
     promptZh: "背景散景光斑",
+    visualTipEn: "Soft circular out-of-focus specular discs behind the subject.",
+    visualTipZh: "背景形成柔和圆形虚化光斑，增加纵深氛围。",
   },
   {
     key: "breeze_strands",
@@ -349,6 +519,8 @@ export const TEXTURE_OPTIONS: OptionItem<TextureCueKey>[] = [
     shortZh: "晚风微动碎发",
     promptEn: "two loose cheek hair strands lifted by evening breeze",
     promptZh: "晚风带起颊边两缕碎发",
+    visualTipEn: "Organic micro-motion cues that make portraits feel alive.",
+    visualTipZh: "细微空气流动感，让画面更具抓拍生命力。",
   },
   {
     key: "phone_720p_pores",
@@ -356,6 +528,8 @@ export const TEXTURE_OPTIONS: OptionItem<TextureCueKey>[] = [
     shortZh: "720p微毛孔",
     promptEn: "subtle 720p compression texture with visible nose-wing micro-pores",
     promptZh: "720p 轻微压缩感与鼻翼可见微毛孔",
+    visualTipEn: "Authentic low-polish skin micro-texture without beauty filters.",
+    visualTipZh: "保留自然毛孔与轻微压缩纹理，去磨皮去 AI 味。",
   },
   {
     key: "handheld_drift",
@@ -363,6 +537,8 @@ export const TEXTURE_OPTIONS: OptionItem<TextureCueKey>[] = [
     shortZh: "轻微手持漂移",
     promptEn: "subtle handheld breathing drift",
     promptZh: "轻微手持呼吸漂移",
+    visualTipEn: "Subtle framing imperfection suited for real UGC video hooks.",
+    visualTipZh: "轻微呼吸抖动感，适合真实口播/UGC 画面。",
   },
   {
     key: "crisp_material",
@@ -370,6 +546,8 @@ export const TEXTURE_OPTIONS: OptionItem<TextureCueKey>[] = [
     shortZh: "材质纹理清晰",
     promptEn: "tactile fabric/material micro-texture without oversharpening",
     promptZh: "真实材质肌理清晰不过度锐化",
+    visualTipEn: "Highlights tactile micro-relief and surface specular sheen.",
+    visualTipZh: "强化表面高光与微观质感，清晰但不过度锐化。",
   },
 ];
 

@@ -11,9 +11,13 @@ import {
   useEffect,
   useRef,
   useState,
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
 } from "react";
 import {
   createShapeId,
+  DefaultColorStyle,
+  DefaultDashStyle,
   renderPlaintextFromRichText,
   Tldraw,
   useValue,
@@ -21,6 +25,12 @@ import {
   type TLShape,
   type TLShapeId,
 } from "tldraw";
+import {
+  inferBriefMediaHue,
+  paletteForNode,
+  TURN_LEGEND_STEPS,
+} from "./board-visual";
+import { BriefCardPreviewCard } from "./components/BriefCardPreview";
 import "tldraw/tldraw.css";
 import {
   AlignHorizontalSpaceAround,
@@ -110,6 +120,7 @@ import {
   STAGE_SHAPE,
   boardShapeUtils,
   boardTools,
+  metaOf,
 } from "./board-shapes";
 import { loadScene, readScene } from "./board-mapping";
 import {
@@ -426,6 +437,70 @@ export function InstructionBoard({
   const [trace, setTrace] = useState<BoardEvent[]>([]);
   const [traceError, setTraceError] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
+    try {
+      const saved = Number(window.localStorage.getItem("crispy:board-sidebar-width"));
+      if (Number.isFinite(saved) && saved >= 220 && saved <= 560) {
+        return saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 312;
+  });
+  const [sidebarResizing, setSidebarResizing] = useState(false);
+  const bodyRef = useRef<HTMLDivElement>(null);
+
+  const SIDEBAR_DEFAULT_WIDTH = 312;
+  const SIDEBAR_MIN_WIDTH = 220;
+  const SIDEBAR_MAX_WIDTH = 560;
+  const SIDEBAR_WIDTH_STORAGE_KEY = "crispy:board-sidebar-width";
+
+  const startSidebarResize = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const startX = event.clientX;
+      const startWidth = sidebarWidth;
+      const maxWidth = Math.max(
+        SIDEBAR_MIN_WIDTH,
+        Math.min(SIDEBAR_MAX_WIDTH, (bodyRef.current?.clientWidth ?? 1200) - 360),
+      );
+      let latestWidth = startWidth;
+      setSidebarResizing(true);
+      const prevCursor = document.body.style.cursor;
+      const prevUserSelect = document.body.style.userSelect;
+      document.body.style.cursor = "col-resize";
+      document.body.style.userSelect = "none";
+
+      const onMove = (moveEvent: PointerEvent) => {
+        const next = Math.round(
+          Math.max(SIDEBAR_MIN_WIDTH, Math.min(maxWidth, startWidth + (moveEvent.clientX - startX))),
+        );
+        latestWidth = next;
+        setSidebarWidth(next);
+      };
+
+      const onEnd = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onEnd);
+        window.removeEventListener("pointercancel", onEnd);
+        document.body.style.cursor = prevCursor;
+        document.body.style.userSelect = prevUserSelect;
+        setSidebarResizing(false);
+        try {
+          window.localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, String(latestWidth));
+        } catch {
+          // ignore storage errors
+        }
+      };
+
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onEnd);
+      window.addEventListener("pointercancel", onEnd);
+    },
+    [sidebarWidth],
+  );
   const [sidebarTab, setSidebarTab] = useState<"board" | "assets" | "agent">("board");
   const [assetFilter, setAssetFilter] = useState<"all" | "on_board" | "unused">("all");
   const [inspectorDismissedId, setInspectorDismissedId] = useState<TLShapeId | null>(null);
@@ -2413,12 +2488,34 @@ export function InstructionBoard({
         </header>
 
         <div
-          className={`board-body${sidebarOpen ? "" : " is-sidebar-collapsed"}`}
+          ref={bodyRef}
+          className={`board-body${sidebarOpen ? "" : " is-sidebar-collapsed"}${sidebarResizing ? " is-resizing" : ""}`}
+          style={
+            sidebarOpen
+              ? ({ "--board-sidebar-width": `${sidebarWidth}px` } as CSSProperties)
+              : undefined
+          }
           inert={!!composition}
           aria-hidden={!!composition}
         >
           {sidebarOpen ? (
           <aside className="board-sidebar">
+            <div
+              className="board-sidebar-resizer"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label={t("Resize sidebar", "拖拽调整侧栏宽度")}
+              title={t("Drag to resize · Double-click to reset", "拖拽调整宽度 · 双击重置")}
+              onPointerDown={startSidebarResize}
+              onDoubleClick={() => {
+                setSidebarWidth(SIDEBAR_DEFAULT_WIDTH);
+                try {
+                  window.localStorage.removeItem(SIDEBAR_WIDTH_STORAGE_KEY);
+                } catch {
+                  // ignore storage errors
+                }
+              }}
+            />
             <input
               ref={uploadInputRef}
               type="file"
@@ -2466,14 +2563,16 @@ export function InstructionBoard({
                     type="button"
                     role="tab"
                     aria-selected={active}
+                    aria-label={tabItem.label}
+                    title={tabItem.label}
                     className={`board-sidebar-tab${active ? " is-active" : ""}`}
                     onClick={() => {
                       if (inspectTargetId) setInspectorDismissedId(inspectTargetId);
                       setSidebarTab(tabItem.id);
                     }}
                   >
-                    <TabIcon size={13} />
-                    <span>{tabItem.label}</span>
+                    <TabIcon size={14} />
+                    <span className="board-sidebar-tab-label">{tabItem.label}</span>
                     {tabItem.count !== null ? (
                       <span className="board-sidebar-tab-badge">{tabItem.count}</span>
                     ) : null}
@@ -2718,6 +2817,19 @@ export function InstructionBoard({
                             props.caption?.trim() ||
                             props.uri.split(/[\\/]/).pop() ||
                             t(`Asset ${idx + 1}`, `素材 ${idx + 1}`);
+                          const isVideoAsset =
+                            props.mediaKind === "video" || isVideoUri(props.uri);
+                          const assetMeta = metaOf(shape);
+                          const assetHue = isVideoAsset ? "video" : "image";
+                          const assetTurn =
+                            typeof assetMeta.generationTurn === "number"
+                              ? assetMeta.generationTurn
+                              : null;
+                          const assetPalette = paletteForNode(
+                            assetHue,
+                            assetMeta.createdBy,
+                            assetTurn,
+                          );
                           return (
                             <button
                               key={shape.id}
@@ -2729,13 +2841,16 @@ export function InstructionBoard({
                               }}
                             >
                               <span className="board-outline-thumb">
-                                {props.mediaKind === "video" || isVideoUri(props.uri) ? (
+                                {isVideoAsset ? (
                                   <Video size={13} />
                                 ) : (
                                   <img src={mediaUrl(props.uri)} alt={displayLabel} loading="lazy" />
                                 )}
                               </span>
-                              <span className="board-outline-mark">
+                              <span
+                                className="board-outline-mark"
+                                style={{ background: assetPalette.badge }}
+                              >
                                 {circledMark(props.mark)}
                               </span>
                               <span className="board-outline-meta">
@@ -2746,6 +2861,18 @@ export function InstructionBoard({
                                   </small>
                                 ) : null}
                               </span>
+                              {assetTurn && assetTurn >= 1 ? (
+                                <span
+                                  className="board-turn-badge"
+                                  style={{
+                                    background: assetPalette.tint,
+                                    color: assetPalette.ink,
+                                    borderColor: assetPalette.border,
+                                  }}
+                                >
+                                  {`T${assetTurn}`}
+                                </span>
+                              ) : null}
                             </button>
                           );
                         })}
@@ -3133,16 +3260,15 @@ export function InstructionBoard({
               }}
             />
             {editor ? (
-              <BoardToolbar
-                editor={editor}
-                onAddBriefCard={(section) => void addBriefCard(section)}
-              />
-            ) : null}
-            {editor ? (
               <QuickConnect editor={editor} onNotice={setNotice} />
             ) : null}
             {editor ? (
-              <div className="board-save-cluster">
+              <div className="board-canvas-top-overlay">
+                <BoardToolbar
+                  editor={editor}
+                  onAddBriefCard={(section) => void addBriefCard(section)}
+                />
+                <div className="board-save-cluster">
                 <span
                   className={`board-save-state${
                     autoSaveState === "conflict" || autoSaveState === "error"
@@ -3197,6 +3323,7 @@ export function InstructionBoard({
                       : t("Save now", "立即保存")}
                   </Button>
                 ) : null}
+                </div>
               </div>
             ) : null}
             {!shapes.length && !loading ? (
@@ -3210,6 +3337,35 @@ export function InstructionBoard({
                 </span>
               </div>
             ) : null}
+            <details className="board-visual-legend">
+              <summary>{t("Visual key", "图例")}</summary>
+              <div className="board-visual-legend-body">
+                <div className="board-legend-row">
+                  <span className="board-legend-chip is-image">{t("Image", "图片")}</span>
+                  <span className="board-legend-chip is-text">{t("Text", "文字")}</span>
+                  <span className="board-legend-chip is-video">{t("Video", "视频")}</span>
+                </div>
+                <div className="board-legend-row">
+                  <span className="board-legend-stroke is-solid">{t("Human", "人工")}</span>
+                  <span className="board-legend-stroke is-dotted">{t("Agent", "AI")}</span>
+                </div>
+                <div className="board-legend-row board-legend-turns">
+                  {TURN_LEGEND_STEPS.map((step) => {
+                    const p = paletteForNode(step.hue, "agent:legend", step.turn);
+                    return (
+                      <span
+                        key={step.label}
+                        className="board-legend-turn"
+                        style={{ background: p.badge }}
+                        title={t(`Turn ${step.turn}`, `第 ${step.turn} 轮`)}
+                      >
+                        {step.label}
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
+            </details>
           </div>
         </div>
 
@@ -3938,6 +4094,20 @@ function QuickConnect({
       const target = findTarget(event);
       if (target) {
         const drop = toPage(event);
+        const sourceShape = editor.getShape(current.sourceId);
+        let arrowHue: "image" | "text" | "video" = "image";
+        if (sourceShape?.type === ASSET_SHAPE) {
+          arrowHue =
+            (sourceShape.props as { mediaKind?: string }).mediaKind === "video"
+              ? "video"
+              : "image";
+        } else if (sourceShape?.type === BRIEF_SHAPE) {
+          const bp = sourceShape.props as { section: string; fieldsJson?: string };
+          arrowHue = inferBriefMediaHue(bp.section, bp.fieldsJson);
+        } else if (sourceShape?.type === "note" || sourceShape?.type === "text") {
+          arrowHue = "text";
+        }
+        const arrowColor = paletteForNode(arrowHue, "human", null).tldraw;
         const arrowId = createShapeId();
         editor.run(() => {
           editor.createShape({
@@ -3951,6 +4121,8 @@ function QuickConnect({
                 x: drop.x - current.startPage.x,
                 y: drop.y - current.startPage.y,
               },
+              color: arrowColor as never,
+              dash: "solid" as never,
             },
           });
           editor.createBindings([
@@ -4119,8 +4291,10 @@ function BoardToolbar({
   editor: Editor;
   onAddBriefCard: (section: BriefSection) => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const zh = locale === "zh";
   const [briefMenuOpen, setBriefMenuOpen] = useState(false);
+  const [hoveredBrief, setHoveredBrief] = useState<BriefSection | null>(null);
   const tool = useValue("board tool", () => editor.getCurrentToolId(), [editor]);
   const canUndo = useValue("board undo", () => editor.getCanUndo(), [editor]);
   const canRedo = useValue("board redo", () => editor.getCanRedo(), [editor]);
@@ -4169,25 +4343,48 @@ function BoardToolbar({
           aria-expanded={briefMenuOpen}
           aria-label={t("Add Brief Card", "添加结构化需求卡片")}
           title={t("Add Brief Card", "添加结构化需求卡片")}
-          onClick={() => setBriefMenuOpen((open) => !open)}
+          onClick={() => {
+            setBriefMenuOpen((open) => {
+              if (open) setHoveredBrief(null);
+              return !open;
+            });
+          }}
         >
           <LayoutTemplate size={16} />
         </button>
         {briefMenuOpen ? (
-          <div className="board-brief-menu" role="menu">
-            {briefOptions.map((opt) => (
-              <button
-                key={opt.section}
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setBriefMenuOpen(false);
-                  onAddBriefCard(opt.section);
-                }}
-              >
-                <span>{t(opt.en, opt.zh)}</span>
-              </button>
-            ))}
+          <div
+            className="board-brief-menu-shell"
+            onMouseLeave={() => setHoveredBrief(null)}
+          >
+            <div className="board-brief-menu" role="menu">
+              {briefOptions.map((opt) => {
+                const hue = inferBriefMediaHue(opt.section);
+                const isHovered = hoveredBrief === opt.section;
+                return (
+                  <button
+                    key={opt.section}
+                    type="button"
+                    role="menuitem"
+                    className={isHovered ? "is-hovered" : ""}
+                    onMouseEnter={() => setHoveredBrief(opt.section)}
+                    onFocus={() => setHoveredBrief(opt.section)}
+                    onClick={() => {
+                      setBriefMenuOpen(false);
+                      setHoveredBrief(null);
+                      onAddBriefCard(opt.section);
+                    }}
+                  >
+                    <span className={`board-brief-menu-dot is-${hue}`} aria-hidden="true" />
+                    <span className="board-brief-menu-label">{t(opt.en, opt.zh)}</span>
+                    <ChevronRight size={13} className="board-brief-menu-arrow" aria-hidden="true" />
+                  </button>
+                );
+              })}
+            </div>
+            {hoveredBrief ? (
+              <BriefCardPreviewCard section={hoveredBrief} zh={zh} />
+            ) : null}
           </div>
         ) : null}
       </div>
@@ -4214,7 +4411,14 @@ function BoardToolbar({
             className={`board-tool${active ? " is-active" : ""}`}
             aria-pressed={active}
             title={t(entry.label[0], entry.label[1])}
-            onClick={() => editor.setCurrentTool(entry.id)}
+            onClick={() => {
+              if (entry.id === "note" || entry.id === "text") {
+                editor.setStyleForNextShapes(DefaultColorStyle, "orange");
+              } else if (entry.id === "draw" || entry.id === "arrow") {
+                editor.setStyleForNextShapes(DefaultDashStyle, "solid");
+              }
+              editor.setCurrentTool(entry.id);
+            }}
           >
             <Icon size={16} />
           </button>

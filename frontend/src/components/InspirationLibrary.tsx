@@ -209,6 +209,7 @@ export function InspirationLibrary({
   const [mediaType, setMediaType] = useState<"all" | InspirationMediaType>("all");
   const [query, setQuery] = useState("");
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
+  const [tagsExpanded, setTagsExpanded] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [cardMediaIndex, setCardMediaIndex] = useState<Record<string, number>>({});
 
@@ -300,6 +301,11 @@ export function InspirationLibrary({
       return bSelected - aSelected || b.count - a.count || a.tag.localeCompare(b.tag);
     });
   }, [allTags, query, selectedTags]);
+
+  const COLLAPSED_TAG_LIMIT = 10;
+  const visibleTagLimit = Math.max(COLLAPSED_TAG_LIMIT, selectedTags.length);
+  const visibleQuickTags = tagsExpanded ? quickTags : quickTags.slice(0, visibleTagLimit);
+  const hiddenTagCount = Math.max(0, quickTags.length - visibleQuickTags.length);
 
   useEffect(() => {
     if (category !== "all" && !categories.includes(category)) {
@@ -856,7 +862,7 @@ export function InspirationLibrary({
 
         {quickTags.length > 0 && (
           <div
-            className="inspiration-quick-tags"
+            className={`inspiration-quick-tags${tagsExpanded ? " is-expanded" : ""}`}
             role="group"
             aria-label={t("Quick tag filters", "标签快速筛选")}
           >
@@ -864,7 +870,7 @@ export function InspirationLibrary({
               <Tag size={12} />
               {t("Tags:", "标签：")}
             </span>
-            {quickTags.map(({ tag, count }) => {
+            {visibleQuickTags.map(({ tag, count }) => {
               const active = selectedTags.some(
                 (selected) => selected.toLowerCase() === tag.toLowerCase(),
               );
@@ -881,6 +887,26 @@ export function InspirationLibrary({
                 </button>
               );
             })}
+            {hiddenTagCount > 0 && (
+              <button
+                type="button"
+                className="inspiration-quick-tag-toggle"
+                aria-expanded={false}
+                onClick={() => setTagsExpanded(true)}
+              >
+                {t(`+${hiddenTagCount} more`, `+${hiddenTagCount} 更多标签`)}
+              </button>
+            )}
+            {tagsExpanded && quickTags.length > visibleTagLimit && (
+              <button
+                type="button"
+                className="inspiration-quick-tag-toggle"
+                aria-expanded={true}
+                onClick={() => setTagsExpanded(false)}
+              >
+                {t("Show less", "收起标签")}
+              </button>
+            )}
           </div>
         )}
 
