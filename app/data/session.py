@@ -89,7 +89,7 @@ _session_factory = sessionmaker(autocommit=False, autoflush=False, bind=engine, 
 
 
 def _path_to_sqlite_url(path: Path) -> str:
-    return f"sqlite:///{path.resolve()}"
+    return f"sqlite:///{path.resolve().as_posix()}"
 
 
 def get_active_database_url() -> str:
