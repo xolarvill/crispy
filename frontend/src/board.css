@@ -1175,6 +1175,8 @@
   pointer-events: none;
 }
 .board-toolbar {
+  position: relative;
+  z-index: 30;
   display: flex;
   align-items: center;
   gap: 2px;
