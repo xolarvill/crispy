@@ -25,7 +25,7 @@ Move collaboration out of pure text and onto the shared **hybrid Web Whiteboard 
    - **Step 2 (Auto)**: Pick the best external tool using `skills/aigc-routing/SKILL.md` and the shop's Observed Trust Scorecard.
    - **Step 3 (Deliver via `ingest_artifact`)**: Submit any modality (`image`, `video`, `audio`, `3d`, `html`, etc.) with freeform `engine`, `model_label`, opaque `recipe` JSON, `derived_from` lineage, and `fulfills_request_id` (`ingest_generated_image` remains as a thin image compatibility alias).
 4. **Approval & publishing gates**: Respect run approval modes (`manual`, `semi_auto`, `full_auto`). Never publish externally, send campaigns, or overwrite human-approved copy/media without explicit authorization.
-5. **Shared context & memory hygiene**: Reuse shop-scoped research, `GmMemory`, and the Inspiration Library (`list_inspirations`, `save_inspiration`). Keep per-shop local files isolated under `projects/<id>/` (modeled on tracked `projects/example/`; real shop folders are git-ignored) and switch via `list_projects` / `select_project` / `init_project`. Never mix facts across different shops or treat expired/conflicted research as confirmed truth.
+5. **Shared context & memory hygiene**: Reuse shop-scoped research, `GmMemory`, and the Inspiration Library (`list_inspirations`, `save_inspiration`, `resolve_social_urls`, `batch_save_inspirations`). Keep per-shop local files isolated under `projects/<id>/` (modeled on tracked `projects/example/`; real shop folders are git-ignored) and switch via `list_projects` / `select_project` / `init_project`. Never mix facts across different shops or treat expired/conflicted research as confirmed truth.
 
 ## 4. MCP Toolbelt & Local Marketing Skills
 

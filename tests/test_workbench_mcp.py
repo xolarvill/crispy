@@ -713,3 +713,148 @@ def test_workbench_harness_task_workflow_and_snapshot_handoff(
     )
     assert not done_res.isError
     assert _payload(done_res)["status"] == "needs_review"
+
+
+def test_workbench_mcp_batch_inspirations_and_social_resolve(
+    client, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from app.mcp.workbench import tool_definitions
+
+    assets_dir = tmp_path / "assets"
+    monkeypatch.setattr(get_settings(), "assets_dir", assets_dir)
+    png_payload = _png_bytes((40, 140, 180))
+
+    tool_names = {t.name for t in tool_definitions()}
+    assert {"resolve_social_urls", "batch_save_inspirations"}.issubset(tool_names)
+
+    class FakeJsonResp:
+        def __init__(self, status_code: int, payload: dict):
+            self.status_code = status_code
+            self.headers = {"content-type": "application/json"}
+            self._payload = payload
+
+        def json(self):
+            return self._payload
+
+    class FakeStreamResp:
+        def __init__(self, status_code: int, content_type: str, body: bytes):
+            self.status_code = status_code
+            self.headers = {"content-type": content_type}
+            self._body = body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise httpx.HTTPStatusError("err", request=None, response=None)  # type: ignore[arg-type]
+
+        def iter_bytes(self):
+            yield self._body
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def get(self, url: str):
+            if "api.fxtwitter.com/creator/status/555" in url:
+                return FakeJsonResp(
+                    200,
+                    {
+                        "tweet": {
+                            "id": "555",
+                            "text": "Warm ceramic editorial shot",
+                            "author": {"screen_name": "creator", "name": "Creator"},
+                            "media": {
+                                "all": [
+                                    {"type": "photo", "url": "https://pbs.twimg.com/media/555.png"}
+                                ]
+                            },
+                        }
+                    },
+                )
+            return FakeJsonResp(404, {})
+
+        def stream(self, method: str, url: str):
+            return FakeStreamResp(200, "image/png", png_payload)
+
+    monkeypatch.setattr(httpx, "Client", FakeClient)
+
+    cfg = WorkbenchMcpConfig(actor="antigravity", root=ROOT)
+    state: dict = {"run_id": None, "board_id": None}
+
+    resolved_res = call_tool(
+        cfg,
+        state,
+        "resolve_social_urls",
+        {
+            "urls": ["https://x.com/creator/status/555?s=20"],
+            "concurrency": 1,
+            "request_delay_ms": 0,
+        },
+    )
+    assert not resolved_res.isError
+    resolved_data = _payload(resolved_res)
+    assert resolved_data["summary"]["resolved_count"] == 1
+    assert resolved_data["items"][0]["canonical_url"] == "https://x.com/creator/status/555"
+    assert resolved_data["items"][0]["already_saved"] is False
+
+    local_img = tmp_path / "mcp_batch.png"
+    local_img.write_bytes(png_payload)
+
+    batch_res = call_tool(
+        cfg,
+        state,
+        "batch_save_inspirations",
+        {
+            "include_images": False,
+            "request_delay_ms": 0,
+            "concurrency": 1,
+            "items": [
+                {
+                    "source_url": "https://x.com/creator/status/555?s=20",
+                    "category": "editorial",
+                    "tags": ["ceramic"],
+                },
+                {
+                    "title": "Local MCP batch card",
+                    "local_path": str(local_img),
+                    "category": "studio",
+                },
+            ],
+        },
+    )
+    assert not batch_res.isError
+    assert not any(getattr(b, "type", None) == "image" for b in batch_res.content)
+    batch_data = _payload(batch_res)
+    assert batch_data["summary"]["created_count"] == 2
+    assert batch_data["summary"]["skipped_count"] == 0
+    assert batch_data["summary"]["media_downloaded_count"] == 2
+
+    # Repeat call skips the duplicate X source_url
+    dup_res = call_tool(
+        cfg,
+        state,
+        "batch_save_inspirations",
+        {
+            "request_delay_ms": 0,
+            "concurrency": 1,
+            "items": [
+                {"source_url": "https://twitter.com/creator/status/555?t=again"},
+            ],
+        },
+    )
+    assert not dup_res.isError
+    dup_data = _payload(dup_res)
+    assert dup_data["summary"]["created_count"] == 0
+    assert dup_data["summary"]["skipped_count"] == 1
+    assert dup_data["skipped"][0]["reason"] == "duplicate_existing"

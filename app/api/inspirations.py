@@ -8,8 +8,10 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from app.data.session import get_db
+from app.services.inspiration_import import MAX_BATCH_ITEMS, resolve_social_urls
 from app.services.inspirations import (
     InspirationValidationError,
+    batch_create_inspirations,
     create_inspiration,
     delete_inspiration,
     list_inspirations,
@@ -62,6 +64,54 @@ class InspirationUpdateRequest(BaseModel):
     credit_url: str | None = Field(default=None, max_length=1024)
     notes: str | None = Field(default=None, max_length=2000)
     sort_order: int | None = None
+
+
+class InspirationBatchMediaInput(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    media_url: str | None = Field(default=None, max_length=1024)
+    local_path: str | None = Field(default=None, max_length=1024)
+    data_uri: str | None = None
+    media_type: Literal["image", "video"] | None = None
+    poster_url: str | None = Field(default=None, max_length=1024)
+    poster_local_path: str | None = Field(default=None, max_length=1024)
+
+
+class InspirationBatchItemRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    source_url: str | None = Field(default=None, max_length=1024)
+    title: str | None = Field(default=None, max_length=160)
+    media_type: Literal["image", "video"] | None = None
+    media_url: str | None = Field(default=None, max_length=1024)
+    local_path: str | None = Field(default=None, max_length=1024)
+    data_uri: str | None = None
+    poster_url: str | None = Field(default=None, max_length=1024)
+    poster_local_path: str | None = Field(default=None, max_length=1024)
+    media_items: list[InspirationBatchMediaInput] | None = Field(default=None, max_length=20)
+    prompt: str = Field(default="", max_length=32000)
+    category: str = Field(default="general", min_length=1, max_length=64)
+    tags: list[str] = Field(default_factory=list, max_length=20)
+    credit_name: str = Field(default="", max_length=160)
+    credit_url: str = Field(default="", max_length=1024)
+    notes: str = Field(default="", max_length=2000)
+    sort_order: int = 0
+    download_media: bool | None = None
+
+
+class InspirationBatchCreateRequest(BaseModel):
+    items: list[InspirationBatchItemRequest] = Field(min_length=1, max_length=MAX_BATCH_ITEMS)
+    download_media: bool = True
+    skip_duplicates: bool = True
+    continue_on_error: bool = True
+    concurrency: int = Field(default=3, ge=1, le=8)
+    request_delay_ms: int = Field(default=200, ge=0, le=5000)
+
+
+class ResolveSocialUrlsRequest(BaseModel):
+    urls: list[str] = Field(min_length=1, max_length=MAX_BATCH_ITEMS)
+    concurrency: int = Field(default=2, ge=1, le=4)
+    request_delay_ms: int = Field(default=600, ge=0, le=5000)
 
 
 @router.get("")
@@ -118,6 +168,42 @@ def remove_inspiration(
     if result is None:
         raise HTTPException(status_code=404, detail="inspiration item not found")
     return result
+
+
+@router.post("/batch", status_code=201)
+def post_inspirations_batch(
+    payload: InspirationBatchCreateRequest,
+    db: Session = Depends(get_db),
+) -> dict:
+    try:
+        return batch_create_inspirations(
+            db,
+            [item.model_dump() for item in payload.items],
+            download_media=payload.download_media,
+            skip_duplicates=payload.skip_duplicates,
+            continue_on_error=payload.continue_on_error,
+            concurrency=payload.concurrency,
+            request_delay_ms=payload.request_delay_ms,
+        )
+    except InspirationValidationError as exc:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/resolve-urls")
+def post_resolve_social_urls(
+    payload: ResolveSocialUrlsRequest,
+    db: Session = Depends(get_db),
+) -> dict:
+    try:
+        return resolve_social_urls(
+            db,
+            payload.urls,
+            concurrency=payload.concurrency,
+            request_delay_ms=payload.request_delay_ms,
+        )
+    except (InspirationValidationError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/reset-defaults")
