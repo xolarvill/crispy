@@ -30,6 +30,7 @@ import {
   paletteForNode,
   TURN_LEGEND_STEPS,
 } from "./board-visual";
+import { BriefCardPreviewCard } from "./components/BriefCardPreview";
 import "tldraw/tldraw.css";
 import {
   AlignHorizontalSpaceAround,
@@ -2562,14 +2563,16 @@ export function InstructionBoard({
                     type="button"
                     role="tab"
                     aria-selected={active}
+                    aria-label={tabItem.label}
+                    title={tabItem.label}
                     className={`board-sidebar-tab${active ? " is-active" : ""}`}
                     onClick={() => {
                       if (inspectTargetId) setInspectorDismissedId(inspectTargetId);
                       setSidebarTab(tabItem.id);
                     }}
                   >
-                    <TabIcon size={13} />
-                    <span>{tabItem.label}</span>
+                    <TabIcon size={14} />
+                    <span className="board-sidebar-tab-label">{tabItem.label}</span>
                     {tabItem.count !== null ? (
                       <span className="board-sidebar-tab-badge">{tabItem.count}</span>
                     ) : null}
@@ -4288,8 +4291,10 @@ function BoardToolbar({
   editor: Editor;
   onAddBriefCard: (section: BriefSection) => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const zh = locale === "zh";
   const [briefMenuOpen, setBriefMenuOpen] = useState(false);
+  const [hoveredBrief, setHoveredBrief] = useState<BriefSection | null>(null);
   const tool = useValue("board tool", () => editor.getCurrentToolId(), [editor]);
   const canUndo = useValue("board undo", () => editor.getCanUndo(), [editor]);
   const canRedo = useValue("board redo", () => editor.getCanRedo(), [editor]);
@@ -4338,25 +4343,48 @@ function BoardToolbar({
           aria-expanded={briefMenuOpen}
           aria-label={t("Add Brief Card", "添加结构化需求卡片")}
           title={t("Add Brief Card", "添加结构化需求卡片")}
-          onClick={() => setBriefMenuOpen((open) => !open)}
+          onClick={() => {
+            setBriefMenuOpen((open) => {
+              if (open) setHoveredBrief(null);
+              return !open;
+            });
+          }}
         >
           <LayoutTemplate size={16} />
         </button>
         {briefMenuOpen ? (
-          <div className="board-brief-menu" role="menu">
-            {briefOptions.map((opt) => (
-              <button
-                key={opt.section}
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setBriefMenuOpen(false);
-                  onAddBriefCard(opt.section);
-                }}
-              >
-                <span>{t(opt.en, opt.zh)}</span>
-              </button>
-            ))}
+          <div
+            className="board-brief-menu-shell"
+            onMouseLeave={() => setHoveredBrief(null)}
+          >
+            <div className="board-brief-menu" role="menu">
+              {briefOptions.map((opt) => {
+                const hue = inferBriefMediaHue(opt.section);
+                const isHovered = hoveredBrief === opt.section;
+                return (
+                  <button
+                    key={opt.section}
+                    type="button"
+                    role="menuitem"
+                    className={isHovered ? "is-hovered" : ""}
+                    onMouseEnter={() => setHoveredBrief(opt.section)}
+                    onFocus={() => setHoveredBrief(opt.section)}
+                    onClick={() => {
+                      setBriefMenuOpen(false);
+                      setHoveredBrief(null);
+                      onAddBriefCard(opt.section);
+                    }}
+                  >
+                    <span className={`board-brief-menu-dot is-${hue}`} aria-hidden="true" />
+                    <span className="board-brief-menu-label">{t(opt.en, opt.zh)}</span>
+                    <ChevronRight size={13} className="board-brief-menu-arrow" aria-hidden="true" />
+                  </button>
+                );
+              })}
+            </div>
+            {hoveredBrief ? (
+              <BriefCardPreviewCard section={hoveredBrief} zh={zh} />
+            ) : null}
           </div>
         ) : null}
       </div>
